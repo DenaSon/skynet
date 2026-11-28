@@ -27,6 +27,8 @@ final readonly class ReadCrmDirectory
 {
     public const int EXPORT_LIMIT = 2000;
 
+    private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase'];
+
     private const array CUSTOMER_SEGMENTS = ['valuable', 'loyal', 'new_customer', 'trial_only', 'wallet_positive', 'at_risk', 'old_interaction', 'unknown_interaction'];
 
     public function __construct(
@@ -155,10 +157,11 @@ final readonly class ReadCrmDirectory
             'segment' => ['sometimes', 'string', Rule::in(['off', 'all', ...self::CUSTOMER_SEGMENTS])],
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
-            'advancedConditions.*' => ['required', 'array:field,operator,value'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', ...ReadCrmProviderServices::FIELDS])],
-            'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'gte', 'lte'])],
+            'advancedConditions.*' => ['required', 'array:field,operator,value,valueTo'],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', ...ReadCrmProviderServices::FIELDS])],
+            'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'])],
             'advancedConditions.*.value' => ['required'],
+            'advancedConditions.*.valueTo' => ['sometimes', 'nullable'],
         ])->validate();
 
         $conditions = $filters['advancedConditions'] ?? [];
@@ -169,16 +172,29 @@ final readonly class ReadCrmDirectory
             $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status'], true);
             $rules = match ($condition['field']) {
                 'active', 'telegram', 'wallet_known', 'trial', 'seen' => ['required', 'integer', 'min:0', 'max:1'],
-                'last_seen' => ['required', 'date_format:Y-m-d'],
+                'last_seen', 'first_purchase', 'last_purchase' => ['required', 'date_format:Y-m-d'],
                 'rw_status' => ['required', 'string', Rule::in(['ACTIVE', 'EXPIRED', 'DISABLED', 'LIMITED'])],
                 'wallet' => ['required', 'integer', 'min:-1000000000000', 'max:1000000000000'],
-                'revenue' => ['required', 'integer', 'min:0', 'max:1000000000000'],
+                'revenue', 'average_purchase' => ['required', 'integer', 'min:0', 'max:1000000000000'],
+                'first_purchase_days', 'last_seen_days' => ['required', 'integer', 'min:0', 'max:36500'],
                 default => ['required', 'integer', 'min:0', 'max:1000000000'],
             };
             Validator::make($condition, [
                 'value' => $rules,
-                'operator' => [$binary ? Rule::in(['eq']) : Rule::in(['eq', 'gte', 'lte'])],
+                'operator' => [$binary ? Rule::in(['eq']) : Rule::in(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'])],
             ])->validate();
+            if ($condition['operator'] === 'between') {
+                Validator::make($condition, ['valueTo' => $rules])->validate();
+                $date = in_array($condition['field'], self::DATE_FIELDS, true);
+                $reversed = $date
+                    ? (string) $condition['valueTo'] < (string) $condition['value']
+                    : (int) $condition['valueTo'] < (int) $condition['value'];
+                if ($reversed) {
+                    throw ValidationException::withMessages(['advancedConditions' => 'انتهای بازه نباید از ابتدای آن کمتر باشد.']);
+                }
+            } elseif (isset($condition['valueTo']) && $condition['valueTo'] !== '') {
+                throw ValidationException::withMessages(['advancedConditions' => 'مقدار دوم فقط برای عملگر بازه معتبر است.']);
+            }
         }
 
         return $filters;
@@ -381,7 +397,7 @@ final readonly class ReadCrmDirectory
             }
         }
         if (! $resellers && ($filters['advancedConditions'] ?? []) !== []) {
-            $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches);
+            $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches, $from, $until);
         }
 
         $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
@@ -511,7 +527,7 @@ final readonly class ReadCrmDirectory
     /** @param array<string, mixed> $filters
      * @param  array<int,list<int>>  $providerMatches
      */
-    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches): void
+    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches, Carbon $from, Carbon $until): void
     {
         $conditions = $filters['advancedConditions'];
         if (array_intersect(array_column($conditions, 'field'), ['wallet', 'wallet_known']) !== []) {
@@ -522,21 +538,25 @@ final readonly class ReadCrmDirectory
             $query->leftJoinSub(app(ReadCrmLocalServices::class)->evidence($actorId), 'advanced_services', 'advanced_services.buyer_user_id', '=', 'accounts.id');
         }
 
+        $now = Carbon::now('UTC');
+        if (array_intersect(array_column($conditions, 'field'), ['first_purchase', 'last_purchase', 'first_purchase_days']) !== []) {
+            $lifetime = $this->sales->purchaseDates($actorId, Carbon::parse('1970-01-01', 'UTC'), $now->copy()->addSecond());
+            $query->leftJoinSub($lifetime, 'advanced_purchase_dates', 'advanced_purchase_dates.buyer_id', '=', 'accounts.id');
+        }
+        if (in_array('purchased_gb', array_column($conditions, 'field'), true)) {
+            $query->leftJoinSub($this->sales->purchasedVolume($actorId, $from, $until), 'advanced_volume', 'advanced_volume.buyer_id', '=', 'accounts.id');
+        }
+
         // Keep every OR inside this group; existing cohort and basic filters are mandatory.
-        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches): void {
+        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches, $now): void {
             foreach ($conditions as $index => $condition) {
-                $apply = static function (Builder $item) use ($condition, $index, $providerMatches): void {
+                $apply = static function (Builder $item) use ($condition, $index, $providerMatches, $now): void {
                     $field = $condition['field'];
                     if (in_array($field, ReadCrmProviderServices::FIELDS, true)) {
                         $item->whereIntegerInRaw('accounts.id', $providerMatches[$index] ?? []);
 
                         return;
                     }
-                    $operator = match ($condition['operator']) {
-                        'gte' => '>=',
-                        'lte' => '<=',
-                        default => '=',
-                    };
                     $value = (int) $condition['value'];
 
                     if ($field === 'active') {
@@ -548,21 +568,34 @@ final readonly class ReadCrmDirectory
                         $item->whereExists(static fn (Builder $trial) => $trial->selectRaw('1')
                             ->from('trial_claims')->whereColumn('trial_claims.user_id', 'accounts.id')
                             ->whereNotNull('activated_at'), 'and', $value === 0);
-                    } elseif ($field === 'seen' || $field === 'last_seen') {
-                        $item->whereExists(static function (Builder $contact) use ($field, $condition): void {
+                    } elseif (in_array($field, ['seen', 'last_seen', 'last_seen_days'], true)) {
+                        $item->whereExists(static function (Builder $contact) use ($field, $condition, $now): void {
                             $contact->selectRaw('1')->from('telegram_bot_contacts')
                                 ->whereColumn('telegram_bot_contacts.user_id', 'accounts.id')
                                 ->where('bot_key', 'sales')->whereNotNull('last_seen_at');
                             if ($field === 'last_seen') {
-                                $day = Carbon::parse((string) $condition['value'], 'Asia/Tehran')->startOfDay();
-                                if ($condition['operator'] !== 'lte') {
-                                    $contact->where('last_seen_at', '>=', $day->copy()->utc());
-                                }
-                                if ($condition['operator'] !== 'gte') {
-                                    $contact->where('last_seen_at', '<', $day->copy()->addDay()->utc());
-                                }
+                                self::applyDateCriterion($contact, 'last_seen_at', $condition);
+                            } elseif ($field === 'last_seen_days') {
+                                $contact->where('last_seen_at', '<=', $now);
+                                self::applyNumericCriterion($contact, self::elapsedDays('last_seen_at', '?'), $condition, [$now]);
                             }
                         }, 'and', $field === 'seen' && $value === 0);
+                    } elseif (in_array($field, ['first_purchase', 'last_purchase'], true)) {
+                        $column = $field === 'first_purchase' ? 'advanced_purchase_dates.first_purchase_at' : 'advanced_purchase_dates.last_purchase_at';
+                        self::applyDateCriterion($item, $column, $condition);
+                    } elseif ($field === 'first_purchase_days') {
+                        $item->whereColumn('advanced_purchase_dates.first_purchase_at', '>=', 'accounts.created_at');
+                        self::applyNumericCriterion($item, self::elapsedDays('accounts.created_at', 'advanced_purchase_dates.first_purchase_at'), $condition);
+                    } elseif ($field === 'average_purchase') {
+                        $item->where('purchases.order_count', '>', 0);
+                        // Compare the exact average in rials without floating point or SQL division.
+                        if ($condition['operator'] === 'between') {
+                            $item->whereRaw('purchases.revenue_rials >= ? * purchases.order_count', [$value * 10])
+                                ->whereRaw('purchases.revenue_rials <= ? * purchases.order_count', [(int) $condition['valueTo'] * 10]);
+                        } else {
+                            $operator = self::comparisonOperator($condition['operator']);
+                            $item->whereRaw("purchases.revenue_rials $operator ? * purchases.order_count", [$value * 10]);
+                        }
                     } else {
                         $column = match ($field) {
                             'orders' => 'COALESCE(purchases.order_count, 0)',
@@ -572,9 +605,10 @@ final readonly class ReadCrmDirectory
                             'service_count' => 'COALESCE(advanced_services.service_count, 0)',
                             'service_active_count' => 'COALESCE(advanced_services.service_active_count, 0)',
                             'service_review_count' => 'COALESCE(advanced_services.service_review_count, 0)',
+                            'purchased_gb' => 'COALESCE(advanced_volume.purchased_gb, 0)',
                             default => throw new \LogicException('Unexpected CRM filter field.'),
                         };
-                        $item->whereRaw("$column $operator ?", [in_array($field, ['revenue', 'wallet'], true) ? $value * 10 : $value]);
+                        self::applyNumericCriterion($item, $column, $condition, scale: in_array($field, ['revenue', 'wallet'], true) ? 10 : 1);
                     }
                 };
                 if ($index > 0 && ($filters['advancedMode'] ?? 'and') === 'or') {
@@ -584,6 +618,61 @@ final readonly class ReadCrmDirectory
                 }
             }
         });
+    }
+
+    private static function comparisonOperator(string $operator): string
+    {
+        return match ($operator) {
+            'eq' => '=',
+            'neq' => '<>',
+            'gt' => '>',
+            'gte' => '>=',
+            'lt' => '<',
+            'lte' => '<=',
+            default => throw new \LogicException('Unexpected CRM comparison.'),
+        };
+    }
+
+    /** @param array<string, mixed> $condition
+     * @param list<mixed> $bindings
+     */
+    private static function applyNumericCriterion(Builder $query, string $column, array $condition, array $bindings = [], int $scale = 1): void
+    {
+        $value = (int) $condition['value'] * $scale;
+        if ($condition['operator'] === 'between') {
+            $query->whereRaw("$column BETWEEN ? AND ?", [...$bindings, $value, (int) $condition['valueTo'] * $scale]);
+
+            return;
+        }
+        $operator = self::comparisonOperator($condition['operator']);
+        $query->whereRaw("$column $operator ?", [...$bindings, $value]);
+    }
+
+    /** @param array<string, mixed> $condition */
+    private static function applyDateCriterion(Builder $query, string $column, array $condition): void
+    {
+        $day = Carbon::parse((string) $condition['value'], 'Asia/Tehran')->startOfDay();
+        $start = $day->copy()->utc();
+        $end = $day->copy()->addDay()->utc();
+        $query->whereNotNull($column);
+        match ($condition['operator']) {
+            'eq' => $query->where($column, '>=', $start)->where($column, '<', $end),
+            'neq' => $query->where(static fn (Builder $outside) => $outside->where($column, '<', $start)->orWhere($column, '>=', $end)),
+            'gt' => $query->where($column, '>=', $end),
+            'gte' => $query->where($column, '>=', $start),
+            'lt' => $query->where($column, '<', $start),
+            'lte' => $query->where($column, '<', $end),
+            'between' => $query->where($column, '>=', $start)->where($column, '<', Carbon::parse((string) $condition['valueTo'], 'Asia/Tehran')->startOfDay()->addDay()->utc()),
+            default => throw new \LogicException('Unexpected CRM date comparison.'),
+        };
+    }
+
+    // Only fixed, internal SQL expressions are passed; callers exclude negative or unknown intervals.
+    private static function elapsedDays(string $start, string $end): string
+    {
+        return DB::connection()->getDriverName() === 'sqlite'
+            ? "CAST((strftime('%s', $end) - strftime('%s', $start)) / 86400 AS INTEGER)"
+            : "TIMESTAMPDIFF(DAY, $start, $end)";
     }
 
     private function literalLike(string $value): string
