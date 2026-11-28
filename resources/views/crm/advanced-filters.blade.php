@@ -14,6 +14,9 @@
             'service_count' => 'تعداد سرویس خریداری‌شده ثبت‌شده',
             'service_active_count' => 'تعداد سرویس با ثبت فعال محلی',
             'service_review_count' => 'تعداد سرویس نیازمند بررسی',
+            'rw_status' => 'وضعیت واقعی اشتراک',
+            'rw_days_left' => 'روزهای باقی‌مانده اشتراک',
+            'rw_remaining_mb' => 'حجم باقی‌مانده اشتراک (مگابایت)',
         ];
     @endphp
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -29,13 +32,15 @@
             @php
                 $field = data_get($condition, 'field');
                 $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
-                $operators = $binary ? ['eq' => 'برابر'] : ($field === 'last_seen' ? ['eq' => 'در تاریخ', 'gte' => 'از تاریخ', 'lte' => 'تا تاریخ'] : ['eq' => 'برابر', 'gte' => 'بیشتر یا برابر', 'lte' => 'کمتر یا برابر']);
+                $operators = $binary || $field === 'rw_status' ? ['eq' => 'برابر'] : ($field === 'last_seen' ? ['eq' => 'در تاریخ', 'gte' => 'از تاریخ', 'lte' => 'تا تاریخ'] : ['eq' => 'برابر', 'gte' => 'بیشتر یا برابر', 'lte' => 'کمتر یا برابر']);
             @endphp
             <div wire:key="advanced-condition-{{ $index }}-{{ count($advancedConditions) }}" class="grid items-end gap-2 rounded-xl bg-base-200/50 p-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_auto]">
                 <x-select label="معیار" :options="$options($fields)" wire:model.live="advancedConditions.{{ $index }}.field" />
                 <x-select label="عملگر" :options="$options($operators)" wire:model.live="advancedConditions.{{ $index }}.operator" />
                 @if ($binary)
                     <x-select label="مقدار" :options="$options(['1' => 'بله', '0' => 'خیر'])" wire:model.live="advancedConditions.{{ $index }}.value" />
+                @elseif ($field === 'rw_status')
+                    <x-select label="وضعیت" :options="$options(['ACTIVE' => 'فعال', 'EXPIRED' => 'منقضی', 'DISABLED' => 'غیرفعال', 'LIMITED' => 'محدودشده'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'last_seen')
                     <x-datetime label="تاریخ (میلادی)" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @else
@@ -45,6 +50,12 @@
             </div>
         @endforeach
         <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. نبود شواهد تعامل یا رکورد کیف پول به معنی صفر نیست.</p>
+        @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_status', 'rw_days_left', 'rw_remaining_mb']) !== [])
+            <p class="text-xs text-base-content/70">اطلاعات اشتراک خریداری‌شده از سرویس‌دهنده، با اعتبار حداکثر دو دقیقه. هر شرط وجود حداقل یک سرویس منطبق را بررسی می‌کند؛ موارد نامشخص و تست رایگان در این فیلترها نیستند. روز باقی‌مانده رو به بالا گرد می‌شود؛ حجم نامحدود با صفر برابر نیست.</p>
+            @if (isset($data['providerObservedAt']))
+                <p class="text-xs text-base-content/70">زمان مشاهده: {{ \App\Support\PersianCalendar::number(\Illuminate\Support\Carbon::createFromTimestamp($data['providerObservedAt'], 'Asia/Tehran')->format('H:i:s')) }}</p>
+            @endif
+        @endif
         @if (array_intersect(array_column($advancedConditions, 'field'), ['service_count', 'service_active_count', 'service_review_count']) !== [])
             <p class="text-xs text-base-content/70">تعداد سرویس‌ها بر اساس سفارش پرداخت‌شده یا تکمیل‌شده و سرویس متصل به آن در سوابق داخلی است. تست رایگان در این شمارش نیست. ثبت فعال محلی به معنی فعال بودن فعلی، باقی‌ماندن اعتبار یا عدم انقضا نیست.</p>
         @endif

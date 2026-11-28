@@ -37,6 +37,17 @@ final readonly class ReadCrmLocalServices
             ->groupBy('orders.buyer_user_id');
     }
 
+    /** @param list<int> $remoteIds */
+    public function providerBindings(int $actorId, array $remoteIds): Builder
+    {
+        $this->access->handle($actorId);
+
+        return $this->paidServices()
+            ->where('subscriptions.state', 'active')
+            ->whereIntegerInRaw('subscriptions.remote_user_id', $remoteIds)
+            ->select('orders.id as order_id', 'orders.buyer_user_id', 'subscriptions.reference', 'subscriptions.remote_user_id', 'subscriptions.remote_username');
+    }
+
     private function paidServices(): Builder
     {
         // Match the existing support profile's local ownership rule.

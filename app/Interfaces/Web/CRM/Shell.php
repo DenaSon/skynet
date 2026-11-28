@@ -104,7 +104,11 @@ final class Shell extends Component
             return;
         }
         $this->advancedConditions[$index]['operator'] = 'eq';
-        $this->advancedConditions[$index]['value'] = $value === 'last_seen' ? '' : '1';
+        $this->advancedConditions[$index]['value'] = match ($value) {
+            'last_seen' => '',
+            'rw_status' => 'ACTIVE',
+            default => '1',
+        };
     }
 
     /** @var array<string, string> */
@@ -162,7 +166,7 @@ final class Shell extends Component
         try {
             $file = app(ExportCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters(), $format);
         } catch (ValidationException $exception) {
-            $this->addError('export', $exception->errors()['export'][0] ?? 'نوع خروجی یا معیارهای گزارش معتبر نیست.');
+            $this->addError('export', $exception->errors()['export'][0] ?? $exception->errors()['provider'][0] ?? 'نوع خروجی یا معیارهای گزارش معتبر نیست.');
 
             return null;
         } catch (QueryException|\JsonException) {
@@ -343,8 +347,8 @@ final class Shell extends Component
         }
         try {
             $data = app(ReadCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters());
-        } catch (ValidationException) {
-            return view('crm.shell', ['data' => null, 'readFailed' => false, 'savedFilters' => $savedFilters]);
+        } catch (ValidationException $exception) {
+            return view('crm.shell', ['data' => null, 'readFailed' => false, 'providerReadFailed' => isset($exception->errors()['provider']), 'savedFilters' => $savedFilters]);
         } catch (QueryException) {
             // Do not log SQL bindings containing customer search terms or contacts.
             Log::warning('CRM read failed', ['section' => $this->section]);

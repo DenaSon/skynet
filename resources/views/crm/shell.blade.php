@@ -98,7 +98,7 @@
             @endif
 
             @if ($data === null)
-                <x-alert icon="o-exclamation-triangle" class="alert-warning">{{ ($readFailed ?? false) ? 'دریافت اطلاعات ممکن نشد؛ دوباره تلاش کنید.' : 'بازه زمانی یا فیلتر انتخاب‌شده معتبر نیست.' }}</x-alert>
+                <x-alert icon="o-exclamation-triangle" class="alert-warning">{{ ($providerReadFailed ?? false) ? 'دریافت اطلاعات اشتراک ممکن نشد؛ کمی بعد دوباره تلاش کنید یا فیلتر اشتراک را حذف کنید.' : (($readFailed ?? false) ? 'دریافت اطلاعات ممکن نشد؛ دوباره تلاش کنید.' : 'بازه زمانی یا فیلتر انتخاب‌شده معتبر نیست.') }}</x-alert>
             @elseif ($section === 'dashboard')
                 @include('crm.overview', ['data' => $data, 'money' => $money])
             @elseif ($section === 'contacts')
