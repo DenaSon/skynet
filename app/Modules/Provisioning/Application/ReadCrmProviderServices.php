@@ -8,6 +8,8 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUsersApi;
 use DateTimeImmutable;
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -45,13 +47,21 @@ final readonly class ReadCrmProviderServices
             $api = new RemnawaveUsersApi($this->factory->make(timeoutCap: 5));
             $key = 'crm:rw:inventory:v1:'.hash('sha256', (string) config('services.remnawave.url').'|'.(string) config('services.remnawave.token'));
             $cache = Cache::store('redis');
+            if (! $cache instanceof Repository) {
+                throw new RuntimeException('Provider snapshot cache unavailable.');
+            }
+            $store = $cache->getStore();
+            if (! $store instanceof LockProvider) {
+                throw new RuntimeException('Provider snapshot cache lock unavailable.');
+            }
+
             $cached = $cache->get($key);
             if ($this->fresh($cached)) {
                 return $cached;
             }
 
             // Do not wait on another worker or start a second scan.
-            $result = $cache->lock($key.':lock', 45)->get(function () use ($cache, $key, $api): array {
+            $result = $store->lock($key.':lock', 45)->get(function () use ($cache, $key, $api): array {
                 $cached = $cache->get($key);
                 if ($this->fresh($cached)) {
                     return $cached;

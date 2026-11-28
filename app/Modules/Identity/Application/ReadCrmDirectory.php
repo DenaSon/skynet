@@ -328,7 +328,7 @@ final readonly class ReadCrmDirectory
     }
 
     /** @param array<string, mixed> $filters
-     * @param array<int,list<int>> $providerMatches
+     * @param  array<int,list<int>>  $providerMatches
      * @return LengthAwarePaginator<int, \stdClass>
      */
     private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches): LengthAwarePaginator
@@ -509,7 +509,7 @@ final readonly class ReadCrmDirectory
     }
 
     /** @param array<string, mixed> $filters
-     * @param array<int,list<int>> $providerMatches
+     * @param  array<int,list<int>>  $providerMatches
      */
     private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches): void
     {

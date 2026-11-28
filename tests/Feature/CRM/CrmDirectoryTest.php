@@ -1750,7 +1750,6 @@ it('loads the selected preset name without applying it and clears stale or forei
     Http::assertNothingSent();
 });
 
-
 /** @return array<string, mixed> */
 function crmProviderFixture(int $id, int $order, string $status, string $expiry, int $limit = 104857600, int $used = 0): array
 {
