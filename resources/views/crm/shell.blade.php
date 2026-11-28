@@ -5,6 +5,8 @@
         $periods = ['today' => 'امروز', 'yesterday' => 'دیروز', '7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', 'all' => 'از ابتدا', 'custom' => 'بازه دلخواه'];
         $options = static fn (array $items) => collect($items)->map(fn ($name, $id) => ['id' => (string) $id, 'name' => $name])->values()->all();
         $yesNo = $options(['all' => 'همه', 'yes' => 'دارد', 'no' => 'ندارد']);
+        $dateConfig = ['dateFormat' => 'Y-m-d', 'altInput' => false, 'locale' => 'fa', 'disableMobile' => true];
+        $conditionCount = count($advancedConditions);
         $money = static fn ($rials) => \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
     @endphp
 
@@ -17,26 +19,35 @@
             <x-header :title="$titles[$section]" subtitle="پنل مدیریت مشتریان" separator />
 
             @if ($section === 'customers')
-                @include('crm.saved-filters')
                 @include('crm.customer-segments')
             @endif
 
             <x-card class="border border-base-300">
                 <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-sm font-semibold text-dg-navy">فیلترهای گزارش</h2>
-                    <x-button label="پاک‌کردن فیلترها" icon="o-arrow-path" wire:click="resetFilters" class="btn-ghost btn-sm text-primary" />
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if ($section === 'customers')
+                            <x-button label="فیلتر پیشرفته" icon="o-adjustments-horizontal" wire:click="$set('advancedFiltersOpen', true)" class="btn-outline btn-sm" />
+                            <x-button label="فیلترهای ذخیره‌شده" icon="o-bookmark" wire:click="$set('savedFiltersOpen', true)" class="btn-outline btn-sm" />
+                        @endif
+                        <x-button label="پاک‌کردن فیلترها" icon="o-arrow-path" wire:click="resetFilters" class="btn-ghost btn-sm text-primary" />
+                    </div>
+                </div>
+                <div class="mb-4 space-y-3">
+                    <div class="overflow-x-auto pb-1">
+                        <x-group label="{{ $section === 'contacts' ? 'بازه تاریخ سفارش' : 'بازه گزارش' }}" :options="$options($periods)" wire:model.live="period" class="btn-sm whitespace-nowrap" />
+                    </div>
                 </div>
                 <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    <x-select label="{{ $section === 'contacts' ? 'بازه تاریخ سفارش' : 'بازه گزارش' }}" :options="$options($periods)" wire:model.live="period" />
                     @if ($period === 'custom')
                         <div>
-                            <x-datetime label="از تاریخ (میلادی)" wire:model.live="from" />
+                            <x-datepicker label="از تاریخ (میلادی)" wire:model.live="from" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($from !== '')
                                 <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($from) }}</bdi></p>
                             @endif
                         </div>
                         <div>
-                            <x-datetime label="تا تاریخ (میلادی)" wire:model.live="until" />
+                            <x-datepicker label="تا تاریخ (میلادی)" wire:model.live="until" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($until !== '')
                                 <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($until) }}</bdi></p>
                             @endif
@@ -52,13 +63,13 @@
                         <x-select label="اتصال تلگرام" :options="$options(['all' => 'همه', 'linked' => 'متصل', 'unlinked' => 'متصل نیست'])" wire:model.live="telegram" />
                         <x-select label="سابقه خرید معتبر" :options="$yesNo" wire:model.live="purchase" />
                         <div>
-                            <x-datetime label="عضویت از تاریخ (میلادی)" wire:model.live="registeredFrom" />
+                            <x-datepicker label="عضویت از تاریخ (میلادی)" wire:model.live="registeredFrom" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($registeredFrom !== '')
                                 <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($registeredFrom) }}</bdi></p>
                             @endif
                         </div>
                         <div>
-                            <x-datetime label="عضویت تا تاریخ (میلادی)" wire:model.live="registeredUntil" />
+                            <x-datepicker label="عضویت تا تاریخ (میلادی)" wire:model.live="registeredUntil" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($registeredUntil !== '')
                                 <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($registeredUntil) }}</bdi></p>
                             @endif
@@ -72,8 +83,17 @@
                         <x-select label="وضعیت سفارش" :options="$options(['all' => 'همه', 'pending_payment' => 'در انتظار پرداخت', 'paid' => 'پرداخت‌شده', 'fulfilled' => 'تکمیل‌شده', 'refunded' => 'برگشت‌خورده', 'cancelled' => 'لغوشده'])" wire:model.live="orderStatus" />
                     @endif
                 </div>
-                @if ($section === 'customers')
-                    @include('crm.advanced-filters')
+                @if ($section === 'customers' && $conditionCount > 0)
+                    <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-base-300 pt-3">
+                        <x-badge :value="\App\Support\PersianCalendar::number((string) $conditionCount).' شرط پیشرفته'" class="badge-soft badge-primary" />
+                        <x-badge :value="$advancedMode === 'or' ? 'حداقل یک شرط' : 'همه شرط‌ها'" class="badge-ghost" />
+                        @if (isset($data['providerObservedAt']))
+                            <x-badge :value="'زمان مشاهده اشتراک: '.\App\Support\PersianCalendar::number(\Illuminate\Support\Carbon::createFromTimestamp($data['providerObservedAt'], 'Asia/Tehran')->format('H:i:s'))" class="badge-ghost" />
+                        @endif
+                    </div>
+                @endif
+                @if ($section === 'customers' && $savedFilterMessage !== '')
+                    <p class="mt-3 text-sm text-success" role="status">{{ $savedFilterMessage }}</p>
                 @endif
                 <div wire:loading.delay class="mt-3 text-sm text-base-content/60" role="status">در حال دریافت اطلاعات...</div>
             </x-card>
@@ -108,4 +128,15 @@
             @endif
         </main>
     </div>
+    @if ($section === 'customers')
+        <x-drawer wire:model="advancedFiltersOpen" id="crm-advanced-drawer" title="فیلتر پیشرفته" subtitle="تغییرات بلافاصله اعمال می‌شوند." separator with-close-button close-on-escape class="w-full max-w-xl">
+            @include('crm.advanced-filters')
+            <x-slot:actions>
+                <x-button label="مشاهده نتایج" icon="o-check" wire:click="$set('advancedFiltersOpen', false)" class="btn-primary" />
+            </x-slot:actions>
+        </x-drawer>
+        <x-modal wire:model="savedFiltersOpen" title="مدیریت فیلترها" box-class="max-w-2xl" separator>
+            @include('crm.saved-filters')
+        </x-modal>
+    @endif
 </div>

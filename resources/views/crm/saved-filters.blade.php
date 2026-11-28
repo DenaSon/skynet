@@ -1,4 +1,4 @@
-<x-card class="border border-base-300">
+<div class="space-y-3">
     @php
         $selectedSavedFilter = is_array($savedFilters) ? collect($savedFilters)->firstWhere('id', $savedFilterId) : null;
         $selectedSavedFilterName = $selectedSavedFilter['name'] ?? null;
@@ -16,8 +16,10 @@
         <div class="mt-3 flex flex-wrap gap-2">
             <x-button label="اعمال فیلتر" icon="o-funnel" wire:click="applySavedFilter" :disabled="! $hasSelectedSavedFilter" class="btn-primary btn-sm" />
             <x-button label="ذخیره فیلتر جدید" icon="o-plus" wire:click="createSavedFilter" :disabled="count($savedFilters) >= 30" class="btn-outline btn-sm" />
-            <x-button label="به‌روزرسانی" icon="o-pencil-square" wire:click="updateSavedFilter" :disabled="! $hasSelectedSavedFilter" wire:confirm="نام و معیارهای فعلی برای فیلتر «{{ $selectedSavedFilterName ?? 'انتخاب‌شده' }}» جایگزین شوند؟" class="btn-ghost btn-sm" />
-            <x-button label="حذف" icon="o-trash" wire:click="deleteSavedFilter" :disabled="! $hasSelectedSavedFilter" wire:confirm="فیلتر «{{ $selectedSavedFilterName ?? 'انتخاب‌شده' }}» حذف شود؟" class="btn-ghost btn-sm text-error" />
+            <x-dropdown label="مدیریت" class="btn-outline btn-sm" right no-x-anchor>
+                <li><x-button label="به‌روزرسانی" icon="o-pencil-square" wire:click="updateSavedFilter" :disabled="! $hasSelectedSavedFilter" wire:confirm="نام و معیارهای فعلی برای فیلتر «{{ $selectedSavedFilterName ?? 'انتخاب‌شده' }}» جایگزین شوند؟" class="btn-ghost btn-sm" /></li>
+                <li><x-button label="حذف" icon="o-trash" wire:click="deleteSavedFilter" :disabled="! $hasSelectedSavedFilter" wire:confirm="فیلتر «{{ $selectedSavedFilterName ?? 'انتخاب‌شده' }}» حذف شود؟" class="btn-ghost btn-sm text-error" /></li>
+            </x-dropdown>
         </div>
         <p class="mt-2 text-xs text-base-content/70">{{ \App\Support\PersianCalendar::number((string) count($savedFilters)) }} از ۳۰ فیلتر شخصی</p>
         @if ($savedFilterMessage !== '')
@@ -27,4 +29,4 @@
             <p class="mt-2 text-sm text-error" role="alert">{{ $message }}</p>
         @enderror
     @endif
-</x-card>
+</div>

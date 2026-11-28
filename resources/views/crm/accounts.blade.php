@@ -24,7 +24,7 @@
     }
 @endphp
 <x-card class="border border-base-300">
-    <p class="mb-3 text-sm font-medium text-primary">تعداد نتایج: {{ \App\Support\PersianCalendar::number(number_format($rows->total())) }}</p>
+    <x-stat :value="'تعداد نتایج: '.\App\Support\PersianCalendar::number(number_format($rows->total()))" icon="o-users" color="text-primary" class="mb-3 !px-0 !py-1" />
     <x-table :headers="$headers" :rows="$rows" :sort-by="$sortBy" with-pagination>
         @scope('cell_name', $row, $resellers)
             <x-button :label="$row->name" :link="route($resellers ? 'crm.resellers.show' : 'crm.customers.show', ['id' => $row->id])" class="btn-ghost btn-sm text-primary" />

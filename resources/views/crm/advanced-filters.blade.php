@@ -1,4 +1,4 @@
-<div class="mt-5 space-y-3 border-t border-base-300 pt-4">
+<div class="space-y-4">
     @php
         $fields = [
             'orders' => 'تعداد خرید معتبر در بازه گزارش',
@@ -27,26 +27,35 @@
         <x-button label="افزودن شرط" icon="o-plus" wire:click="addAdvancedCondition" class="btn-primary btn-sm" :disabled="count($advancedConditions) >= 5" />
     </div>
     @if ($advancedConditions !== [])
-        <x-select label="ترکیب شرط‌ها" :options="$options(['and' => 'همه شرط‌ها (و)', 'or' => 'حداقل یک شرط (یا)'])" wire:model.live="advancedMode" />
+        <x-group label="ترکیب شرط‌ها" :options="$options(['and' => 'همه شرط‌ها (و)', 'or' => 'حداقل یک شرط (یا)'])" wire:model.live="advancedMode" class="btn-sm" />
         @foreach (array_slice($advancedConditions, 0, 5, true) as $index => $condition)
             @php
                 $field = data_get($condition, 'field');
                 $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
                 $operators = $binary || $field === 'rw_status' ? ['eq' => 'برابر'] : ($field === 'last_seen' ? ['eq' => 'در تاریخ', 'gte' => 'از تاریخ', 'lte' => 'تا تاریخ'] : ['eq' => 'برابر', 'gte' => 'بیشتر یا برابر', 'lte' => 'کمتر یا برابر']);
             @endphp
-            <div wire:key="advanced-condition-{{ $index }}-{{ count($advancedConditions) }}" class="grid items-end gap-2 rounded-xl bg-base-200/50 p-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_auto]">
-                <x-select label="معیار" :options="$options($fields)" wire:model.live="advancedConditions.{{ $index }}.field" />
+            <div wire:key="advanced-condition-{{ $index }}-{{ count($advancedConditions) }}" class="grid items-end gap-3 rounded-xl bg-base-200/50 p-3 sm:grid-cols-2">
+                <div class="sm:col-span-2">
+                    <x-choices-offline label="معیار" :options="$options($fields)" wire:model.live="advancedConditions.{{ $index }}.field" single searchable values-as-string no-result-text="معیاری پیدا نشد." placeholder="انتخاب یا جست‌وجوی معیار" />
+                </div>
                 <x-select label="عملگر" :options="$options($operators)" wire:model.live="advancedConditions.{{ $index }}.operator" />
                 @if ($binary)
                     <x-select label="مقدار" :options="$options(['1' => 'بله', '0' => 'خیر'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'rw_status')
                     <x-select label="وضعیت" :options="$options(['ACTIVE' => 'فعال', 'EXPIRED' => 'منقضی', 'DISABLED' => 'غیرفعال', 'LIMITED' => 'محدودشده'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'last_seen')
-                    <x-datetime label="تاریخ (میلادی)" wire:model.live="advancedConditions.{{ $index }}.value" />
+                    <div>
+                        <x-datepicker label="تاریخ (میلادی)" wire:model.live="advancedConditions.{{ $index }}.value" :config="[...$dateConfig, 'static' => true]" icon="o-calendar" clearable />
+                        @if (is_string(data_get($condition, 'value')) && data_get($condition, 'value') !== '')
+                            <p class="mt-1 text-xs text-base-content/70">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date(data_get($condition, 'value')) }}</bdi></p>
+                        @endif
+                    </div>
                 @else
                     <x-input label="مقدار" type="number" step="1" :min="$field === 'wallet' ? -1000000000000 : 0" wire:model.live.debounce.400ms="advancedConditions.{{ $index }}.value" />
                 @endif
-                <x-button label="حذف شرط" icon="o-trash" wire:click="removeAdvancedCondition({{ (int) $index }})" class="btn-ghost btn-sm text-error" />
+                <div class="sm:col-span-2 flex justify-end">
+                    <x-button label="حذف شرط" icon="o-trash" wire:click="removeAdvancedCondition({{ (int) $index }})" class="btn-ghost btn-sm text-error" />
+                </div>
             </div>
         @endforeach
         <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. نبود شواهد تعامل یا رکورد کیف پول به معنی صفر نیست.</p>
