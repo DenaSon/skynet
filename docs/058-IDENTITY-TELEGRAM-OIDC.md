@@ -106,3 +106,9 @@ Before merging to `master` (which auto-deploys Production):
 - Bot, reseller and Mini App authentication source/routes remain unchanged.
 - PHP 8.4 tests, PHPStan, Pint, and required MySQL/Redis CI pass.
 - Real Telegram acceptance is recorded separately from mocked provider tests.
+
+## CRM browser-return recovery (2026-11-29)
+
+The operator reported intermittent stalls on `oauth.telegram.org` after approving in Telegram. The manual authorization-code flow requires Telegram to redirect the original browser to the registered callback; the server cannot force that external redirect. CRM keeps the ordinary same-tab flow and offers an optional new-tab launch and a same-origin status/recovery link. A previously verified manager returning to the challenge is redirected to the dashboard only after the current trusted account and exact linked Telegram ID are checked again. A new authorization attempt still replaces the previous pending transaction; close the abandoned Telegram tab first. No additional authentication path, dependency, timeout or security relaxation is introduced.
+
+CRM logs fixed event names for start, authenticated callback arrival, rejection category and successful verification. Callback context contains only presence booleans; provider exceptions are logged by class, never by raw exception text. The existing durable success audit is unchanged. Absence of an authenticated callback log can indicate either no browser return or an earlier middleware rejection; inspect sanitized ingress status if needed. No claim is made that this change fixes Telegram-side redirects. Real browser acceptance remains required.

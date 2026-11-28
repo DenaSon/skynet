@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Role;
 
@@ -180,6 +181,67 @@ it('routes trusted CRM password login to the Telegram second factor', function (
 
     $this->get('https://crm.denagate.ir/admin/crm')
         ->assertRedirect('https://crm.denagate.ir/auth/telegram');
+});
+
+it('offers a recoverable CRM challenge without granting access before Telegram verification', function (): void {
+    $user = telegramOidcRootUser();
+
+    $this->actingAs($user, 'web')
+        ->get('https://crm.denagate.ir/auth/telegram')
+        ->assertOk()
+        ->assertSee('formtarget="_blank"', false)
+        ->assertSee('بررسی وضعیت ورود');
+
+    $this->get('https://crm.denagate.ir/admin/crm')
+        ->assertRedirect('https://crm.denagate.ir/auth/telegram');
+
+    expect(session()->get('identity.telegram_second_factor'))->toBeNull();
+});
+
+it('redirects an already verified manager from a stale challenge without starting another transaction', function (): void {
+    $user = telegramOidcRootUser();
+    $this->actingAs($user, 'web')->withSession([
+        'identity.telegram_second_factor' => [
+            'user_id' => $user->id,
+            'telegram_user_id' => '997001',
+            'method' => 'telegram_oidc',
+            'verified_at' => now()->timestamp,
+        ],
+    ]);
+
+    $this->get('https://crm.denagate.ir/auth/telegram')
+        ->assertRedirect('https://crm.denagate.ir/admin/crm');
+
+    $this->post('https://crm.denagate.ir/auth/telegram')
+        ->assertRedirect('https://crm.denagate.ir/admin/crm');
+
+    expect(session()->get('identity.telegram_oidc_transaction'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('logs callback progress without recording the authorization code or state', function (): void {
+    Log::spy();
+
+    $user = telegramOidcRootUser();
+    $this->actingAs($user, 'web')
+        ->post('https://crm.denagate.ir/auth/telegram')
+        ->assertRedirect();
+
+    $this->get('https://crm.denagate.ir/auth/telegram/callback?code=private-code&state=private-state')
+        ->assertRedirect('https://crm.denagate.ir/auth/telegram');
+
+    Log::shouldHaveReceived('info')->with('crm.telegram_oidc.started')->once();
+    Log::shouldHaveReceived('info')->with('crm.telegram_oidc.callback_received', [
+        'has_state' => true,
+        'has_code' => true,
+        'provider_error' => false,
+    ])->once();
+    Log::shouldHaveReceived('warning')->with('crm.telegram_oidc.failed', [
+        'reason' => 'invalid_or_consumed_transaction',
+    ])->once();
+
+    expect(session()->get('identity.telegram_second_factor'))->toBeNull();
+    Http::assertNothingSent();
 });
 
 it('fails closed on the CRM host when Telegram OIDC credentials are missing', function (): void {
