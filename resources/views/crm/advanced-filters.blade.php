@@ -12,7 +12,11 @@
             @php
                 $field = data_get($condition, 'field');
                 $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
-                $operators = $binary || $field === 'rw_status' ? ['eq' => 'برابر'] : ($field === 'last_seen' ? ['eq' => 'در تاریخ', 'gte' => 'از تاریخ', 'lte' => 'تا تاریخ'] : ['eq' => 'برابر', 'gte' => 'بیشتر یا برابر', 'lte' => 'کمتر یا برابر']);
+                $dateField = in_array($field, ['last_seen', 'first_purchase', 'last_purchase'], true);
+                $between = data_get($condition, 'operator') === 'between';
+                $operators = $binary || $field === 'rw_status' ? ['eq' => 'برابر'] : ($dateField
+                    ? ['eq' => 'در تاریخ', 'neq' => 'غیر از تاریخ', 'gt' => 'بعد از تاریخ', 'gte' => 'از تاریخ', 'lt' => 'قبل از تاریخ', 'lte' => 'تا تاریخ', 'between' => 'بین دو تاریخ']
+                    : ['eq' => 'برابر', 'neq' => 'نابرابر', 'gt' => 'بیشتر از', 'gte' => 'بیشتر یا برابر', 'lt' => 'کمتر از', 'lte' => 'کمتر یا برابر', 'between' => 'بین دو مقدار']);
             @endphp
             <div wire:key="advanced-condition-{{ $index }}-{{ count($advancedConditions) }}" class="grid items-end gap-3 rounded-xl bg-base-200/50 p-3 sm:grid-cols-2">
                 <div class="sm:col-span-2">
@@ -23,22 +27,32 @@
                     <x-select label="مقدار" :options="$options(['1' => 'بله', '0' => 'خیر'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'rw_status')
                     <x-select label="وضعیت" :options="$options(['ACTIVE' => 'فعال', 'EXPIRED' => 'منقضی', 'DISABLED' => 'غیرفعال', 'LIMITED' => 'محدودشده'])" wire:model.live="advancedConditions.{{ $index }}.value" />
-                @elseif ($field === 'last_seen')
+                @elseif ($dateField)
                     <div>
-                        <x-datepicker label="تاریخ (میلادی)" wire:model.live="advancedConditions.{{ $index }}.value" :config="[...$dateConfig, 'static' => true]" icon="o-calendar" clearable />
+                        <x-datepicker :label="$between ? 'از تاریخ (میلادی)' : 'تاریخ (میلادی)'" wire:model.live="advancedConditions.{{ $index }}.value" :config="[...$dateConfig, 'static' => true]" icon="o-calendar" clearable />
                         @if (is_string(data_get($condition, 'value')) && data_get($condition, 'value') !== '')
                             <p class="mt-1 text-xs text-base-content/70">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date(data_get($condition, 'value')) }}</bdi></p>
                         @endif
                     </div>
                 @else
-                    <x-input label="مقدار" type="number" step="1" :min="$field === 'wallet' ? -1000000000000 : 0" wire:model.live.debounce.400ms="advancedConditions.{{ $index }}.value" />
+                    <x-input :label="$between ? 'از مقدار' : 'مقدار'" type="number" step="1" :min="$field === 'wallet' ? -1000000000000 : 0" wire:model.live.debounce.400ms="advancedConditions.{{ $index }}.value" />
+                @endif
+                @if ($between && $dateField)
+                    <div>
+                        <x-datepicker label="تا تاریخ (میلادی)" wire:model.live="advancedConditions.{{ $index }}.valueTo" :config="[...$dateConfig, 'static' => true]" icon="o-calendar" clearable />
+                        @if (is_string(data_get($condition, 'valueTo')) && data_get($condition, 'valueTo') !== '')
+                            <p class="mt-1 text-xs text-base-content/70">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date(data_get($condition, 'valueTo')) }}</bdi></p>
+                        @endif
+                    </div>
+                @elseif ($between && ! $binary && $field !== 'rw_status')
+                    <x-input label="تا مقدار" type="number" step="1" :min="$field === 'wallet' ? -1000000000000 : 0" wire:model.live.debounce.400ms="advancedConditions.{{ $index }}.valueTo" />
                 @endif
                 <div class="sm:col-span-2 flex justify-end">
                     <x-button label="حذف شرط" icon="o-trash" wire:click="removeAdvancedCondition({{ (int) $index }})" class="btn-ghost btn-sm text-error" />
                 </div>
             </div>
         @endforeach
-        <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. نبود شواهد تعامل یا رکورد کیف پول به معنی صفر نیست.</p>
+        <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. تاریخ اولین و آخرین خرید و فاصله‌های زمانی مستقل از بازه گزارش‌اند. نبود شواهد تعامل، خرید یا رکورد کیف پول در مقایسه تاریخ، فاصله یا میانگین به معنی صفر نیست. بازه شامل هر دو حد است.</p>
         @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_status', 'rw_days_left', 'rw_remaining_mb']) !== [])
             <p class="text-xs text-base-content/70">اطلاعات اشتراک خریداری‌شده از سرویس‌دهنده، با اعتبار حداکثر دو دقیقه. هر شرط وجود حداقل یک سرویس منطبق را بررسی می‌کند؛ موارد نامشخص و تست رایگان در این فیلترها نیستند. روز باقی‌مانده رو به بالا گرد می‌شود؛ حجم نامحدود با صفر برابر نیست.</p>
             @if (isset($data['providerObservedAt']))
