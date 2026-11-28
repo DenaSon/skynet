@@ -163,7 +163,7 @@ final readonly class ReadCrmProviderServices
      * Match each criterion against at least one verified service; conditions may match different services.
      *
      * @param  Snapshot  $snapshot
-     * @param  list<array{field:string,operator:string,value:mixed}>  $conditions
+     * @param  list<array{field:string,operator:string,value:mixed,valueTo?:mixed}>  $conditions
      * @return array<int,list<int>>
      */
     public function matchingBuyers(int $actorId, array $snapshot, array $conditions): array
@@ -198,7 +198,7 @@ final readonly class ReadCrmProviderServices
 
     /**
      * @param  Service  $service
-     * @param  array{field:string,operator:string,value:mixed}  $condition
+     * @param  array{field:string,operator:string,value:mixed,valueTo?:mixed}  $condition
      */
     private function matches(array $service, int $observed, array $condition): bool
     {
@@ -218,7 +218,11 @@ final readonly class ReadCrmProviderServices
         $value = (int) $condition['value'];
 
         return match ($condition['operator']) {
+            'neq' => $actual !== $value,
+            'gt' => $actual > $value,
             'gte' => $actual >= $value,
+            'lt' => $actual < $value,
+            'between' => $actual >= $value && $actual <= (int) $condition['valueTo'],
             'lte' => $actual <= $value,
             default => $actual === $value,
         };
