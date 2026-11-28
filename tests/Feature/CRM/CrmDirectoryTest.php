@@ -23,6 +23,7 @@ use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
@@ -1747,4 +1748,114 @@ it('loads the selected preset name without applying it and clears stale or forei
         ->and($staleState['data']['savedFilterName'])->toBe('')
         ->and($staleAction->json('components.0.effects.html'))->toContain('فیلتر انتخاب‌شده یافت نشد.');
     Http::assertNothingSent();
+});
+
+
+/** @return array<string, mixed> */
+function crmProviderFixture(int $id, int $order, string $status, string $expiry, int $limit = 104857600, int $used = 0): array
+{
+    $ref = 'sales-order:'.$order;
+    $username = 'sk_'.substr(hash('sha256', $ref), 0, 24);
+    $subscription = DB::table('provisioning_subscriptions')->insertGetId([
+        'reference' => $ref,
+        'remote_username' => $username,
+        'remote_user_id' => $id,
+        'state' => 'active',
+        'last_operation_key' => $ref.':create',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    DB::table('provisioning_order_links')->insert([
+        'sales_order_id' => $order,
+        'provisioning_subscription_id' => $subscription,
+    ]);
+
+    return [
+        'id' => $id,
+        'username' => $username,
+        'description' => 'SkyNetwork ref:'.hash('sha256', $ref),
+        'status' => $status,
+        'expireAt' => $expiry,
+        'shortUuid' => 'fixture-'.$id,
+        'trafficLimitBytes' => $limit,
+        'trafficLimitStrategy' => 'NO_RESET',
+        'userTraffic' => ['usedTrafficBytes' => $used],
+        'activeInternalSquads' => [],
+        'subscriptionUrl' => 'https://secret.example.test/never-cache',
+    ];
+}
+
+function crmProviderCache(): string
+{
+    config()->set('cache.stores.redis', ['driver' => 'array', 'serialize' => false]);
+    config()->set('services.remnawave.url', 'https://rw-crm.example.test');
+    config()->set('services.remnawave.token', 'fixture-token');
+    Cache::forgetDriver('redis');
+    Cache::store('redis')->flush();
+
+    return 'crm:rw:inventory:v1:'.hash('sha256', 'https://rw-crm.example.test|fixture-token');
+}
+
+it('filters provider services through verified bindings, cached GET inventory and existing export', function (): void {
+    $key = crmProviderCache();
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    $expired = crm01bUser('member');
+    $unknown = crm01bUser('member');
+    $unlimited = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    $reseller->assignRole('member');
+    $remote = [
+        crmProviderFixture(101, crm01bOrder($buyer, 'direct', 100_000), 'ACTIVE', now()->addHours(25)->utc()->toIso8601String(), used: 100 * 1048576),
+        crmProviderFixture(102, crm01bOrder($expired, 'direct', 100_000), 'EXPIRED', '2026-11-26T00:00:00Z'),
+        crmProviderFixture(103, crm01bOrder($unknown, 'direct', 100_000), 'ACTIVE', '2026-11-28T00:00:00Z'),
+        crmProviderFixture(104, crm01bOrder($unlimited, 'direct', 100_000), 'ACTIVE', '2026-11-28T00:00:00Z', limit: 0),
+        crmProviderFixture(105, crm01bOrder($reseller, 'reseller', 100_000), 'ACTIVE', '2026-11-28T00:00:00Z'),
+    ];
+    $remote[2]['description'] = 'SkyNetwork ref:'.str_repeat('a', 64);
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => $remote, 'total' => count($remote)]])]);
+    $reader = app(ReadCrmDirectory::class);
+    $reader->handle($root->id, 'customers', crm01bFilters());
+    Http::assertNothingSent();
+
+    $filters = crm01bFilters(['period' => 'yesterday', 'advancedConditions' => [['field' => 'rw_days_left', 'operator' => 'eq', 'value' => '2']]]);
+    $data = $reader->handle($root->id, 'customers', $filters);
+    expect($data['rows']->total())->toBe(1)
+        ->and((int) $data['rows']->items()[0]->id)->toBe($buyer->id)
+        ->and($data['providerObservedAt'])->toBe(now()->timestamp);
+    $filters['advancedConditions'] = [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']];
+    expect((int) $reader->handle($root->id, 'customers', $filters)['rows']->items()[0]->id)->toBe($expired->id);
+    $filters['advancedConditions'] = [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'ACTIVE']];
+    expect($reader->handle($root->id, 'customers', $filters)['rows']->total())->toBe(2);
+    $filters['advancedConditions'] = [['field' => 'rw_remaining_mb', 'operator' => 'eq', 'value' => '0']];
+    $data = $reader->handle($root->id, 'customers', $filters);
+    expect($data['rows']->total())->toBe(1)
+        ->and((int) $data['rows']->items()[0]->id)->toBe($buyer->id);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'customers', $filters, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect($export['rows'])->toHaveCount(1)
+        ->and($export['rows'][0]['id'])->toBe($buyer->id);
+    expect(json_encode(Cache::store('redis')->get($key), JSON_THROW_ON_ERROR))->not->toContain('never-cache');
+    expect(fn () => $reader->handle($buyer->id, 'customers', $filters))->toThrow(AuthorizationException::class);
+    Http::assertSentCount(1);
+    Http::assertSent(static fn ($request): bool => $request->method() === 'GET');
+
+    $this->travel(121)->seconds();
+    $reader->handle($root->id, 'customers', $filters);
+    Http::assertSentCount(2);
+});
+
+it('rejects invalid provider criteria and refuses partial inventories instead of returning an unfiltered report', function (): void {
+    $key = crmProviderCache();
+    $root = crm01bUser('super-admin');
+    $reader = app(ReadCrmDirectory::class);
+    $filters = crm01bFilters(['advancedConditions' => [['field' => 'rw_status', 'operator' => 'gte', 'value' => 'ACTIVE']]]);
+    expect(fn () => $reader->handle($root->id, 'customers', $filters))->toThrow(ValidationException::class);
+    Http::assertNothingSent();
+
+    $filters['advancedConditions'][0]['operator'] = 'eq';
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => [], 'total' => 1]])]);
+    expect(fn () => $reader->handle($root->id, 'customers', $filters))->toThrow(ValidationException::class);
+    expect(Cache::store('redis')->get($key))->toBeNull();
+    expect(fn () => $reader->handle($root->id, 'customers', $filters))->toThrow(ValidationException::class);
+    Http::assertSentCount(1);
 });
