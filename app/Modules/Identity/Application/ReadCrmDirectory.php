@@ -8,6 +8,7 @@ use App\Modules\Billing\Application\ReadAdminCashReceipts;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ReadCrmLocalServices;
+use App\Modules\Provisioning\Application\ReadCrmProviderServices;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use App\Modules\Sales\Application\ReadCrmSales;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -71,6 +72,11 @@ final readonly class ReadCrmDirectory
     {
         $filters = $this->validateFilters($actorId, $section, $filters);
 
+        // Network I/O is outside the SQL transaction.
+        $provider = array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), ReadCrmProviderServices::FIELDS) !== []
+            ? app(ReadCrmProviderServices::class)->snapshot($actorId)
+            : null;
+
         $today = Carbon::now('Asia/Tehran')->startOfDay();
         $from = match ($filters['period']) {
             'today' => $today->copy(),
@@ -88,7 +94,7 @@ final readonly class ReadCrmDirectory
         $from = $from->utc();
         $until = $until->utc();
 
-        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage): array {
+        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage, $provider): array {
             if ($section === 'dashboard') {
                 return $this->overview($actorId, $from, $until);
             }
@@ -107,9 +113,13 @@ final readonly class ReadCrmDirectory
                 $counts = (array) $summary->first();
             }
 
+            $providerMatches = $provider === null ? [] : app(ReadCrmProviderServices::class)
+                ->matchingBuyers($actorId, $provider, $filters['advancedConditions']);
+
             return [
-                'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage),
+                'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage, $providerMatches),
                 'segments' => $counts,
+                'providerObservedAt' => $provider['observed_at'] ?? null,
             ];
         });
     }
@@ -146,7 +156,7 @@ final readonly class ReadCrmDirectory
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
             'advancedConditions.*' => ['required', 'array:field,operator,value'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count'])],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', ...ReadCrmProviderServices::FIELDS])],
             'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'gte', 'lte'])],
             'advancedConditions.*.value' => ['required'],
         ])->validate();
@@ -156,10 +166,11 @@ final readonly class ReadCrmDirectory
             throw ValidationException::withMessages(['advancedConditions' => 'Invalid customer filter scope.']);
         }
         foreach ($conditions as $condition) {
-            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
+            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status'], true);
             $rules = match ($condition['field']) {
                 'active', 'telegram', 'wallet_known', 'trial', 'seen' => ['required', 'integer', 'min:0', 'max:1'],
                 'last_seen' => ['required', 'date_format:Y-m-d'],
+                'rw_status' => ['required', 'string', Rule::in(['ACTIVE', 'EXPIRED', 'DISABLED', 'LIMITED'])],
                 'wallet' => ['required', 'integer', 'min:-1000000000000', 'max:1000000000000'],
                 'revenue' => ['required', 'integer', 'min:0', 'max:1000000000000'],
                 default => ['required', 'integer', 'min:0', 'max:1000000000'],
@@ -317,9 +328,10 @@ final readonly class ReadCrmDirectory
     }
 
     /** @param array<string, mixed> $filters
+     * @param  array<int,list<int>>  $providerMatches
      * @return LengthAwarePaginator<int, \stdClass>
      */
-    private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage): LengthAwarePaginator
+    private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches): LengthAwarePaginator
     {
         $query = $this->rankedAccounts($actorId, $resellers, $from, $until);
         if ($resellers) {
@@ -369,7 +381,7 @@ final readonly class ReadCrmDirectory
             }
         }
         if (! $resellers && ($filters['advancedConditions'] ?? []) !== []) {
-            $this->applyAdvancedConditions($actorId, $query, $filters);
+            $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches);
         }
 
         $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
@@ -496,8 +508,10 @@ final readonly class ReadCrmDirectory
             ->selectRaw('CASE WHEN is_active = 1 AND last_seen_at IS NULL THEN 1 ELSE 0 END as unknown_interaction');
     }
 
-    /** @param array<string, mixed> $filters */
-    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters): void
+    /** @param array<string, mixed> $filters
+     * @param  array<int,list<int>>  $providerMatches
+     */
+    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches): void
     {
         $conditions = $filters['advancedConditions'];
         if (array_intersect(array_column($conditions, 'field'), ['wallet', 'wallet_known']) !== []) {
@@ -509,10 +523,15 @@ final readonly class ReadCrmDirectory
         }
 
         // Keep every OR inside this group; existing cohort and basic filters are mandatory.
-        $query->where(static function (Builder $group) use ($conditions, $filters): void {
+        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches): void {
             foreach ($conditions as $index => $condition) {
-                $apply = static function (Builder $item) use ($condition): void {
+                $apply = static function (Builder $item) use ($condition, $index, $providerMatches): void {
                     $field = $condition['field'];
+                    if (in_array($field, ReadCrmProviderServices::FIELDS, true)) {
+                        $item->whereIntegerInRaw('accounts.id', $providerMatches[$index] ?? []);
+
+                        return;
+                    }
                     $operator = match ($condition['operator']) {
                         'gte' => '>=',
                         'lte' => '<=',

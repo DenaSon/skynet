@@ -602,9 +602,14 @@ final class RemnawaveSubscriptionLifecycle
 
     private function assertIdentity(RemnawaveUserSnapshot $remote, string $reference): void
     {
-        if ($remote->username !== self::username($reference) || $remote->description !== self::marker($reference)) {
+        if (! self::matchesIdentity($reference, $remote->username, $remote->description)) {
             throw new RuntimeException('Remote user is not owned by this SkyNetwork reference.');
         }
+    }
+
+    public static function matchesIdentity(string $reference, string $username, ?string $description): bool
+    {
+        return $username === self::username($reference) && $description === self::marker($reference);
     }
 
     private function api(): RemnawaveUsersApi
