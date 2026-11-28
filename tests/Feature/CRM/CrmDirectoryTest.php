@@ -1076,6 +1076,73 @@ it('combines advanced filters within the direct account cohort and preserves bas
     Http::assertNothingSent();
 });
 
+it('filters direct customers by local paid service evidence without claiming live availability', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    $review = crm01bUser('member');
+    $empty = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    $reseller->assignRole('member');
+
+    foreach ([
+        [crm01bOrder($buyer, 'direct', 100_000), 'active'],
+        [crm01bOrder($buyer, 'direct', 100_000), 'needs_review'],
+        [crm01bOrder($review, 'direct', 100_000, 'paid'), 'needs_review'],
+        [crm01bOrder($empty, 'direct', 100_000, 'refunded'), 'active'],
+        [crm01bOrder($empty, 'direct', 100_000, 'pending_payment', false), 'active'],
+        [crm01bOrder($reseller, 'reseller', 100_000), 'active'],
+    ] as [$order, $state]) {
+        $subscription = DB::table('provisioning_subscriptions')->insertGetId([
+            'reference' => 'crm-service-filter-'.$order,
+            'remote_username' => 'crm-service-filter-'.$order,
+            'state' => $state,
+            'last_operation_key' => 'crm-service-filter-'.$order,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('provisioning_order_links')->insert([
+            'sales_order_id' => $order,
+            'provisioning_subscription_id' => $subscription,
+        ]);
+    }
+
+    // A paid order without a linked service is not recorded service evidence.
+    crm01bOrder($empty, 'direct', 100_000, 'paid');
+
+    $reader = app(ReadCrmDirectory::class);
+    $criteria = crm01bFilters([
+        'period' => 'yesterday',
+        'segment' => 'off',
+        'advancedMode' => 'and',
+        'advancedConditions' => [['field' => 'service_count', 'operator' => 'gte', 'value' => '2']],
+    ]);
+    $rows = $reader->handle($root->id, 'customers', $criteria)['rows'];
+    expect($rows->total())->toBe(1)
+        ->and((int) $rows->items()[0]->id)->toBe($buyer->id);
+
+    $active = ['field' => 'service_active_count', 'operator' => 'gte', 'value' => '1'];
+    $needsReview = ['field' => 'service_review_count', 'operator' => 'gte', 'value' => '1'];
+    $criteria['advancedConditions'] = [$active, $needsReview];
+    expect($reader->handle($root->id, 'customers', $criteria)['rows']->total())->toBe(1);
+    $criteria['advancedMode'] = 'or';
+    expect($reader->handle($root->id, 'customers', $criteria)['rows']->total())->toBe(2);
+
+    $criteria['advancedConditions'] = [['field' => 'service_count', 'operator' => 'eq', 'value' => '0']];
+    $rows = $reader->handle($root->id, 'customers', $criteria)['rows'];
+    expect($rows->total())->toBe(1)
+        ->and((int) $rows->items()[0]->id)->toBe($empty->id);
+    $manager = app(ManageCrmSavedFilters::class);
+    $preset = $manager->save($root->id, 'Local service evidence', $criteria);
+    expect($manager->load($root->id, $preset)['criteria']['advancedConditions'])->toBe($criteria['advancedConditions']);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'customers', $criteria, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect($export['rows'])->toHaveCount(1)
+        ->and($export['rows'][0]['id'])->toBe($empty->id);
+
+    expect(fn () => $reader->handle($buyer->id, 'customers', $criteria))->toThrow(AuthorizationException::class);
+    expect(fn () => $reader->handle($root->id, 'resellers', $criteria))->toThrow(ValidationException::class);
+    Http::assertNothingSent();
+});
+
 it('rejects malformed advanced conditions instead of falling back to an unfiltered list', function (): void {
     $root = crm01bUser('super-admin');
     $reader = app(ReadCrmDirectory::class);
@@ -1088,6 +1155,8 @@ it('rejects malformed advanced conditions instead of falling back to an unfilter
         ['advancedConditions' => [[...$valid, 'value' => ['1']]]],
         ['advancedConditions' => [[...$valid, 'value' => '1 OR 1=1']]],
         ['advancedConditions' => [['field' => 'trial', 'operator' => 'gte', 'value' => '1']]],
+        ['advancedConditions' => [['field' => 'service_count', 'operator' => 'gte', 'value' => '-1']]],
+        ['advancedConditions' => [['field' => 'service_active_count', 'operator' => 'eq', 'value' => '1.5']]],
         ['advancedConditions' => [['field' => 'last_seen', 'operator' => 'eq', 'value' => '2026-02-30']]],
     ] as $invalid) {
         expect(fn () => $reader->handle($root->id, 'customers', crm01bFilters($invalid)))->toThrow(ValidationException::class);

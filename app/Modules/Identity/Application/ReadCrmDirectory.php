@@ -7,6 +7,7 @@ namespace App\Modules\Identity\Application;
 use App\Modules\Billing\Application\ReadAdminCashReceipts;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Provisioning\Application\ReadCrmLocalServices;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use App\Modules\Sales\Application\ReadCrmSales;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -145,7 +146,7 @@ final readonly class ReadCrmDirectory
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
             'advancedConditions.*' => ['required', 'array:field,operator,value'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen'])],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count'])],
             'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'gte', 'lte'])],
             'advancedConditions.*.value' => ['required'],
         ])->validate();
@@ -368,7 +369,7 @@ final readonly class ReadCrmDirectory
             }
         }
         if (! $resellers && ($filters['advancedConditions'] ?? []) !== []) {
-            $this->applyAdvancedConditions($query, $filters);
+            $this->applyAdvancedConditions($actorId, $query, $filters);
         }
 
         $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
@@ -496,11 +497,15 @@ final readonly class ReadCrmDirectory
     }
 
     /** @param array<string, mixed> $filters */
-    private function applyAdvancedConditions(Builder $query, array $filters): void
+    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters): void
     {
         $conditions = $filters['advancedConditions'];
         if (array_intersect(array_column($conditions, 'field'), ['wallet', 'wallet_known']) !== []) {
             $query->leftJoinSub(ReadAdminWalletSummary::walletRankingsQuery(), 'advanced_wallet', 'advanced_wallet.user_id', '=', 'accounts.id');
+        }
+
+        if (array_intersect(array_column($conditions, 'field'), ['service_count', 'service_active_count', 'service_review_count']) !== []) {
+            $query->leftJoinSub(app(ReadCrmLocalServices::class)->evidence($actorId), 'advanced_services', 'advanced_services.buyer_user_id', '=', 'accounts.id');
         }
 
         // Keep every OR inside this group; existing cohort and basic filters are mandatory.
@@ -545,6 +550,9 @@ final readonly class ReadCrmDirectory
                             'transactions' => 'COALESCE(purchases.transactions, 0)',
                             'revenue' => 'COALESCE(purchases.revenue_rials, 0)',
                             'wallet' => 'advanced_wallet.balance_rials',
+                            'service_count' => 'COALESCE(advanced_services.service_count, 0)',
+                            'service_active_count' => 'COALESCE(advanced_services.service_active_count, 0)',
+                            'service_review_count' => 'COALESCE(advanced_services.service_review_count, 0)',
                             default => throw new \LogicException('Unexpected CRM filter field.'),
                         };
                         $item->whereRaw("$column $operator ?", [in_array($field, ['revenue', 'wallet'], true) ? $value * 10 : $value]);

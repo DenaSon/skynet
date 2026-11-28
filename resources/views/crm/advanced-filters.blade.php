@@ -11,6 +11,9 @@
             'trial' => 'شاهد فعال‌سازی تست',
             'seen' => 'شاهد تعامل با بات فروش',
             'last_seen' => 'تاریخ آخرین تعامل بات فروش (میلادی)',
+            'service_count' => 'تعداد سرویس خریداری‌شده ثبت‌شده',
+            'service_active_count' => 'تعداد سرویس با ثبت فعال محلی',
+            'service_review_count' => 'تعداد سرویس نیازمند بررسی',
         ];
     @endphp
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -41,6 +44,9 @@
                 <x-button label="حذف شرط" icon="o-trash" wire:click="removeAdvancedCondition({{ (int) $index }})" class="btn-ghost btn-sm text-error" />
             </div>
         @endforeach
-        <p class="text-xs text-base-content/70">مانده کیف پول، تست و تعامل مستقل از بازه گزارش‌اند. نبود شواهد تعامل یا رکورد کیف پول به معنی صفر نیست.</p>
+        <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. نبود شواهد تعامل یا رکورد کیف پول به معنی صفر نیست.</p>
+        @if (array_intersect(array_column($advancedConditions, 'field'), ['service_count', 'service_active_count', 'service_review_count']) !== [])
+            <p class="text-xs text-base-content/70">تعداد سرویس‌ها بر اساس سفارش پرداخت‌شده یا تکمیل‌شده و سرویس متصل به آن در سوابق داخلی است. تست رایگان در این شمارش نیست. ثبت فعال محلی به معنی فعال بودن فعلی، باقی‌ماندن اعتبار یا عدم انقضا نیست.</p>
+        @endif
     @endif
 </div>
