@@ -12,7 +12,10 @@
         p { color: #64748b; line-height: 1.9; }
         .error { margin: 16px 0; color: #b91c1c; }
         button { width: 100%; margin-top: 12px; padding: 12px 16px; border: 0; border-radius: 9px; background: #0f766e; color: #fff; font: inherit; cursor: pointer; }
-        button.secondary { background: #e2e8f0; color: #334155; }
+        button.secondary, a.secondary { background: #e2e8f0; color: #334155; }
+        a.secondary { display: block; box-sizing: border-box; text-align: center; margin-top: 12px; padding: 12px 16px; border-radius: 9px; text-decoration: none; }
+        main { box-sizing: border-box; }
+        .hint { font-size: 13px; }
     </style>
 </head>
 <body>
@@ -24,10 +27,14 @@
         <p class="error" role="alert">{{ session('telegram_auth_error') }}</p>
     @endif
 
-    <form method="post" action="{{ route('crm.telegram.start') }}">
+    <form method="post" action="{{ route('crm.telegram.start') }}" rel="noopener">
         @csrf
         <button type="submit">ادامه با تلگرام</button>
+        <button class="secondary" type="submit" formtarget="_blank">باز کردن تلگرام در زبانه جدید</button>
     </form>
+
+    <p class="hint">پس از تأیید در برنامه تلگرام، به همان مرورگری که ورود را آغاز کرده‌اید برگردید. اگر صفحه تلگرام متوقف شد، به این صفحه برگردید و وضعیت ورود را بررسی کنید. اگر هنوز تأیید نشده است، زبانه قبلی تلگرام را ببندید و دوباره تلاش کنید.</p>
+    <a class="secondary" href="{{ route('crm.telegram.challenge') }}">بررسی وضعیت ورود</a>
 
     <form method="post" action="{{ route('logout') }}">
         @csrf

@@ -13,6 +13,7 @@ use App\Modules\Identity\Infrastructure\Telegram\TelegramOidcClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 final readonly class TelegramAuthenticationController
@@ -25,9 +26,13 @@ final readonly class TelegramAuthenticationController
         private RecordIdentityAudit $recordIdentityAudit,
     ) {}
 
-    public function challenge(): View
+    public function challenge(Request $request): View|RedirectResponse
     {
-        $this->trustedActor();
+        $actor = $this->trustedActor();
+
+        if ($this->alreadyVerified($request, $actor)) {
+            return redirect()->route('crm.dashboard');
+        }
 
         abort_unless($this->telegramOidcClient->isConfigured(), 503);
 
@@ -38,6 +43,10 @@ final readonly class TelegramAuthenticationController
     {
         $actor = $this->trustedActor();
 
+        if ($this->alreadyVerified($request, $actor)) {
+            return redirect()->route('crm.dashboard');
+        }
+
         abort_unless($this->telegramOidcClient->isConfigured(), 503);
 
         $redirectUri = route('crm.telegram.callback');
@@ -46,6 +55,8 @@ final readonly class TelegramAuthenticationController
             $redirectUri,
             (int) $actor->getKey(),
         );
+
+        Log::info('crm.telegram_oidc.started');
 
         return redirect()->away($authorization->authorizationUrl);
     }
@@ -57,6 +68,12 @@ final readonly class TelegramAuthenticationController
         $state = $request->query('state');
         $code = $request->query('code');
 
+        Log::info('crm.telegram_oidc.callback_received', [
+            'has_state' => is_string($state) && $state !== '',
+            'has_code' => is_string($code) && $code !== '',
+            'provider_error' => $request->query('error') !== null,
+        ]);
+
         try {
             $identity = $this->telegramOidcAuthentication->complete(
                 $request->session(),
@@ -66,12 +83,17 @@ final readonly class TelegramAuthenticationController
                 $redirectUri,
             );
         } catch (\Throwable $exception) {
-            report($exception);
+            Log::warning('crm.telegram_oidc.failed', [
+                'reason' => 'exchange_or_verification_failed',
+                'exception_type' => $exception::class,
+            ]);
 
             return $this->retry();
         }
 
         if ($identity === null) {
+            Log::warning('crm.telegram_oidc.failed', ['reason' => 'invalid_or_consumed_transaction']);
+
             return $this->retry();
         }
 
@@ -82,6 +104,8 @@ final readonly class TelegramAuthenticationController
         if ($freshActor === null
             || $freshActor->telegramAccount === null
             || ! hash_equals((string) $freshActor->telegramAccount->telegram_user_id, $identity->telegramUserId)) {
+            Log::warning('crm.telegram_oidc.failed', ['reason' => 'linked_account_mismatch']);
+
             return $this->retry();
         }
 
@@ -96,7 +120,21 @@ final readonly class TelegramAuthenticationController
         $request->session()->regenerate();
         $this->telegramSecondFactor->markVerifiedFor($request->session(), (int) $freshActor->getKey(), $identity->telegramUserId);
 
+        Log::info('crm.telegram_oidc.verified');
+
         return redirect()->intended(route('crm.dashboard'));
+    }
+
+    private function alreadyVerified(Request $request, User $actor): bool
+    {
+        $telegramUserId = $actor->telegramAccount?->telegram_user_id;
+
+        return is_numeric($telegramUserId)
+            && $this->telegramSecondFactor->isVerifiedFor(
+                $request->session(),
+                (int) $actor->getKey(),
+                (string) $telegramUserId,
+            );
     }
 
     private function trustedActor(): User
