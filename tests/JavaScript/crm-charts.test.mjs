@@ -10,7 +10,17 @@ test('CRM charts clone Livewire settings and destroy the exact canvas on removal
     const charts = new Map();
     const directives = new Map();
     const window = {};
+    const Persian = { firstDayOfWeek: 6 };
     let started = false;
+    let localized = false;
+    const flatpickr = Object.assign(() => {}, {
+        l10ns: {},
+        localize(locale) {
+            assert.equal(started, false);
+            assert.equal(locale, Persian);
+            localized = true;
+        },
+    });
     let destroyed = 0;
     class Chart {
         static defaults = { font: {} };
@@ -23,9 +33,14 @@ test('CRM charts clone Livewire settings and destroy the exact canvas on removal
         }
     }
     vm.runInNewContext(source, {
-        Chart, window,
+        Chart, window, flatpickr, Persian,
         Alpine: { directive(name, callback) { assert.equal(started, false); directives.set(name, callback); } },
-        Livewire: { start() { started = true; } },
+        Livewire: { start() {
+            assert.equal(window.flatpickr, flatpickr);
+            assert.equal(flatpickr.l10ns.fa, Persian);
+            assert.equal(localized, true);
+            started = true;
+        } },
     });
     assert.equal(started, true);
     assert.equal(Chart.defaults.locale, 'fa-IR');

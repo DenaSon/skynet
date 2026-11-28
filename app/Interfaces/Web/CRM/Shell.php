@@ -64,6 +64,10 @@ final class Shell extends Component
 
     public string $orderStatus = 'all';
 
+    public bool $advancedFiltersOpen = false;
+
+    public bool $savedFiltersOpen = false;
+
     public string $savedFilterId = '';
 
     public string $savedFilterName = '';
@@ -140,7 +144,7 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators')) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen'], true)) {
             $this->resetPage();
         }
     }

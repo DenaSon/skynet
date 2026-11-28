@@ -89,3 +89,17 @@ html {
 .denagate-crm .crm-tone-violet .stat-figure {
     color: #7C3AED;
 }
+
+/* DatePicker inside the CRM drawer must stay in its focus/scroll context. */
+.denagate-crm .flatpickr-wrapper {
+    width: 100%;
+}
+
+.denagate-crm .flatpickr-calendar.static {
+    inset-inline-start: 0;
+    left: auto;
+}
+
+.denagate-crm .flatpickr-calendar {
+    font-family: 'Vazirmatn', ui-sans-serif, system-ui, sans-serif;
+}

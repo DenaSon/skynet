@@ -1,6 +1,14 @@
 // CRM has its own Livewire runtime entry; do not reuse Live's recovery interceptor.
 import { Alpine, Livewire } from '../../vendor/livewire/livewire/dist/livewire.esm';
 import Chart from 'chart.js/auto';
+import flatpickr from 'flatpickr';
+import { Persian } from 'flatpickr/dist/l10n/fa.js';
+import 'flatpickr/dist/flatpickr.min.css';
+
+// Mary DatePicker resolves the global function. Locale changes labels, not the calendar system.
+flatpickr.l10ns.fa = Persian;
+flatpickr.localize(Persian);
+window.flatpickr = flatpickr;
 
 Chart.defaults.locale = 'fa-IR';
 Chart.defaults.font.family = 'Vazirmatn, sans-serif';

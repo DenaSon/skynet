@@ -1858,3 +1858,64 @@ it('rejects invalid provider criteria and refuses partial inventories instead of
     expect(fn () => $reader->handle($root->id, 'customers', $filters))->toThrow(ValidationException::class);
     Http::assertSentCount(1);
 });
+
+it('renders Mary filter controls and preserves date criteria and pagination when opening panels', function (): void {
+    $root = crm01bUser('super-admin');
+    foreach (range(1, 51) as $index) {
+        crm01bUser('member', ['name' => 'Filter UI '.$index]);
+    }
+
+    $page = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()
+        ->assertSee('crm-advanced-drawer')
+        ->assertSee('مدیریت فیلترها')
+        ->assertSee('flatpickr($refs.input', false)
+        ->assertSee('فیلترهای ذخیره‌شده');
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $page->getContent() ?: '', $matches))->toBe(1);
+
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $snapshot = htmlspecialchars_decode($matches[1], ENT_QUOTES);
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $snapshot,
+        'updates' => ['period' => 'custom', 'from' => '2026-11-27', 'until' => '2026-11-27', 'registeredFrom' => '2026-11-27'],
+        'calls' => [['path' => '', 'method' => 'setPage', 'params' => [2]]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('۱۴۰۵/۰۹/۰۶', 'تعداد نتایج: ۵۱');
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['paginators'][0]['page'])->toBe(2);
+
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['advancedFiltersOpen' => true],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['advancedFiltersOpen'])->toBeTrue()
+        ->and($state['paginators'][0]['page'])->toBe(2)
+        ->and($state['period'])->toBe('custom')
+        ->and($state['from'])->toBe('2026-11-27')
+        ->and($state['until'])->toBe('2026-11-27')
+        ->and($state['registeredFrom'])->toBe('2026-11-27');
+
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['advancedFiltersOpen' => false, 'savedFiltersOpen' => true],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['savedFiltersOpen'])->toBeTrue()
+        ->and($state['paginators'][0]['page'])->toBe(2);
+
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => [],
+        'calls' => [['path' => '', 'method' => 'resetFilters', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['period'])->toBe('all')
+        ->and($state['from'])->toBe('')
+        ->and($state['until'])->toBe('')
+        ->and($state['registeredFrom'])->toBe('')
+        ->and($state['paginators'][0]['page'])->toBe(1);
+    Http::assertNothingSent();
+});
