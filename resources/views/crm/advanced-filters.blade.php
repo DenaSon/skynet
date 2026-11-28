@@ -1,24 +1,4 @@
 <div class="space-y-4">
-    @php
-        $fields = [
-            'orders' => 'تعداد خرید معتبر در بازه گزارش',
-            'transactions' => 'تعداد تراکنش تسویه در بازه گزارش',
-            'revenue' => 'مبلغ خرید تسویه‌شده در بازه (تومان)',
-            'wallet' => 'مانده فعلی کیف پول (تومان)',
-            'wallet_known' => 'وجود رکورد کیف پول',
-            'active' => 'فعال بودن حساب',
-            'telegram' => 'اتصال تلگرام',
-            'trial' => 'شاهد فعال‌سازی تست',
-            'seen' => 'شاهد تعامل با بات فروش',
-            'last_seen' => 'تاریخ آخرین تعامل بات فروش (میلادی)',
-            'service_count' => 'تعداد سرویس خریداری‌شده ثبت‌شده',
-            'service_active_count' => 'تعداد سرویس با ثبت فعال محلی',
-            'service_review_count' => 'تعداد سرویس نیازمند بررسی',
-            'rw_status' => 'وضعیت واقعی اشتراک',
-            'rw_days_left' => 'روزهای باقی‌مانده اشتراک',
-            'rw_remaining_mb' => 'حجم باقی‌مانده اشتراک (مگابایت)',
-        ];
-    @endphp
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
             <h2 class="text-sm font-semibold text-dg-navy">فیلتر پیشرفته</h2>

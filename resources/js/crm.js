@@ -6,6 +6,7 @@ import { Persian } from 'flatpickr/dist/l10n/fa.js';
 import 'flatpickr/dist/flatpickr.min.css';
 
 // Mary DatePicker resolves the global function. Locale changes labels, not the calendar system.
+flatpickr.l10ns.fa = Persian;
 flatpickr.localize(Persian);
 window.flatpickr = flatpickr;
 
