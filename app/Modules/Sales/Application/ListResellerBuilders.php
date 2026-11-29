@@ -23,27 +23,10 @@ final readonly class ListResellerBuilders
     /** @return list<PlanSummary> */
     public function handle(int $buyerId): array
     {
-        if (! $this->buyers->isReseller($buyerId)) {
-            throw new AuthorizationException;
-        }
-
-        $results = [];
-
-        foreach ($this->plans->handle($buyerId) as $plan) {
-            if ($plan->mode !== 'builder' || $plan->audience !== 'reseller') {
-                continue;
-            }
-
-            try {
-                $this->assertAvailable($buyerId, $plan);
-            } catch (ValidationException) {
-                continue;
-            }
-
-            $results[] = $plan;
-        }
-
-        return $results;
+        return array_map(
+            static fn (array $entry): PlanSummary => $entry['plan'],
+            $this->quotes->forCatalog($buyerId, 'builder'),
+        );
     }
 
     public function find(int $buyerId, int $planId): PlanSummary
