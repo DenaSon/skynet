@@ -169,6 +169,26 @@ it('supports direct Telegram login through the shared Identity flow without a pr
         ->and($identity?->oidcSubject)->toBe('subject-specific-to-this-oidc-client');
 });
 
+it('reuses one pending Telegram OIDC transaction across repeated same-session starts', function (): void {
+    $user = telegramOidcRootUser();
+    $flow = app(TelegramOidcAuthentication::class);
+    $session = app('session.store');
+    $redirectUri = 'https://crm.denagate.ir/auth/telegram/callback';
+
+    $first = $flow->begin($session, $redirectUri, (int) $user->id);
+    $transaction = telegramOidcTransaction();
+    $second = $flow->begin($session, $redirectUri, (int) $user->id);
+
+    expect($second->authorizationUrl)->toBe($first->authorizationUrl)
+        ->and(telegramOidcTransaction())->toBe($transaction);
+
+    $otherActor = $flow->begin($session, $redirectUri, (int) $user->id + 1);
+    parse_str((string) parse_url($otherActor->authorizationUrl, PHP_URL_QUERY), $otherQuery);
+
+    expect($otherQuery['state'] ?? null)->not->toBe($transaction['state'])
+        ->and(telegramOidcTransaction()['user_id'])->toBe((int) $user->id + 1);
+});
+
 it('routes trusted CRM password login to the Telegram second factor', function (): void {
     $user = telegramOidcRootUser();
 
@@ -190,7 +210,16 @@ it('offers a recoverable CRM challenge without granting access before Telegram v
         ->get('https://crm.denagate.ir/auth/telegram')
         ->assertOk()
         ->assertSee('formtarget="_blank"', false)
-        ->assertSee('بررسی وضعیت ورود');
+        ->assertSee('ادامه با تلگرام')
+        ->assertSee('باز کردن در زبانه جدید')
+        ->assertSee('setInterval(checkStatus, 2500)', false)
+        ->assertDontSee('بررسی وضعیت ورود')
+        ->assertDontSee('برای ورود به پنل مدیریت');
+
+    $this->get('https://crm.denagate.ir/auth/telegram/status')
+        ->assertOk()
+        ->assertJson(['verified' => false, 'redirect' => null])
+        ->assertHeader('Cache-Control', 'no-store, private');
 
     $this->get('https://crm.denagate.ir/admin/crm')
         ->assertRedirect('https://crm.denagate.ir/auth/telegram');
@@ -301,6 +330,14 @@ it('verifies a real RSA-signed ID token and completes the CRM second factor', fu
         ->assertSessionHas('identity.telegram_second_factor.user_id', $user->id);
 
     $this->get('https://crm.denagate.ir/admin/crm')->assertOk();
+
+    $this->get('https://crm.denagate.ir/auth/telegram/status')
+        ->assertOk()
+        ->assertJson([
+            'verified' => true,
+            'redirect' => 'https://crm.denagate.ir/admin/crm',
+        ])
+        ->assertHeader('Cache-Control', 'no-store, private');
 
     Http::assertSent(function (HttpRequest $request) use ($transaction): bool {
         return $request->url() === 'https://oauth.telegram.org/token'
