@@ -194,6 +194,67 @@ final class OrderReader
         });
     }
 
+    /**
+     * Recheck the existing active-buyer gate without fetching an order row.
+     * The return value of isReseller is intentionally not used: this reader
+     * also serves active members, while inactive/missing accounts are denied.
+     */
+    public function assertActiveBuyer(int $buyerId): void
+    {
+        app(ResolveSalesBuyer::class)->isReseller($buyerId);
+    }
+
+    /**
+     * Read a bounded set of orders owned by one active buyer in a single query.
+     * Results preserve the requested ID order; missing/foreign IDs fail closed.
+     *
+     * @param  list<int>  $orderIds
+     * @return list<OrderDetails>
+     */
+    public function findMany(int $buyerId, array $orderIds): array
+    {
+        $this->assertActiveBuyer($buyerId);
+
+        if (! array_is_list($orderIds) || count($orderIds) > 50) {
+            throw ValidationException::withMessages(['orders' => 'Invalid order lookup.']);
+        }
+
+        $seen = [];
+        foreach ($orderIds as $orderId) {
+            if (! is_int($orderId) || $orderId < 1 || isset($seen[$orderId])) {
+                throw ValidationException::withMessages(['orders' => 'Invalid order lookup.']);
+            }
+
+            $seen[$orderId] = true;
+        }
+
+        if ($orderIds === []) {
+            return [];
+        }
+
+        $rows = DB::table('sales_orders')
+            ->where('buyer_user_id', $buyerId)
+            ->whereIn('id', $orderIds)
+            ->get();
+
+        $ordersById = [];
+        foreach ($rows as $row) {
+            $order = $this->map($row);
+            $ordersById[$order->id] = $order;
+        }
+
+        $orders = [];
+        foreach ($orderIds as $orderId) {
+            if (! isset($ordersById[$orderId])) {
+                throw ValidationException::withMessages(['orders' => 'Order not found.']);
+            }
+
+            $orders[] = $ordersById[$orderId];
+        }
+
+        return $orders;
+    }
+
     public function find(int $buyerId, int $orderId): OrderDetails
     {
         app(ResolveSalesBuyer::class)->isReseller($buyerId);

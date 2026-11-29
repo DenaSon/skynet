@@ -56,7 +56,7 @@ final readonly class SubscriptionOwnershipQuery
         $hasNext = count($ids) > $limit;
         $ids = array_slice($ids, 0, $limit);
 
-        $orders = array_map(fn (int $id): OrderDetails => $this->orders->find($buyerId, $id), $ids);
+        $orders = $ids === [] ? [] : $this->orders->findMany($buyerId, $ids);
         $states = $this->statesFor($orders);
         $items = array_map(fn (OrderDetails $order): SubscriptionSummary => $this->summary($order, $states[$order->id] ?? null), $orders);
 
@@ -68,8 +68,8 @@ final readonly class SubscriptionOwnershipQuery
     /** @return array{total:int, activeRecorded:int, needsReview:int} */
     public function serviceCounts(int $buyerId): array
     {
-        // Force the existing active-buyer access check even when the query is empty.
-        $this->orders->page($buyerId, 1);
+        // Recheck the existing active-buyer gate without fetching an unused order page.
+        $this->orders->assertActiveBuyer($buyerId);
         $row = $this->serviceQuery($buyerId)
             ->selectRaw('COUNT(*) AS total')
             ->selectRaw("SUM(CASE WHEN subscriptions.state = 'active' THEN 1 ELSE 0 END) AS active_recorded")

@@ -6,6 +6,7 @@ use App\Modules\Sales\Application\CalculateQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\ConfigureRate;
 use App\Modules\Sales\Application\CreatePendingOrder;
+use App\Modules\Sales\Application\OrderReader;
 use App\Modules\Sales\Application\OrderDetails;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
@@ -233,4 +234,104 @@ it('batches subscription mapping lookups once for a page rather than performing 
     expect($results->items)->toHaveCount(12)
         ->and(count($mapped))->toBe(1)
         ->and(collect($results->items)->pluck('status')->unique()->all())->toBe(['active']);
+});
+
+
+it('loads linked service orders in one owner-scoped batch independent of page size', function (): void {
+    e1Catalog();
+    $buyer = User::factory()->create();
+    $other = User::factory()->create();
+    $ownedOrderIds = [];
+
+    for ($i = 0; $i < 8; $i++) {
+        $order = e1Order($buyer);
+        DB::table('sales_orders')->where('id', $order->id)->update(['status' => 'paid']);
+        e1Subscription($order->id);
+        $ownedOrderIds[] = $order->id;
+    }
+
+    $foreignOrder = e1Order($other);
+    DB::table('sales_orders')->where('id', $foreignOrder->id)->update(['status' => 'paid']);
+    e1Subscription($foreignOrder->id);
+
+    $reader = app(SubscriptionOwnershipQuery::class);
+    $measure = static function (int $limit) use ($reader, $buyer): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            $page = $reader->servicePage($buyer->id, $limit);
+            $queryCount = count(DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        return [$page, $queryCount];
+    };
+
+    [$smallPage, $smallQueryCount] = $measure(2);
+    [$largePage, $largeQueryCount] = $measure(6);
+
+    expect($smallPage->items)->toHaveCount(2)
+        ->and($largePage->items)->toHaveCount(6)
+        ->and($smallQueryCount)->toBe($largeQueryCount)
+        ->and($largeQueryCount)->toBe(5)
+        ->and(array_map(static fn ($item): int => $item->orderId, $largePage->items))
+        ->toBe(array_slice(array_reverse($ownedOrderIds), 0, 6))
+        ->and(collect($largePage->items)->pluck('status')->unique()->all())->toBe(['active'])
+        ->and(collect($largePage->items)->pluck('orderId')->contains($foreignOrder->id))->toBeFalse();
+});
+
+it('checks service-count access without fetching an unused order page', function (): void {
+    e1Catalog();
+    $buyer = User::factory()->create();
+    e1Order($buyer); // Pending and unlinked; excluded from service totals.
+
+    $activeOrder = e1Order($buyer);
+    DB::table('sales_orders')->where('id', $activeOrder->id)->update(['status' => 'paid']);
+    e1Subscription($activeOrder->id, 'active');
+
+    $reviewOrder = e1Order($buyer);
+    DB::table('sales_orders')->where('id', $reviewOrder->id)->update(['status' => 'fulfilled']);
+    e1Subscription($reviewOrder->id, 'needs_review');
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    try {
+        $counts = app(SubscriptionOwnershipQuery::class)->serviceCounts($buyer->id);
+        $queries = DB::getQueryLog();
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    $salesOrderReads = array_filter(
+        $queries,
+        static fn (array $query): bool => str_contains($query['query'], 'sales_orders'),
+    );
+
+    expect($counts)->toBe(['total' => 2, 'activeRecorded' => 1, 'needsReview' => 1])
+        ->and(count($salesOrderReads))->toBe(1);
+});
+
+it('keeps batched order reads owner-scoped and rechecks active buyers even for empty input', function (): void {
+    e1Catalog();
+    $buyer = User::factory()->create();
+    $other = User::factory()->create();
+    $owned = e1Order($buyer);
+    $foreign = e1Order($other);
+    $reader = app(OrderReader::class);
+
+    $orders = $reader->findMany($buyer->id, [$owned->id]);
+
+    expect($orders)->toHaveCount(1)
+        ->and($orders[0]->id)->toBe($owned->id)
+        ->and(fn () => $reader->findMany($buyer->id, [$foreign->id]))
+        ->toThrow(ValidationException::class)
+        ->and(fn () => $reader->findMany($buyer->id, [$owned->id, $owned->id]))
+        ->toThrow(ValidationException::class);
+
+    $buyer->forceFill(['is_active' => false])->save();
+
+    expect(fn () => $reader->findMany($buyer->id, []))->toThrow(AuthorizationException::class);
 });
