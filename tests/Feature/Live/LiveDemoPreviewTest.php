@@ -181,8 +181,8 @@ it('keeps Demo UI close to the real dashboard while exposing no operational call
     $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
 
     expect($preview)->toContain('<x-live.shell section="overview" :demo="true">')
-        ->toContain('dg-card-accent relative overflow-hidden bg-gradient-to-bl')
-        ->toContain('grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-5')
+        ->toContain('data-surface="wallet"')
+        ->toContain('data-layout="overview-bento"')
         ->toContain('grid grid-cols-3 gap-2.5 sm:gap-3')
         ->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="false" />')
         ->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')

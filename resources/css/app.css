@@ -70,6 +70,28 @@
         color: var(--color-dg-ink);
     }
 
+    /* UI-02: the overview balance is the only dark surface in the light shell. */
+    .denagate-live .dg-card[data-surface="wallet"] {
+        border-color: var(--color-dg-ink);
+        background: var(--color-dg-ink);
+        color: #fff;
+    }
+
+    .denagate-live .dg-card[data-surface="wallet"] .dg-stat {
+        color: #fff;
+        font-size: clamp(1.75rem, 6vw, 2.5rem);
+    }
+
+    .denagate-live .dg-card[data-surface="wallet"] .dg-btn-secondary:not(:disabled) {
+        border-color: #475569;
+        background: #243247;
+        color: #fff;
+    }
+
+    .denagate-live .dg-card[data-surface="wallet"] .dg-btn-secondary:hover:not(:disabled) {
+        background: #334155;
+    }
+
     .denagate-live .dg-stat {
         display: inline-block;
         max-width: 100%;
