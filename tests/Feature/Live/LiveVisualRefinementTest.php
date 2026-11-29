@@ -50,7 +50,8 @@ it('renders the P0 visual primitives on overview, shopping and credit without bu
 });
 
 it('limits visual changes to P2A screens and keeps Livewire bindings and compact list controls intact', function (): void {
-    $template = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $template = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
     $layout = file_get_contents(resource_path('views/live/layout.blade.php'));
     $entry = file_get_contents(resource_path('views/live/entry.blade.php'));
 
@@ -59,15 +60,15 @@ it('limits visual changes to P2A screens and keeps Livewire bindings and compact
         ->toContain('type="range" name="duration_days"')
         ->toContain('type="range" name="volume_gb"')
         ->toContain('x-model.number="value"')
-        ->toContain('x-on:click="$wire.chooseBuilderVolume(value)"')
-        ->toContain('x-on:click="$wire.chooseBuilderDays(value)"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderVolume(value)"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderDays(value)"')
         ->toContain('wire:model="customerUsername"')
         ->toContain('wire:click="previewQuote"')
-        ->toContain('wire:click="confirmOrder"')
+        ->toContain('x-on:click="$wire.confirmOrder()"')
         ->toContain('wire:click="prepareWalletPayment"')
         ->toContain('wire:click="confirmWalletPayment"')
         ->toContain('wire:click="cancelWalletPayment"')
-        ->toContain('wire:click="openOrder(')
+        ->toContain('x-on:click="$wire.openOrder(')
         ->toContain('wire:click="$refresh"')
         ->toContain('min-h-11 w-full items-center justify-between')
         ->and(file_get_contents(resource_path('views/live/partials/credit-wallet.blade.php')))->toContain('dg-status" data-tone="{{ match ($topup[\'status\'])')
@@ -80,7 +81,8 @@ it('limits visual changes to P2A screens and keeps Livewire bindings and compact
 
 it('uses opt-in compact plan styling shared with the read-only demo without changing operational controls', function (): void {
     $css = file_get_contents(resource_path('css/app.css'));
-    $live = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $live = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
     $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
 
     expect($css)->toContain('.denagate-live .dg-plan-card {')

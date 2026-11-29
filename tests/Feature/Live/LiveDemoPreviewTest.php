@@ -175,7 +175,8 @@ it('keeps signed Demo sessions and exit independent of an existing real reseller
 
 it('keeps Demo UI close to the real dashboard while exposing no operational callbacks', function (): void {
     $preview = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
-    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
     $report = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
     $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
 

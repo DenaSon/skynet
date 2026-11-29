@@ -14,6 +14,7 @@ use App\Modules\Sales\Application\PlanPricingDefinition;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\Computed;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
@@ -291,7 +292,7 @@ it('renders two local Alpine slider stages with valid shortcuts and safe quote t
         ->assertSee('مرحله ۱ از ۲')
         ->assertSee('type="range" name="volume_gb"', false)
         ->assertSee('x-model.number="value"', false)
-        ->assertSee('x-on:click="$wire.chooseBuilderVolume(value)"', false)
+        ->assertSee('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderVolume(value)"', false)
         ->assertSee('۲۰ گیگ')
         ->assertSee('۷۵ گیگ')
         ->assertDontSee('150 گیگ')
@@ -305,7 +306,7 @@ it('renders two local Alpine slider stages with valid shortcuts and safe quote t
         ->assertSet('gbInput', '75')
         ->assertSee('مرحله ۲ از ۲')
         ->assertSee('name="duration_days"', false)
-        ->assertSee('x-on:click="$wire.chooseBuilderDays(value)"', false)
+        ->assertSee('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderDays(value)"', false)
         ->assertSee('۱۵ روز')
         ->assertSee('۹۰ روز')
         ->assertDontSee('name="volume_gb"', false)
@@ -426,5 +427,61 @@ it('keeps presets on the original immediate quote path and never displays builde
         ->assertSee('پیش‌فاکتور شما')
         ->assertDontSee('name="volume_gb"', false)
         ->assertDontSee('name="duration_days"', false);
+    live3aAssertNoCommerceWrites();
+});
+
+it('isolates plan selection and previews while order creation and payment keep the root render', function (): void {
+    $catalog = file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+
+    expect($catalog)->toContain("@island(name: 'shop-catalog', always: true)")
+        ->toContain("@if (\$this->section === 'shop' && \$this->createdOrderId === null)")
+        ->toContain('$catalog = $this->shopCatalog;')
+        ->toContain('wire:click="selectPlan(')
+        ->toContain('wire:click="previewQuote"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderVolume(value)"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderDays(value)"')
+        ->toContain('x-on:click="$wire.confirmOrder()"')
+        ->toContain('x-on:click="$wire.openOrder(')
+        ->not->toContain('wire:click="confirmOrder"')
+        ->not->toContain('confirmWalletPayment')
+        ->not->toContain('prepareWalletPayment')
+        ->and($dashboard)->toContain("@include('live.partials.shop-catalog')")
+        ->toContain('wire:click="confirmWalletPayment"')
+        ->toContain('wire:click="prepareWalletPayment"');
+
+    expect((new ReflectionMethod(Dashboard::class, 'shopCatalog'))->getAttributes(Computed::class))
+        ->toHaveCount(1);
+});
+
+it('does not read plan prices on unrelated section updates and refreshes the published catalog on return', function (): void {
+    $root = live3aRoot();
+    $reseller = live3aReseller(933319);
+    $plan = live3aPlan($root, 'island-catalog');
+
+    $this->actingAs($reseller)->withSession(['denagate_live.user_id' => $reseller->id]);
+    $page = Livewire::test(Dashboard::class)->call('showSection', 'shop')
+        ->assertSee('پلن island-catalog');
+
+    foreach (['credit', 'services', 'reports'] as $section) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            $page->call('showSection', $section);
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        expect(array_filter(
+            $queries,
+            static fn (array $query): bool => str_contains($query['query'], 'sales_plan_prices'),
+        ))->toBe([]);
+    }
+
+    DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['status' => 'inactive']);
+    $page->call('showSection', 'shop')->assertDontSee('پلن island-catalog');
+
     live3aAssertNoCommerceWrites();
 });
