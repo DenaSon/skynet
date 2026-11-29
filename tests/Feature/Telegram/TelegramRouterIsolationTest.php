@@ -408,7 +408,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     foreach ([
         'begin:{id}:{page}', 'apply:{id}:{page}:{token}',
         'cancel:{id}:{page}:{token}', 'status:{id}:{page}',
-        'reconcile:{id}:{page}',
+        'reconcile:{id}:{page}', 'review:{id}:{page}',
+        'close:{id}:{page}:{token}',
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari5:'.$name;
     }
@@ -461,8 +462,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(415)
-        ->and(count(array_unique($legacy)))->toBe(415);
+        ->and(count($legacy))->toBe(417)
+        ->and(count(array_unique($legacy)))->toBe(417);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

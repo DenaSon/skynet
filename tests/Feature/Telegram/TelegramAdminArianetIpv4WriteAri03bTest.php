@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
+use App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -124,9 +125,11 @@ function ari5Fake(array &$state): void
                 return Http::response(['error' => 'unexpected write'], 400);
             }
 
-            return $state['post'] === 'uncertain'
-                ? Http::response(['error' => 'temporary'], 503)
-                : Http::response(['action_id' => 87], 202);
+            return match ($state['post']) {
+                'uncertain' => Http::response(['error' => 'temporary'], 503),
+                'rejected' => Http::response(['error' => 'rejected'], 402),
+                default => Http::response(['action_id' => 87], 202),
+            };
         }
 
         if ($request->method() !== 'GET') {
@@ -143,6 +146,9 @@ function ari5Fake(array &$state): void
                     'fee' => $state['fee'], 'currency' => 'IRR',
                 ],
             ]]);
+        }
+        if (str_starts_with($url, $cloud.'/servers/'.ARI5_SERVER.'/actions?')) {
+            return Http::response(['data' => $state['history'] ?? []]);
         }
         if ($url === $cloud.'/actions/87') {
             return Http::response(['data' => [
@@ -488,4 +494,68 @@ it('blocks standalone changes when a dependency exists or appears after confirma
     $state['dnsDependency'] = true;
     expect(fn () => $changes->apply($user->id, ARI5_SERVER, $prepared['token']))->toThrow(RuntimeException::class);
     ari5OnlyCloudPost(0);
+});
+
+it('releases a definite IPv4 rejection without replaying the original intent', function (): void {
+    $user = ari5Root();
+    ari5Link($user);
+    $state = ari5State();
+    $state['post'] = 'rejected';
+    ari5Fake($state);
+    $changes = app(ChangeAdminArianetIpv4::class);
+
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    expect($changes->apply($user->id, ARI5_SERVER, $prepared['token'])['status'])->toBe('failed');
+    expect(DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI5_SERVER)->value('active_server_id'))->toBeNull();
+    expect(fn () => $changes->apply($user->id, ARI5_SERVER, $prepared['token']))->toThrow(RuntimeException::class);
+    expect($changes->prepare($user->id, ARI5_SERVER)['token'])->not->toBe($prepared['token']);
+    ari5OnlyCloudPost(1);
+});
+
+it('reviews an ambiguous unchanged IP only after fresh idle evidence and one-use confirmation', function (): void {
+    $user = ari5Root();
+    ari5Link($user);
+    $state = ari5State();
+    $state['post'] = 'uncertain';
+    ari5Fake($state);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    $changes->apply($user->id, ARI5_SERVER, $prepared['token']);
+    expect(fn () => $changes->reviewUnknown($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
+    $this->travel(11)->minutes();
+    $state['history'] = [['id' => 87, 'status' => 'running']];
+    expect(fn () => $changes->reviewUnknown($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
+    $state['history'] = [['id' => 87, 'status' => 'error']];
+    $review = $changes->reviewUnknown($user->id, ARI5_SERVER);
+    $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']);
+    expect($changes->status($user->id, ARI5_SERVER)['status'])->toBe('reviewed');
+    expect(fn () => $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']))->toThrow(RuntimeException::class);
+    expect($changes->prepare($user->id, ARI5_SERVER)['token'])->not->toBe($prepared['token']);
+    ari5OnlyCloudPost(1);
+});
+
+it('retains the lock for a changed linked IPv4 discovered during review and blocks link removal', function (): void {
+    $user = ari5Root();
+    ari5Link($user);
+    $state = ari5State();
+    $state['post'] = 'uncertain';
+    ari5Fake($state);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $links = app(ManageAdminArianetCloudLinks::class);
+    $unlink = $links->preview($user->id, ARI5_SERVER, null);
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    $changes->apply($user->id, ARI5_SERVER, $prepared['token']);
+    expect(fn () => $links->apply($user->id, $unlink))->toThrow(RuntimeException::class);
+    $this->travel(11)->minutes();
+    $state['ipv4'] = '62.144.51.205';
+    $review = $changes->reviewUnknown($user->id, ARI5_SERVER);
+    $state['ipv4'] = '62.144.51.206';
+    expect(fn () => $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']))->toThrow(RuntimeException::class);
+    $review = $changes->reviewUnknown($user->id, ARI5_SERVER);
+    $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']);
+    expect($changes->status($user->id, ARI5_SERVER))->toMatchArray([
+        'status' => 'awaiting_coordination', 'newIpv4' => '62.144.51.206',
+    ]);
+    expect(fn () => $links->apply($user->id, $unlink))->toThrow(RuntimeException::class);
+    ari5OnlyCloudPost(1);
 });

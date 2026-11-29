@@ -104,9 +104,11 @@ final readonly class AdminArianetIpv4WriteUi
             return;
         }
 
-        $message = $status['status'] === 'accepted'
-            ? '🟡 درخواست توسط آریاسرویس پذیرفته شد؛ هنوز نتیجه نهایی مشخص نیست.'
-            : '⚠️ نتیجه درخواست قطعی نیست و به بررسی نیاز دارد. هیچ درخواست تکراری ارسال نکنید.';
+        $message = match ($status['status']) {
+            'accepted' => '🟡 درخواست توسط آریاسرویس پذیرفته شد؛ هنوز نتیجه نهایی مشخص نیست.',
+            'failed' => 'درخواست توسط آریاسرویس رد شد. پس از بررسی علت، می‌توانید درخواست جدید ثبت کنید.',
+            default => '⚠️ نتیجه درخواست قطعی نیست. از بخش وضعیت، نتیجه را بررسی کنید؛ درخواست را تکرار نکنید.',
+        };
         $this->render($bot, $message, self::statusBack($id, $page));
     }
 
@@ -170,6 +172,10 @@ final readonly class AdminArianetIpv4WriteUi
                 ->addRow(InlineKeyboardButton::make('◀️ پیش‌نمایش',
                     callback_data: 'ari4:preview:'.$id.':'.$page));
         }
+        if (in_array($row['status'], ['reserved', 'uncertain', 'needs_review', 'accepted'], true)) {
+            $buttons->addRow(InlineKeyboardButton::make('بررسی دستی نتیجه',
+                callback_data: 'ari5:review:'.$id.':'.$page));
+        }
         if ($row['status'] === 'awaiting_coordination') {
             $buttons = InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('🌐 هماهنگی دامنه‌ها و نود', callback_data: 'ari7:status:'.$id.':'.$page))
@@ -181,6 +187,8 @@ final readonly class AdminArianetIpv4WriteUi
             'accepted' => '🟡 پذیرفته‌شده؛ در انتظار نتیجه',
             'awaiting_coordination' => '⚠️ IP تغییر کرده؛ هماهنگی DNS و نود هنوز انجام نشده',
             'completed' => '✅ تعویض IP تکمیل شد',
+            'failed' => 'درخواست رد شد؛ امکان ثبت درخواست جدید وجود دارد',
+            'reviewed' => 'بررسی دستی بسته شد؛ نتیجه اولیه قطعی نیست',
             'needs_review' => '⚠️ نیازمند بررسی دستی',
             'expired', 'cancelled' => 'منقضی یا لغوشده',
             default => 'وضعیت نیازمند بررسی',
@@ -202,6 +210,61 @@ final readonly class AdminArianetIpv4WriteUi
         $rich = '<h2>📋 وضعیت تعویض IPv4</h2><table bordered striped compact>'.$rows.'</table>'
             .'<footer>'.TelegramUi::escape($footer).'</footer>';
         $this->render($bot, $simple."\n\n".TelegramUi::escape($footer), $buttons, $rich);
+    }
+
+    public function review(Nutgram $bot, string $rawId, string $rawPage): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        $id = self::number($rawId, PHP_INT_MAX);
+        $page = self::number($rawPage, 100);
+        if ($id === null || $page === null) {
+            $this->render($bot, 'درخواست معتبر نیست.', self::home());
+
+            return;
+        }
+        try {
+            $review = $this->changes->reviewUnknown($actor, $id);
+        } catch (Throwable) {
+            $this->render($bot, 'بررسی دستی هنوز ممکن نیست. حداقل ۱۰ دقیقه از آخرین تغییر وضعیت بگذرد و هیچ عملیات معلقی در آریاسرویس نباشد.', self::statusBack($id, $page));
+
+            return;
+        }
+        $warning = 'ابتدا IP فعلی و پایان عملیات را در پنل آریاسرویس بررسی کنید. این تأیید درخواست قبلی را تکرار نمی‌کند و موفقیت آن را تضمین نمی‌کند. اگر IP نود متصل تغییر کرده باشد، هماهنگی همچنان ضروری است.';
+        $buttons = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('تأیید بررسی دستی', callback_data: 'ari5:close:'.$id.':'.$page.':'.$review['token']))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'ari5:status:'.$id.':'.$page));
+        $rows = self::row('IP قبلی', $review['oldIp']).self::row('IP فعلی', $review['currentIp']);
+        $plain = '<b>بررسی دستی تعویض IP</b>'."\nIP قبلی: ".TelegramUi::escape($review['oldIp'])
+            ."\nIP فعلی: ".TelegramUi::escape($review['currentIp'])."\n\n".TelegramUi::escape($warning);
+        $rich = '<h2>بررسی دستی تعویض IP</h2><table bordered striped compact>'.$rows.'</table>'
+            .'<footer>'.TelegramUi::escape($warning).'</footer>';
+        $this->render($bot, $plain, $buttons, $rich);
+    }
+
+    public function closeReview(Nutgram $bot, string $rawId, string $rawPage, string $token): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        $id = self::number($rawId, PHP_INT_MAX);
+        $page = self::number($rawPage, 100);
+        if ($id === null || $page === null) {
+            $this->render($bot, 'درخواست معتبر نیست.', self::home());
+
+            return;
+        }
+        try {
+            $this->changes->closeUnknown($actor, $id, $token);
+        } catch (Throwable) {
+            $this->render($bot, 'تأیید بررسی ممکن نیست؛ وضعیت را دوباره بررسی کنید.', self::statusBack($id, $page));
+
+            return;
+        }
+        $this->status($bot, $rawId, $rawPage);
     }
 
     private function root(Nutgram $bot): ?int
