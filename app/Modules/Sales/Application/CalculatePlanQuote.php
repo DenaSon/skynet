@@ -35,12 +35,14 @@ final readonly class CalculatePlanQuote
      * Fresh, buyer-authorized catalog discovery only. No caller-supplied plan or
      * price records; checkout must still use handle() to revalidate its selection.
      *
-     * @param  'preset'|'builder'  $mode
      * @return list<array{plan:PlanSummary,quote:PlanPriceQuote}>
      */
     public function forCatalog(int $buyerId, string $mode): array
     {
         $reseller = $this->buyers->isReseller($buyerId);
+        if (! in_array($mode, ['preset', 'builder'], true)) {
+            throw ValidationException::withMessages(['mode' => 'Invalid catalog mode.']);
+        }
         if ($mode === 'builder' && ! $reseller) {
             throw new AuthorizationException;
         }
