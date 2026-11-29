@@ -10,6 +10,7 @@ use App\Modules\Identity\Application\TelegramOidcAuthentication;
 use App\Modules\Identity\Application\TelegramSecondFactor;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Identity\Infrastructure\Telegram\TelegramOidcClient;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -37,6 +38,17 @@ final readonly class TelegramAuthenticationController
         abort_unless($this->telegramOidcClient->isConfigured(), 503);
 
         return view('crm.telegram-challenge');
+    }
+
+    public function status(Request $request): JsonResponse
+    {
+        $actor = $this->trustedActor();
+        $verified = $this->alreadyVerified($request, $actor);
+
+        return response()->json([
+            'verified' => $verified,
+            'redirect' => $verified ? route('crm.dashboard') : null,
+        ])->header('Cache-Control', 'no-store, private');
     }
 
     public function start(Request $request): RedirectResponse
