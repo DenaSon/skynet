@@ -634,7 +634,7 @@ final readonly class ReadCrmDirectory
     }
 
     /** @param array<string, mixed> $condition
-     * @param list<mixed> $bindings
+     * @param  list<mixed>  $bindings
      */
     private static function applyNumericCriterion(Builder $query, string $column, array $condition, array $bindings = [], int $scale = 1): void
     {
