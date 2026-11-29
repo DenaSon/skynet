@@ -70,7 +70,7 @@
         color: var(--color-dg-ink);
     }
 
-    /* UI-02: the overview balance is the only dark surface in the light shell. */
+    /* UI-02/03: wallet balances share the dark surface in the light shell. */
     .denagate-live .dg-card[data-surface="wallet"] {
         border-color: var(--color-dg-ink);
         background: var(--color-dg-ink);
