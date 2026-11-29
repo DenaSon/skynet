@@ -6,8 +6,8 @@ use App\Modules\Sales\Application\CalculateQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\ConfigureRate;
 use App\Modules\Sales\Application\CreatePendingOrder;
-use App\Modules\Sales\Application\OrderReader;
 use App\Modules\Sales\Application\OrderDetails;
+use App\Modules\Sales\Application\OrderReader;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -235,7 +235,6 @@ it('batches subscription mapping lookups once for a page rather than performing 
         ->and(count($mapped))->toBe(1)
         ->and(collect($results->items)->pluck('status')->unique()->all())->toBe(['active']);
 });
-
 
 it('loads linked service orders in one owner-scoped batch independent of page size', function (): void {
     e1Catalog();
