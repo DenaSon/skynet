@@ -355,6 +355,10 @@ The Billing Action inserts one unique balanced `billing_journals(kind=topup_reve
 
 Operator approved two phases: service confirmation cleanup + customer-name search; then preset quote simplification, order follow-up and Persian auth/session recovery. Scope and acceptance: [039](039-DENAGATE-LIVE-REVIEW-FOLLOWUP.md). Source work and CI do not establish live Telegram/financial/Provider acceptance.
 
+## DenaGate Live — performance roadmap (2026-11-29)
+
+Follow the bounded, independently reviewed sequence in [docs/033-DENAGATE-LIVE-MINIAPP.md](033-DENAGATE-LIVE-MINIAPP.md): LIVE-PERF-01 measurement → 01A reseller service read batching (merged PR #645) → 01B sales-report Island pilot → 02 selective section separation → 03 query/calculation optimization → 04 evidence-led Lazy/Defer review → 05 iOS/Android/Desktop acceptance. Each increment requires its own scoped PR, regression tests and CI; no broad rewrite, new dependency, persistent financial cache or unapproved production behavior.
+
 ## Node TCP Latency — monitoring phase 2/2 (2026-10-30; live discovery correction)
 
 TCP probing continues to reuse the existing one-minute Laravel Scheduler, existing network:tcp-probe Artisan command and three-minute Cache-based UI reads. The earlier static DENAGATE_NODE_TCP_TARGETS mapping was rejected: Node UUIDs, public IPs and eligible direct ports must follow Remnawave changes automatically, **without new environment variables or manual Pod edits**.

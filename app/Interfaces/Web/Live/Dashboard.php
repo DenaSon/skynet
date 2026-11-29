@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -1370,6 +1371,31 @@ final class Dashboard extends Component
         ]);
     }
 
+    /**
+     * Load reseller sales data only when the overview/report UI actually needs it.
+     * Livewire memoizes this result for the current request, never across requests.
+     *
+     * @return array{days:int,from:string,to:string,services:int,namedServices:int,pending:int,sales:int,renewals:int,transactions:int,revenueRials:int,generatedAt:string}|null
+     */
+    #[Computed]
+    public function report(): ?array
+    {
+        $buyerId = $this->resellerId();
+        $days = $this->section === 'overview'
+            ? 30
+            : (in_array($this->reportDays, [0, 7, 30], true) ? $this->reportDays : 30);
+
+        try {
+            return app(ReadResellerSalesReport::class)->handle($buyerId, $days);
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            self::logSafeFailure('sales_report_read', $exception);
+
+            return null;
+        }
+    }
+
     public function render(): View
     {
         $userId = $this->resellerId();
@@ -1401,7 +1427,6 @@ final class Dashboard extends Component
             'renewalAvailable' => false,
             'renewalOrder' => null,
             'nextServiceCursor' => null,
-            'report' => null,
             'readError' => false,
             'catalogPresets' => [],
             'catalogBuilders' => [],
@@ -1534,12 +1559,6 @@ final class Dashboard extends Component
                 }
             }
 
-            if ($this->section === 'overview' || $this->section === 'reports') {
-                $days = in_array($this->reportDays, [0, 7, 30], true) ? $this->reportDays : 30;
-                $data['report'] = app(ReadResellerSalesReport::class)->handle(
-                    $userId, $this->section === 'overview' ? 30 : $days,
-                );
-            }
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (Throwable $exception) {

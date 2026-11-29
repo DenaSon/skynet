@@ -33,6 +33,7 @@
                     </section>
 
                     <h2 class="dg-heading mb-5 mt-8">نمای کلی</h2>
+                    @php($overviewReport = $this->report)
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-5">
                         <section class="dg-card p-5 md:p-7">
                             <p class="text-xs font-semibold text-[#536C76]">اعتبار قابل استفاده</p>
@@ -47,8 +48,12 @@
                         </section>
                         <section class="dg-card p-5 md:p-7">
                             <p class="text-xs font-semibold text-[#536C76]">خرید و تمدید · ۳۰ روز اخیر</p>
-                            <p class="dg-stat mt-3" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($report['revenueRials'], 10)) )) }} <span class="text-xs font-normal text-[#687987]">تومان</span></p>
-                            <p class="mt-1 text-xs text-[#536C76]">{{ \App\Support\PersianCalendar::number((string) ( number_format($report['transactions']) )) }} تراکنش تسویه‌شده</p>
+                            @if ($overviewReport !== null)
+                                <p class="dg-stat mt-3" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($overviewReport['revenueRials'], 10)) )) }} <span class="text-xs font-normal text-[#687987]">تومان</span></p>
+                                <p class="mt-1 text-xs text-[#536C76]">{{ \App\Support\PersianCalendar::number((string) ( number_format($overviewReport['transactions']) )) }} تراکنش تسویه‌شده</p>
+                            @else
+                                <p class="mt-3 text-sm font-semibold text-[#687987]">گزارش فروش فعلاً در دسترس نیست.</p>
+                            @endif
                             <button type="button" wire:click="showSection('reports')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary mt-4 w-full">گزارش فروش ←</button>
                         </section>
                     </div>
@@ -814,67 +819,79 @@
                     @endif
                     <p class="mt-5 text-xs leading-7 text-[#536C76]">این وضعیت‌ها از سوابق ثبت‌شده‌اند، نه بررسی لحظه‌ای اتصال.</p>
                     @endif
-                @elseif ($section === 'reports')
-                    <section aria-labelledby="report-page-title">
-                        <div class="mb-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-                            <div class="min-w-0">
-                                <p class="mb-1 text-xs font-semibold text-[#087F73]">عملکرد نمایندگی</p>
-                                <h1 id="report-page-title" class="dg-heading">گزارش فروش</h1>
-                                <p class="mt-2 text-sm leading-7 text-[#617380]">مرور خریدها و تمدیدهای پرداخت‌شده به دناگیت</p>
+                @endif
+                @island(name: 'sales-report', always: true)
+                    @if ($this->section === 'reports')
+                        @php($report = $this->report)
+                        @if ($report === null)
+                            <section class="rounded-[28px] border border-[#F0E0C9] bg-white p-7 shadow-sm" role="alert">
+                                <h1 class="text-xl font-extrabold text-[#1B2935]">دریافت اطلاعات امکان‌پذیر نیست</h1>
+                                <p class="mt-3 text-sm leading-8 text-[#687987]">لطفاً کمی بعد دوباره تلاش کنید.</p>
+                            </section>
+                        @else
+                        <section aria-labelledby="report-page-title">
+                            <div class="mb-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+                                <div class="min-w-0">
+                                    <p class="mb-1 text-xs font-semibold text-[#087F73]">عملکرد نمایندگی</p>
+                                    <h1 id="report-page-title" class="dg-heading">گزارش فروش</h1>
+                                    <p class="mt-2 text-sm leading-7 text-[#617380]">مرور خریدها و تمدیدهای پرداخت‌شده به دناگیت</p>
+                                </div>
+                                <div class="shrink-0">
+                                    <p class="mb-2 text-xs font-semibold text-[#617380]">بازه گزارش</p>
+                                    <div class="inline-flex gap-1 rounded-2xl border border-[#E7ECEF] bg-white p-1" role="group" aria-label="بازه گزارش">
+                                        @foreach ([7, 30, 0] as $days)
+                                            <button type="button" wire:click="selectReportDays({{ $days }})" wire:target="selectReportDays" wire:loading.attr="disabled"
+                                                class="{{ $report['days'] === $days ? 'dg-btn-primary' : 'dg-btn-secondary' }} min-w-0 px-3 transition-colors sm:min-w-24 sm:px-4"
+                                                aria-pressed="{{ $report['days'] === $days ? 'true' : 'false' }}">
+                                                {{ \App\Support\PersianCalendar::number((string) ( $days === 0 ? 'از ابتدا' : $days.' روز' )) }}
+                                            </button>
+                                        @endforeach
+                                    </div>
+                                    <p wire:loading.delay wire:target="selectReportDays" role="status" class="mt-2 text-xs font-semibold text-[#087F73]">در حال دریافت گزارش…</p>
+                                </div>
                             </div>
-                            <div class="shrink-0">
-                                <p class="mb-2 text-xs font-semibold text-[#617380]">بازه گزارش</p>
-                                <div class="inline-flex gap-1 rounded-2xl border border-[#E7ECEF] bg-white p-1" role="group" aria-label="بازه گزارش">
-                                    @foreach ([7, 30, 0] as $days)
-                                        <button type="button" wire:click="selectReportDays({{ $days }})" wire:target="selectReportDays" wire:loading.attr="disabled"
-                                            class="{{ $report['days'] === $days ? 'dg-btn-primary' : 'dg-btn-secondary' }} min-w-0 px-3 transition-colors sm:min-w-24 sm:px-4"
-                                            aria-pressed="{{ $report['days'] === $days ? 'true' : 'false' }}">
-                                            {{ \App\Support\PersianCalendar::number((string) ( $days === 0 ? 'از ابتدا' : $days.' روز' )) }}
-                                        </button>
+    
+                            <section class="dg-card-accent relative overflow-hidden bg-gradient-to-bl from-[#E4F8F1] via-[#F4FBF8] to-white p-6 sm:p-8" aria-labelledby="report-revenue-title">
+                                <div class="pointer-events-none absolute -left-14 -top-20 h-52 w-52 rounded-full border-[24px] border-[#C9ECE2]/60" aria-hidden="true"></div>
+                                <div class="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+                                    <div class="min-w-0">
+                                        <p class="text-xs font-bold text-[#087F73]">خلاصه عملکرد فروش</p>
+                                        <h2 id="report-revenue-title" class="mt-2 text-base font-extrabold text-[#1B2935]">مجموع خرید و تمدید از دناگیت</h2>
+                                        <p class="dg-stat dg-report-revenue mt-3 block" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($report['revenueRials'], 10)) )) }}</p>
+                                        <p class="mt-1 text-sm font-semibold text-[#536C76]">تومان</p>
+                                    </div>
+                                    <div class="min-w-0 sm:max-w-56 sm:text-left">
+                                        <span class="dg-status" data-tone="success">{{ \App\Support\PersianCalendar::number((string) ( $report['days'] === 0 ? 'از ابتدا' : 'بازه '.$report['days'].' روزه' )) }}</span>
+                                        <p class="mt-3 break-words text-xs leading-7 text-[#536C76]">
+                                            {{ \App\Support\PersianCalendar::date($report['from']) }} تا {{ \App\Support\PersianCalendar::date($report['to']) }}
+                                            <span class="whitespace-nowrap">(تهران)</span>
+                                        </p>
+                                    </div>
+                                </div>
+                            </section>
+    
+                            <section class="mt-5" aria-label="شاخص‌های فروش و حساب">
+                                <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
+                                    @foreach ([
+                                        ['خریدهای جدید', $report['sales'], true],
+                                        ['تمدیدها', $report['renewals'], true],
+                                        ['تراکنش‌های تأییدشده', $report['transactions'], true],
+                                        ['سفارش‌های در انتظار پرداخت', $report['pending'], false],
+                                        ['کل سرویس‌های ثبت‌شده', $report['services'], false],
+                                        ['سرویس‌های دارای نام', $report['namedServices'], false],
+                                    ] as [$label, $value, $isHistorical])
+                                        <x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />
                                     @endforeach
                                 </div>
-                                <p wire:loading.delay wire:target="selectReportDays" role="status" class="mt-2 text-xs font-semibold text-[#087F73]">در حال دریافت گزارش…</p>
-                            </div>
-                        </div>
-
-                        <section class="dg-card-accent relative overflow-hidden bg-gradient-to-bl from-[#E4F8F1] via-[#F4FBF8] to-white p-6 sm:p-8" aria-labelledby="report-revenue-title">
-                            <div class="pointer-events-none absolute -left-14 -top-20 h-52 w-52 rounded-full border-[24px] border-[#C9ECE2]/60" aria-hidden="true"></div>
-                            <div class="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-                                <div class="min-w-0">
-                                    <p class="text-xs font-bold text-[#087F73]">خلاصه عملکرد فروش</p>
-                                    <h2 id="report-revenue-title" class="mt-2 text-base font-extrabold text-[#1B2935]">مجموع خرید و تمدید از دناگیت</h2>
-                                    <p class="dg-stat dg-report-revenue mt-3 block" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($report['revenueRials'], 10)) )) }}</p>
-                                    <p class="mt-1 text-sm font-semibold text-[#536C76]">تومان</p>
-                                </div>
-                                <div class="min-w-0 sm:max-w-56 sm:text-left">
-                                    <span class="dg-status" data-tone="success">{{ \App\Support\PersianCalendar::number((string) ( $report['days'] === 0 ? 'از ابتدا' : 'بازه '.$report['days'].' روزه' )) }}</span>
-                                    <p class="mt-3 break-words text-xs leading-7 text-[#536C76]">
-                                        {{ \App\Support\PersianCalendar::date($report['from']) }} تا {{ \App\Support\PersianCalendar::date($report['to']) }}
-                                        <span class="whitespace-nowrap">(تهران)</span>
-                                    </p>
-                                </div>
-                            </div>
+                            </section>
+                            <p class="mt-5 text-xs leading-7 text-[#536C76]">مبالغ، پرداخت شما به دناگیت هستند؛ فروش به مشتری یا سود شما را نشان نمی‌دهند. آمار خرید مربوط به بازه انتخابی است؛ سفارش‌های در انتظار پرداخت و تعداد سرویس‌ها، وضعیت فعلی حساب را نشان می‌دهند.</p>
+    
+    
                         </section>
-
-                        <section class="mt-5" aria-label="شاخص‌های فروش و حساب">
-                            <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
-                                @foreach ([
-                                    ['خریدهای جدید', $report['sales'], true],
-                                    ['تمدیدها', $report['renewals'], true],
-                                    ['تراکنش‌های تأییدشده', $report['transactions'], true],
-                                    ['سفارش‌های در انتظار پرداخت', $report['pending'], false],
-                                    ['کل سرویس‌های ثبت‌شده', $report['services'], false],
-                                    ['سرویس‌های دارای نام', $report['namedServices'], false],
-                                ] as [$label, $value, $isHistorical])
-                                    <x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />
-                                @endforeach
-                            </div>
-                        </section>
-                        <p class="mt-5 text-xs leading-7 text-[#536C76]">مبالغ، پرداخت شما به دناگیت هستند؛ فروش به مشتری یا سود شما را نشان نمی‌دهند. آمار خرید مربوط به بازه انتخابی است؛ سفارش‌های در انتظار پرداخت و تعداد سرویس‌ها، وضعیت فعلی حساب را نشان می‌دهند.</p>
-
-
-                    </section>
-                @endif
+    
+                        @endif
+                    @endif
+                @endisland
                 @if ($salesBotUrl !== null && $section !== 'overview' && ! $readError)
                     <div class="mt-8 flex justify-center border-t border-[#E7ECEF] pt-5">
                         <a href="{{ $salesBotUrl }}" target="_blank" rel="noopener noreferrer"
