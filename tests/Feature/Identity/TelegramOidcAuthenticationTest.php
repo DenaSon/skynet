@@ -237,6 +237,14 @@ it('offers a recoverable CRM challenge without granting access before Telegram v
     expect(session()->get('identity.telegram_second_factor'))->toBeNull();
 });
 
+it('does not expose Telegram verification status to an untrusted account', function (): void {
+    $member = User::factory()->create();
+
+    $this->actingAs($member, 'web')
+        ->get('https://crm.denagate.ir/auth/telegram/status')
+        ->assertForbidden();
+});
+
 it('redirects an already verified manager from a stale challenge without starting another transaction', function (): void {
     $user = telegramOidcRootUser();
     $this->actingAs($user, 'web')->withSession([
