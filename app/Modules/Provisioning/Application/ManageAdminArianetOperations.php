@@ -525,6 +525,13 @@ final readonly class ManageAdminArianetOperations
         return $all;
     }
 
+    /** Read-only complete provider history gate for other Cloud recovery actions. */
+    public function assertIdleServerActions(int $actorId, int $serverId): void
+    {
+        $this->access->handle($actorId);
+        $this->assertIdleActions($serverId);
+    }
+
     private function assertIdleActions(int $serverId): void
     {
         foreach ($this->actionInventory($serverId) as $action) {

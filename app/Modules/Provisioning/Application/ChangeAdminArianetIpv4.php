@@ -7,7 +7,9 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -28,6 +30,7 @@ final readonly class ChangeAdminArianetIpv4
         private ManageCloudflareDns $dns,
         private ArianetCloudWriteClient $write,
         private ArianetCloudReadClient $read,
+        private ManageAdminArianetOperations $operations,
     ) {}
 
     public function enabled(bool $standalone = false): bool
@@ -88,8 +91,8 @@ final readonly class ChangeAdminArianetIpv4
 
     /**
      * Consume one trusted preview. Store "reserved" durably BEFORE the only
-     * external POST; timeout/5xx/invalid receipt becomes uncertain forever,
-     * until separate manual reconciliation. Never automatically retry.
+     * external POST. Ambiguous results require a separate read-only review;
+     * definite rejections release the slot. Never automatically retry.
      *
      * @return array{status:string,actionId:int|null}
      */
@@ -162,13 +165,18 @@ final readonly class ChangeAdminArianetIpv4
             $this->updateStatus((int) $row->id, 'accepted', $receipt['action_id']);
 
             return ['status' => 'accepted', 'actionId' => $receipt['action_id']];
+        } catch (ArianetCloudWriteRejected) {
+            DB::table(self::TABLE)->where('id', $row->id)->where('status', 'reserved')->update([
+                'status' => 'failed', 'active_server_id' => null, 'updated_at' => now(),
+            ]);
+
+            return ['status' => 'failed', 'actionId' => null];
         } catch (ArianetCloudWriteUncertain) {
             $this->updateStatus((int) $row->id, 'uncertain');
 
             return ['status' => 'uncertain', 'actionId' => null];
         } catch (Throwable) {
-            // Fail closed after reservation. Even a definite rejection is
-            // kept for operator review; no automated attempt is allowed.
+            // Unexpected failures after reservation still require review.
             $this->updateStatus((int) $row->id, 'needs_review');
 
             return ['status' => 'needs_review', 'actionId' => null];
@@ -245,11 +253,12 @@ final readonly class ChangeAdminArianetIpv4
             if (! is_array($action) || array_is_list($action)
                 || ($action['id'] ?? null) !== (int) $freshRow->action_id
                 || ($action['command'] ?? null) !== 'change_ipv4'
-                || ! is_array($resource) || ($resource['id'] ?? null) !== $serverId) {
+                || ! is_array($resource) || ($resource['id'] ?? null) !== $serverId
+                || ($resource['type'] ?? null) !== 'server') {
                 throw new RuntimeException('Cloud action identity is unverified; manual review required.');
             }
 
-            if (($action['status'] ?? null) === 'success') {
+            if (in_array($action['status'] ?? null, ['success', 'completed'], true)) {
                 $new = $this->read->server($serverId)['data'] ?? null;
                 $newIp = is_array($new) && ($new['id'] ?? null) === $serverId
                     ? ($new['ipv4'] ?? null) : null;
@@ -266,14 +275,105 @@ final readonly class ChangeAdminArianetIpv4
                     'active_server_id' => $standalone ? null : $serverId,
                     'new_ipv4' => $newIp, 'updated_at' => now(),
                 ]);
-            } elseif (($action['status'] ?? null) === 'error') {
-                $this->updateStatus((int) $freshRow->id, 'needs_review');
+            } elseif (in_array($action['status'] ?? null, ['error', 'failed'], true)) {
+                DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
+                    'status' => 'needs_review', 'updated_at' => now(),
+                ]);
             } elseif (! in_array($action['status'] ?? null, ['running', 'pending', 'queued'], true)) {
                 throw new RuntimeException('Cloud action state is unknown; manual review required.');
             }
 
             return $this->status($actorId, $serverId) ?? throw new RuntimeException('Cloud operation disappeared.');
         });
+    }
+
+    /**
+     * A review never repeats a provider write or claims the lost receipt was a success.
+     * The operator independently verifies the Cloud panel before confirming.
+     *
+     * @return array{token:string,oldIp:string,currentIp:string}
+     */
+    public function reviewUnknown(int $actorId, int $serverId): array
+    {
+        $this->access->handle($actorId);
+
+        return Cache::lock('arianet:ipv4:'.$serverId, 90)->block(2, function () use ($actorId, $serverId): array {
+            $row = $this->unknownRow($serverId);
+            $snapshot = $this->reviewSnapshot($actorId, $serverId, $row);
+            $token = bin2hex(random_bytes(12));
+            Cache::put('ari5:review:'.$actorId.':'.$token, $snapshot, now()->addMinutes(5));
+
+            return ['token' => $token, 'oldIp' => $row->old_ipv4, 'currentIp' => $snapshot['currentIp']];
+        });
+    }
+
+    public function closeUnknown(int $actorId, int $serverId, string $token): void
+    {
+        $this->access->handle($actorId);
+        if (preg_match('/\A[a-f0-9]{24}\z/D', $token) !== 1) {
+            throw new RuntimeException('Invalid IPv4 review confirmation.');
+        }
+
+        Cache::lock('arianet:ipv4:'.$serverId, 90)->block(2, function () use ($actorId, $serverId, $token): void {
+            $draft = Cache::pull('ari5:review:'.$actorId.':'.$token);
+            $row = $this->unknownRow($serverId);
+            $current = $this->reviewSnapshot($actorId, $serverId, $row);
+            if ($draft !== $current) {
+                throw new RuntimeException('IPv4 review changed or expired.');
+            }
+            $this->access->handle($actorId);
+            $changed = $current['currentIp'] !== $row->old_ipv4;
+            $coordinate = $changed && ! self::isStandalone($row->coordination_state);
+            // A linked changed IP must retain the coordination lock. A reviewed
+            // unchanged or standalone IP is terminal, but not proof of success.
+            DB::table(self::TABLE)->where('id', $row->id)->where('active_server_id', $serverId)->update([
+                'status' => $coordinate ? 'awaiting_coordination' : 'reviewed',
+                'active_server_id' => $coordinate ? $serverId : null,
+                'new_ipv4' => $changed ? $current['currentIp'] : null,
+                'updated_at' => now(),
+            ]);
+        });
+    }
+
+    private function unknownRow(int $serverId): object
+    {
+        $row = DB::table(self::TABLE)->where('active_server_id', $serverId)->first();
+        if ($row === null || ! in_array($row->status, ['reserved', 'uncertain', 'needs_review', 'accepted'], true)
+            || now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(10))) {
+            throw new RuntimeException('IPv4 operation is not ready for review.');
+        }
+
+        return $row;
+    }
+
+    /** @return array{id:int,serverId:int,state:string,updatedAt:string,currentIp:string,actionId:int|null} */
+    private function reviewSnapshot(int $actorId, int $serverId, object $row): array
+    {
+        if ($row->action_id !== null) {
+            $action = $this->read->action((int) $row->action_id)['data'] ?? null;
+            if (! is_array($action) || ($action['id'] ?? null) !== (int) $row->action_id
+                || ($action['resource']['id'] ?? null) !== $serverId || ($action['resource']['type'] ?? null) !== 'server'
+                || ($action['command'] ?? null) !== 'change_ipv4'
+                || ! in_array($action['status'] ?? null, ['success', 'error', 'completed', 'failed'], true)) {
+                throw new RuntimeException('IPv4 provider action is not terminal.');
+            }
+        }
+        $this->operations->assertIdleServerActions($actorId, $serverId);
+        $server = $this->read->server($serverId)['data'] ?? null;
+        $ip = is_array($server) ? ($server['ipv4'] ?? null) : null;
+        if (! is_array($server) || ($server['id'] ?? null) !== $serverId
+            || ! in_array($server['status'] ?? null, ['running', 'off', 'stopped', 'powered_off', 'poweredoff'], true)
+            || ($server['ip_change']['pending'] ?? null) !== false || ($server['locked'] ?? false) !== false
+            || ! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== $ip
+            || (int) explode('.', $ip)[0] >= 224) {
+            throw new RuntimeException('Cloud IPv4 or stable server state cannot be verified.');
+        }
+
+        return [
+            'id' => (int) $row->id, 'serverId' => $serverId, 'state' => $row->status,
+            'updatedAt' => (string) $row->updated_at, 'currentIp' => $ip,
+            'actionId' => $row->action_id === null ? null : (int) $row->action_id,
+        ];
     }
 
     /** @return array<string,mixed> */

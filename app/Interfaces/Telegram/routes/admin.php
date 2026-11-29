@@ -689,8 +689,7 @@ $bot->onCallbackQueryData('ari6:impact:{id}:{page}', function (Nutgram $bot, str
     app(AdminArianetIpv4DependenciesUi::class)->show($bot, $id, $page);
 });
 
-// ARI-03B: private, staging-only IPv4 write confirmation and GET status.
-// Application and transport independently fail closed in Production.
+// ARI-03: private one-use IPv4 confirmation and read-only recovery.
 $bot->onCallbackQueryData('ari5:begin:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4WriteUi::class)->prepare($bot, $id, $page);
 });
@@ -705,6 +704,13 @@ $bot->onCallbackQueryData('ari5:status:{id}:{page}', function (Nutgram $bot, str
 });
 $bot->onCallbackQueryData('ari5:reconcile:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4WriteUi::class)->status($bot, $id, $page, true);
+});
+
+$bot->onCallbackQueryData('ari5:review:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
+    app(AdminArianetIpv4WriteUi::class)->review($bot, $id, $page);
+});
+$bot->onCallbackQueryData('ari5:close:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
+    app(AdminArianetIpv4WriteUi::class)->closeReview($bot, $id, $page, $token);
 });
 
 // ARI-03A: root-only read-only IPv4 change preview (no confirmation or writes).
