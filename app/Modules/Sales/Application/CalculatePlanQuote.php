@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Application;
 
 use App\Modules\Identity\Application\ResolveSalesBuyer;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -22,6 +23,69 @@ final readonly class CalculatePlanQuote
         // attempt; never trust a Nutgram callback or previously returned DTO.
         $plan = $this->plans->find($buyerId, $planId);
 
+        $this->validateSelection($plan, $durationDays, $trafficGb);
+
+        $price = DB::table('sales_plan_prices')->where('plan_id', $planId)
+            ->where('status', 'active')->first();
+
+        return $this->quoteFromPrice($buyerId, $plan, $durationDays, $trafficGb, $price);
+    }
+
+    /**
+     * Fresh, buyer-authorized catalog discovery only. No caller-supplied plan or
+     * price records; checkout must still use handle() to revalidate its selection.
+     *
+     * @param  'preset'|'builder'  $mode
+     * @return list<array{plan:PlanSummary,quote:PlanPriceQuote}>
+     */
+    public function forCatalog(int $buyerId, string $mode): array
+    {
+        $reseller = $this->buyers->isReseller($buyerId);
+        if ($mode === 'builder' && ! $reseller) {
+            throw new AuthorizationException;
+        }
+
+        $plans = array_values(array_filter(
+            $this->plans->handle($buyerId),
+            static fn (PlanSummary $plan): bool => $mode === 'preset'
+                ? $plan->mode === 'preset' && $plan->durationDays !== null
+                : $plan->mode === 'builder' && $plan->audience === 'reseller',
+        ));
+
+        if ($plans === []) {
+            return [];
+        }
+
+        $prices = DB::table('sales_plan_prices')
+            ->whereIn('plan_id', array_map(static fn (PlanSummary $plan): int => $plan->id, $plans))
+            ->where('status', 'active')->get()->keyBy('plan_id');
+
+        $results = [];
+        foreach ($plans as $plan) {
+            $days = $mode === 'preset' ? $plan->durationDays : $plan->maxDays;
+            if ($days === null) {
+                continue;
+            }
+
+            $gb = $mode === 'preset' ? $plan->trafficGb : $plan->maxGb;
+
+            try {
+                $this->validateSelection($plan, $days, $gb);
+                $quote = $this->quoteFromPrice(
+                    $buyerId, $plan, $days, $gb, $prices->get($plan->id), $reseller,
+                );
+                $results[] = ['plan' => $plan, 'quote' => $quote];
+            } catch (ValidationException) {
+                // Inactive, stale or below-floor prices are not catalog offers.
+                continue;
+            }
+        }
+
+        return $results;
+    }
+
+    private function validateSelection(PlanSummary $plan, int $durationDays, ?int $trafficGb): void
+    {
         if ($durationDays < $plan->minDays || $durationDays > $plan->maxDays
             || ($plan->mode === 'preset' && $durationDays !== $plan->durationDays)) {
             throw ValidationException::withMessages(['duration' => 'Duration is not available for this plan.']);
@@ -36,15 +100,21 @@ final readonly class CalculatePlanQuote
             || ($plan->mode === 'preset' && $trafficGb !== $plan->trafficGb)) {
             throw ValidationException::withMessages(['traffic' => 'Traffic is not available for this plan.']);
         }
+    }
 
-        $price = DB::table('sales_plan_prices')->where('plan_id', $planId)
-            ->where('status', 'active')->first();
-
+    private function quoteFromPrice(
+        int $buyerId,
+        PlanSummary $plan,
+        int $durationDays,
+        ?int $trafficGb,
+        ?object $price,
+        ?bool $reseller = null,
+    ): PlanPriceQuote {
         if ($price === null || (int) $price->configured_plan_revision !== $plan->revision) {
             throw ValidationException::withMessages(['pricing' => 'This plan has no current published price.']);
         }
 
-        $discountPercent = $this->buyers->isReseller($buyerId) ? (int) $price->reseller_discount_percent : 0;
+        $discountPercent = ($reseller ?? $this->buyers->isReseller($buyerId)) ? (int) $price->reseller_discount_percent : 0;
         $amounts = PublishedPlanPriceAmounts::calculate(
             method: (string) $price->method,
             fixedRials: $price->fixed_price_rials === null ? null : (int) $price->fixed_price_rials,

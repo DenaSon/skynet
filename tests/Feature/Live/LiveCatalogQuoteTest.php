@@ -571,3 +571,99 @@ it('preserves direct discovery authorization and fresh published-price gates', f
 
     live3aAssertNoCommerceWrites();
 });
+
+it('batches active catalog prices by group without changing the exact quote or ordering', function (): void {
+    $root = live3aRoot();
+    $reseller = live3aReseller(933325);
+    $member = User::factory()->create();
+    $first = live3aPlan($root, 'batch-first', discount: 35);
+    $second = live3aPlan($root, 'batch-second', discount: 35);
+    $third = live3aPlan($root, 'batch-third', discount: 17);
+    $builder = live3aPlan($root, 'batch-builder', 'builder', 'reseller', 10);
+
+    $presets = app(ListQuotedPresets::class);
+    $builders = app(ListResellerBuilders::class);
+    $calculator = app(CalculatePlanQuote::class);
+
+    $countReads = static function (Closure $operation): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            $result = $operation();
+
+            return [$result, count(array_filter(
+                DB::getQueryLog(),
+                static fn (array $query): bool => str_contains($query['query'], 'sales_plan_prices'),
+            ))];
+        } finally {
+            DB::disableQueryLog();
+        }
+    };
+
+    [$offers, $reads] = $countReads(static fn () => $presets->handle($reseller->id));
+    expect($reads)->toBe(1)
+        ->and(array_map(static fn ($offer): int => $offer->plan->id, $offers))->toBe([$first, $second, $third]);
+    foreach ($offers as $offer) {
+        expect($offer->quote)->toEqual($calculator->handle($reseller->id, $offer->plan->id, 30, 30));
+    }
+
+    [$availableBuilders, $reads] = $countReads(static fn () => $builders->handle($reseller->id));
+    expect($reads)->toBe(1)
+        ->and($availableBuilders)->toEqual([$builders->find($reseller->id, $builder)]);
+
+    for ($i = 1; $i <= 3; $i++) {
+        live3aPlan($root, 'batch-extra-preset-'.$i);
+        live3aPlan($root, 'batch-extra-builder-'.$i, 'builder', 'reseller');
+    }
+
+    [$offers, $reads] = $countReads(static fn () => $presets->handle($reseller->id));
+    expect($reads)->toBe(1)->and($offers)->toHaveCount(6);
+    [$availableBuilders, $reads] = $countReads(static fn () => $builders->handle($reseller->id));
+    expect($reads)->toBe(1)->and($availableBuilders)->toHaveCount(4);
+
+    $this->actingAs($reseller)->withSession(['denagate_live.user_id' => $reseller->id]);
+    $page = Livewire::test(Dashboard::class);
+    [, $reads] = $countReads(static fn () => $page->call('showSection', 'shop'));
+    expect($reads)->toBe(2);
+
+    $public = $presets->handle($member->id);
+    expect($public)->toHaveCount(6);
+    foreach ($public as $offer) {
+        expect($offer->quote->discountPercent)->toBe(0);
+    }
+    expect(fn () => $builders->handle($member->id))->toThrow(AuthorizationException::class);
+
+    live3aAssertNoCommerceWrites();
+});
+
+it('filters unavailable or invalid batch tariffs and rechecks authorization without a cached catalog', function (): void {
+    $root = live3aRoot();
+    $reseller = live3aReseller(933326);
+    $preset = live3aPlan($root, 'batch-draft');
+    $stale = live3aPlan($root, 'batch-stale');
+    $private = live3aPlan($root, 'batch-private', audience: 'reseller');
+    $floor = live3aPlan($root, 'batch-floor', 'builder', 'reseller');
+    $presets = app(ListQuotedPresets::class);
+    $builders = app(ListResellerBuilders::class);
+
+    expect($presets->handle($reseller->id))->toHaveCount(3)
+        ->and($builders->handle($reseller->id))->toHaveCount(1);
+
+    DB::table('sales_plan_prices')->where('plan_id', $preset)->update(['status' => 'draft']);
+    DB::table('sales_plan_prices')->where('plan_id', $stale)->update(['configured_plan_revision' => 1]);
+    DB::table('sales_plan_prices')->where('plan_id', $floor)->update(['minimum_total_rials' => 1_000_000]);
+
+    expect($presets->handle($reseller->id))->toEqual([$presets->find($reseller->id, $private)])
+        ->and($builders->handle($reseller->id))->toBe([]);
+
+    $reseller->syncRoles(['member']);
+    expect($presets->handle($reseller->id))->toBe([])
+        ->and(fn () => $builders->handle($reseller->id))->toThrow(AuthorizationException::class);
+
+    $reseller->forceFill(['is_active' => false])->save();
+    expect(fn () => $presets->handle($reseller->id))->toThrow(AuthorizationException::class)
+        ->and(fn () => $builders->handle($reseller->id))->toThrow(AuthorizationException::class);
+
+    live3aAssertNoCommerceWrites();
+});

@@ -22,20 +22,10 @@ final readonly class ListQuotedPresets
     /** @return list<QuotedPreset> */
     public function handle(int $buyerId): array
     {
-        $results = [];
-
-        foreach ($this->plans->handle($buyerId) as $plan) {
-            if ($plan->mode !== 'preset' || $plan->durationDays === null) {
-                continue;
-            }
-
-            try {
-                $results[] = $this->quotePreset($buyerId, $plan);
-            } catch (ValidationException) {
-                // Draft, disabled, stale or below-floor tariffs are not offers.
-                continue;
-            }
-        }
+        $results = array_map(
+            static fn (array $entry): QuotedPreset => new QuotedPreset($entry['plan'], $entry['quote']),
+            $this->quotes->forCatalog($buyerId, 'preset'),
+        );
 
         // Sort actual buyer prices before either presenter paginates. Equal
         // prices keep the existing catalog priority through PHP's stable sort.
