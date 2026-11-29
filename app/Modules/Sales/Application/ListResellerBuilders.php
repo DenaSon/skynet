@@ -35,9 +35,7 @@ final readonly class ListResellerBuilders
             }
 
             try {
-                // The published formula must clear its minimum selling floor
-                // for at least the maximum legal configuration.
-                $this->quotes->handle($buyerId, $plan->id, $plan->maxDays, $plan->maxGb);
+                $this->assertAvailable($buyerId, $plan);
             } catch (ValidationException) {
                 continue;
             }
@@ -50,12 +48,28 @@ final readonly class ListResellerBuilders
 
     public function find(int $buyerId, int $planId): PlanSummary
     {
-        foreach ($this->handle($buyerId) as $plan) {
-            if ($plan->id === $planId) {
-                return $plan;
-            }
+        if (! $this->buyers->isReseller($buyerId)) {
+            throw new AuthorizationException;
         }
 
-        throw ValidationException::withMessages(['plan' => 'Builder not available to this reseller.']);
+        try {
+            $plan = $this->plans->find($buyerId, $planId);
+            $this->assertAvailable($buyerId, $plan);
+
+            return $plan;
+        } catch (ValidationException) {
+            throw ValidationException::withMessages(['plan' => 'Builder not available to this reseller.']);
+        }
+    }
+
+    private function assertAvailable(int $buyerId, PlanSummary $plan): void
+    {
+        if ($plan->mode !== 'builder' || $plan->audience !== 'reseller') {
+            throw ValidationException::withMessages(['plan' => 'Builder not available to this reseller.']);
+        }
+
+        // The published formula must clear its minimum selling floor
+        // for at least the maximum legal configuration.
+        $this->quotes->handle($buyerId, $plan->id, $plan->maxDays, $plan->maxGb);
     }
 }

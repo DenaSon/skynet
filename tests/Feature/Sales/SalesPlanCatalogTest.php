@@ -178,14 +178,18 @@ it('filters catalog by fresh reseller role, active account and parent product', 
     expect(collect($read->handle($member->id))->pluck('slug')->all())->toBe(['public-plan', 'both-plan'])
         ->and(collect($read->handle($reseller->id))->pluck('slug')->all())->toBe(['public-plan', 'both-plan', 'reseller-plan']);
 
+    expect($read->find($member->id, $public->id))->toEqual($read->handle($member->id)[0]);
     expect(fn () => $read->find($member->id, $exclusive->id))->toThrow(ValidationException::class);
     $reseller->syncRoles(['member']);
     expect(collect($read->handle($reseller->id))->pluck('slug')->all())->not->toContain('reseller-plan');
+    expect(fn () => $read->find($reseller->id, $exclusive->id))->toThrow(ValidationException::class);
 
     $member->forceFill(['is_active' => false])->save();
     expect(fn () => $read->handle($member->id))->toThrow(AuthorizationException::class);
+    expect(fn () => $read->find($member->id, $public->id))->toThrow(AuthorizationException::class);
     app(ConfigureProduct::class)->handle('vpn-access', 'VPN access', 1, 100, false);
     expect($read->handle($reseller->id))->toBe([]);
+    expect(fn () => $read->find($reseller->id, $public->id))->toThrow(ValidationException::class);
 });
 
 it('requires actor-bound single-use confirmation and rejects stale version or expiry', function (): void {
