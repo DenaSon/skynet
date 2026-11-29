@@ -12,6 +12,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Auth\Access\AuthorizationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Livewire\Attributes\Json;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -232,7 +234,10 @@ it('denies a non-reseller even if the JSON network action is invoked directly', 
 
     $session = Livewire::test(Dashboard::class)->call('showSection', 'reports');
     $owner->syncRoles(['member']);
-    $session->call('getNetworkStatus')->assertForbidden();
+
+    expect(fn () => $session->instance()->getNetworkStatus())
+        ->toThrow(AuthorizationException::class);
+
     Http::assertNothingSent();
 });
 
@@ -240,12 +245,12 @@ it('allows the Radar JSON action only while the report section is active', funct
     $this->actingAs(radarLiveOwner());
     Http::fake();
 
-    Livewire::test(Dashboard::class)
-        ->call('getNetworkStatus')
-        ->assertStatus(404);
+    $component = Livewire::test(Dashboard::class);
 
-    Livewire::test(Dashboard::class)
-        ->call('showSection', 'reports')
+    expect(fn () => $component->instance()->getNetworkStatus())
+        ->toThrow(HttpException::class);
+
+    $component->call('showSection', 'reports')
         ->assertSee('وضعیت اینترنت ایران')
         ->call('showSection', 'services')
         ->assertDontSee('وضعیت اینترنت ایران');
