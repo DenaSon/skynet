@@ -68,7 +68,7 @@
             }
         };
 
-        interval = window.setInterval(checkStatus, 2500);
+        interval = window.setInterval(checkStatus, 3000);
 
         document.addEventListener('visibilitychange', checkStatus);
         window.addEventListener('pagehide', () => window.clearInterval(interval), { once: true });
