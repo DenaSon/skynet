@@ -819,6 +819,8 @@
                     @endif
                     <p class="mt-5 text-xs leading-7 text-[#536C76]">این وضعیت‌ها از سوابق ثبت‌شده‌اند، نه بررسی لحظه‌ای اتصال.</p>
                     @endif
+                @elseif ($section === 'reports')
+                    {{-- The named sales-report Island is rendered immediately below. --}}
                 @endif
                 @include('live.partials.sales-report')
                 @if ($salesBotUrl !== null && $section !== 'overview' && ! $readError)
