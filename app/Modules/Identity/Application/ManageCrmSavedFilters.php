@@ -143,7 +143,7 @@ final readonly class ManageCrmSavedFilters
         $this->validateSection($section);
         $criteria = array_intersect_key($criteria, array_flip(self::KEYS));
         Validator::make($criteria, [
-            'sort' => ['required', 'string', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', ...($section === 'resellers' ? ['phones', 'name_only', 'performance_rank'] : [])])],
+            'sort' => ['required', 'string', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', ...($section === 'resellers' ? ['phones', 'name_only', 'performance_rank', 'sales_rank'] : [])])],
             'segment' => ['required', 'string'],
             'advancedMode' => ['required', 'string'],
             'advancedConditions' => ['present', 'array'],
