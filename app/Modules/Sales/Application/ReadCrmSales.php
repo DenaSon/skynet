@@ -27,17 +27,19 @@ final readonly class ReadCrmSales
             ->groupBy('buyer_id');
     }
 
-    public function purchaseDates(int $actorId, Carbon $from, Carbon $until): Builder
+    public function purchaseDates(int $actorId, Carbon $from, Carbon $until, bool $resellerOnly = false): Builder
     {
         return DB::query()->fromSub($this->business->crmSettledRows($actorId, $from, $until), 'settled')
+            ->when($resellerOnly, static fn (Builder $query) => $query->where('buyer_category', 'reseller'))
             ->selectRaw('buyer_id, MIN(settled_at) as first_purchase_at, MAX(settled_at) as last_purchase_at')
             ->groupBy('buyer_id');
     }
 
-    public function purchasedVolume(int $actorId, Carbon $from, Carbon $until): Builder
+    public function purchasedVolume(int $actorId, Carbon $from, Carbon $until, bool $resellerOnly = false): Builder
     {
         return DB::query()->fromSub($this->settledOrderIds($actorId, $from, $until), 'valid_order')
             ->join('sales_orders as orders', 'orders.id', '=', 'valid_order.order_id')
+            ->when($resellerOnly, static fn (Builder $query) => $query->where('orders.buyer_category', 'reseller'))
             ->selectRaw('orders.buyer_user_id as buyer_id, SUM(orders.traffic_gb) as purchased_gb')
             ->groupBy('orders.buyer_user_id');
     }

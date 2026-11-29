@@ -40,7 +40,11 @@ final readonly class ReadCrmDirectory
         ]],
     ];
 
-    private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase'];
+    private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase', 'registered_date'];
+
+    private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', ...ReadCrmProviderServices::FIELDS];
+
+    private const array PERFORMANCE_FIELDS = ['performance_rank', 'performance_tier', 'performance_state', 'growth_percent'];
 
     private const array CUSTOMER_SEGMENTS = ['valuable', 'loyal', 'new_customer', 'trial_only', 'wallet_positive', 'at_risk', 'old_interaction', 'unknown_interaction'];
 
@@ -158,7 +162,7 @@ final readonly class ReadCrmDirectory
                 }
             }
             $providerMatches = $provider === null ? [] : app(ReadCrmProviderServices::class)
-                ->matchingBuyers($actorId, $provider, $conditions);
+                ->matchingBuyers($actorId, $provider, $conditions, $section === 'resellers');
 
             return [
                 'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage, $providerMatches),
@@ -194,32 +198,35 @@ final readonly class ReadCrmDirectory
             'reseller' => ['nullable', 'integer', 'min:1'],
             'product' => ['nullable', 'string', 'max:80'],
             'orderStatus' => ['required', Rule::in(['all', 'pending_payment', 'paid', 'fulfilled', 'refunded', 'cancelled'])],
-            'sort' => ['required', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', 'phones', 'name_only', 'order_id', 'performance_rank'])],
+            'sort' => ['required', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', 'phones', 'name_only', 'order_id', 'performance_rank', ...($section === 'resellers' ? ['sales_rank'] : [])])],
             'direction' => ['required', Rule::in(['asc', 'desc'])],
             'page' => ['required', 'integer', 'min:1', 'max:100000'],
             'segment' => ['sometimes', 'string', Rule::in(['off', 'all', ...self::CUSTOMER_SEGMENTS])],
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
             'advancedConditions.*' => ['required', 'array:field,operator,value,valueTo'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in(['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', ...ReadCrmProviderServices::FIELDS])],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in($section === 'resellers' ? self::RESELLER_FIELDS : ['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', ...ReadCrmProviderServices::FIELDS])],
             'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'])],
             'advancedConditions.*.value' => ['required'],
             'advancedConditions.*.valueTo' => ['sometimes', 'nullable'],
         ])->validate();
 
         $conditions = $filters['advancedConditions'] ?? [];
-        if (($conditions !== [] || ($filters['segment'] ?? 'off') !== 'off') && $section !== 'customers') {
+        if (($conditions !== [] && ! in_array($section, ['customers', 'resellers'], true)) || (($filters['segment'] ?? 'off') !== 'off' && $section !== 'customers')) {
             throw ValidationException::withMessages(['advancedConditions' => 'Invalid customer filter scope.']);
         }
         foreach ($conditions as $condition) {
-            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status'], true);
+            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status', 'performance_tier', 'performance_state'], true);
             $rules = match ($condition['field']) {
                 'active', 'telegram', 'wallet_known', 'trial', 'seen' => ['required', 'integer', 'min:0', 'max:1'],
-                'last_seen', 'first_purchase', 'last_purchase' => ['required', 'date_format:Y-m-d'],
+                'last_seen', 'first_purchase', 'last_purchase', 'registered_date' => ['required', 'date_format:Y-m-d'],
                 'rw_status' => ['required', 'string', Rule::in(['ACTIVE', 'EXPIRED', 'DISABLED', 'LIMITED'])],
                 'wallet' => ['required', 'integer', 'min:-1000000000000', 'max:1000000000000'],
                 'revenue', 'average_purchase' => ['required', 'integer', 'min:0', 'max:1000000000000'],
-                'first_purchase_days', 'last_seen_days' => ['required', 'integer', 'min:0', 'max:36500'],
+                'first_purchase_days', 'last_seen_days', 'last_purchase_days' => ['required', 'integer', 'min:0', 'max:36500'],
+                'performance_tier' => ['required', 'string', Rule::in(['diamond', 'gold', 'silver', 'bronze', 'ordinary'])],
+                'performance_state' => ['required', 'string', Rule::in(['ranked', 'evaluating', 'inactive', 'unknown'])],
+                'growth_percent' => ['required', 'integer', 'min:-100', 'max:1000000000'],
                 default => ['required', 'integer', 'min:0', 'max:1000000000'],
             };
             Validator::make($condition, [
@@ -392,15 +399,19 @@ final readonly class ReadCrmDirectory
      */
     private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches): LengthAwarePaginator
     {
-        $query = $this->accountQuery($actorId, $resellers, $filters, $from, $until, $segments, $providerMatches);
+        // Compute performance once on the complete cohort before filtering.
+        $performance = $resellers ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
+        if ($resellers && $performance === null && array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), self::PERFORMANCE_FIELDS) !== []) {
+            throw ValidationException::withMessages(['performance' => 'دریافت اطلاعات عملکرد نمایندگان ممکن نشد.']);
+        }
+        $query = $this->accountQuery($actorId, $resellers, $filters, $from, $until, $segments, $providerMatches, $performance['rows'] ?? []);
 
         $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
         if ($resellers) {
-            $sorts += ['phones' => 'phones', 'name_only' => 'name_only'];
+            $sorts += ['phones' => 'phones', 'name_only' => 'name_only', 'sales_rank' => 'accounts.sales_rank'];
         }
 
         // Lists and exports show current rank only; the profile retains the previous period.
-        $performance = $resellers ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
         if ($resellers && $filters['sort'] === 'performance_rank') {
             $ranks = [];
             foreach ($performance['rows'] ?? [] as $id => $row) {
@@ -435,8 +446,9 @@ final readonly class ReadCrmDirectory
     /**
      * @param  array<string, mixed>  $filters
      * @param  array<int,list<int>>  $providerMatches
+     * @param  array<int,array<string,mixed>>  $performanceRows
      */
-    private function accountQuery(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, array $providerMatches): Builder
+    private function accountQuery(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, array $providerMatches, array $performanceRows = []): Builder
     {
         $query = $this->rankedAccounts($actorId, $resellers, $from, $until);
         if ($resellers) {
@@ -485,8 +497,8 @@ final readonly class ReadCrmDirectory
                 $query->where('accounts.created_at', '<', Carbon::parse($filters['registeredUntil'], 'Asia/Tehran')->startOfDay()->addDay()->utc());
             }
         }
-        if (! $resellers && ($filters['advancedConditions'] ?? []) !== []) {
-            $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches, $from, $until);
+        if (($filters['advancedConditions'] ?? []) !== []) {
+            $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches, $from, $until, $resellers, $performanceRows);
         }
 
         return $query;
@@ -608,8 +620,9 @@ final readonly class ReadCrmDirectory
 
     /** @param array<string, mixed> $filters
      * @param  array<int,list<int>>  $providerMatches
+     * @param  array<int,array<string,mixed>>  $performanceRows
      */
-    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches, Carbon $from, Carbon $until): void
+    private function applyAdvancedConditions(int $actorId, Builder $query, array $filters, array $providerMatches, Carbon $from, Carbon $until, bool $resellers, array $performanceRows): void
     {
         $conditions = $filters['advancedConditions'];
         if (array_intersect(array_column($conditions, 'field'), ['wallet', 'wallet_known']) !== []) {
@@ -617,22 +630,22 @@ final readonly class ReadCrmDirectory
         }
 
         if (array_intersect(array_column($conditions, 'field'), ['service_count', 'service_active_count', 'service_review_count']) !== []) {
-            $query->leftJoinSub(app(ReadCrmLocalServices::class)->evidence($actorId), 'advanced_services', 'advanced_services.buyer_user_id', '=', 'accounts.id');
+            $query->leftJoinSub(app(ReadCrmLocalServices::class)->evidence($actorId, $resellers), 'advanced_services', 'advanced_services.buyer_user_id', '=', 'accounts.id');
         }
 
         $now = Carbon::now('UTC');
-        if (array_intersect(array_column($conditions, 'field'), ['first_purchase', 'last_purchase', 'first_purchase_days']) !== []) {
-            $lifetime = $this->sales->purchaseDates($actorId, Carbon::parse('1970-01-01', 'UTC'), $now->copy()->addSecond());
+        if (array_intersect(array_column($conditions, 'field'), ['first_purchase', 'last_purchase', 'first_purchase_days', 'last_purchase_days']) !== []) {
+            $lifetime = $this->sales->purchaseDates($actorId, Carbon::parse('1970-01-01', 'UTC'), $now->copy()->addSecond(), $resellers);
             $query->leftJoinSub($lifetime, 'advanced_purchase_dates', 'advanced_purchase_dates.buyer_id', '=', 'accounts.id');
         }
         if (in_array('purchased_gb', array_column($conditions, 'field'), true)) {
-            $query->leftJoinSub($this->sales->purchasedVolume($actorId, $from, $until), 'advanced_volume', 'advanced_volume.buyer_id', '=', 'accounts.id');
+            $query->leftJoinSub($this->sales->purchasedVolume($actorId, $from, $until, $resellers), 'advanced_volume', 'advanced_volume.buyer_id', '=', 'accounts.id');
         }
 
         // Keep every OR inside this group; existing cohort and basic filters are mandatory.
-        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches, $now): void {
+        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches, $now, $resellers, $performanceRows): void {
             foreach ($conditions as $index => $condition) {
-                $apply = static function (Builder $item) use ($condition, $index, $providerMatches, $now): void {
+                $apply = static function (Builder $item) use ($condition, $index, $providerMatches, $now, $resellers, $performanceRows): void {
                     $field = $condition['field'];
                     if (in_array($field, ReadCrmProviderServices::FIELDS, true)) {
                         $item->whereIntegerInRaw('accounts.id', $providerMatches[$index] ?? []);
@@ -641,7 +654,14 @@ final readonly class ReadCrmDirectory
                     }
                     $value = (int) $condition['value'];
 
-                    if ($field === 'active') {
+                    if (in_array($field, self::PERFORMANCE_FIELDS, true)) {
+                        $item->whereIntegerInRaw('accounts.id', self::performanceMatches($performanceRows, $condition));
+                    } elseif ($field === 'registered_date') {
+                        self::applyDateCriterion($item, 'accounts.created_at', $condition);
+                    } elseif ($field === 'last_purchase_days') {
+                        $item->where('advanced_purchase_dates.last_purchase_at', '<=', $now);
+                        self::applyNumericCriterion($item, self::elapsedDays('advanced_purchase_dates.last_purchase_at', '?'), $condition, [$now]);
+                    } elseif ($field === 'active') {
                         $item->where('accounts.is_active', $value === 1);
                     } elseif ($field === 'telegram' || $field === 'wallet_known') {
                         $column = $field === 'telegram' ? 'telegram.user_id' : 'advanced_wallet.user_id';
@@ -669,20 +689,27 @@ final readonly class ReadCrmDirectory
                         $item->whereColumn('advanced_purchase_dates.first_purchase_at', '>=', 'accounts.created_at');
                         self::applyNumericCriterion($item, self::elapsedDays('accounts.created_at', 'advanced_purchase_dates.first_purchase_at'), $condition);
                     } elseif ($field === 'average_purchase') {
-                        $item->where('purchases.order_count', '>', 0);
+                        $orders = $resellers ? 'accounts.order_count' : 'purchases.order_count';
+                        $revenue = $resellers ? 'accounts.revenue_rials' : 'purchases.revenue_rials';
+                        $item->where($orders, '>', 0);
                         // Compare the exact average in rials without floating point or SQL division.
                         if ($condition['operator'] === 'between') {
-                            $item->whereRaw('purchases.revenue_rials >= ? * purchases.order_count', [$value * 10])
-                                ->whereRaw('purchases.revenue_rials <= ? * purchases.order_count', [(int) $condition['valueTo'] * 10]);
+                            $item->whereRaw("$revenue >= ? * $orders", [$value * 10])
+                                ->whereRaw("$revenue <= ? * $orders", [(int) $condition['valueTo'] * 10]);
                         } else {
                             $operator = self::comparisonOperator($condition['operator']);
-                            $item->whereRaw("purchases.revenue_rials $operator ? * purchases.order_count", [$value * 10]);
+                            $item->whereRaw("$revenue $operator ? * $orders", [$value * 10]);
                         }
                     } else {
                         $column = match ($field) {
-                            'orders' => 'COALESCE(purchases.order_count, 0)',
-                            'transactions' => 'COALESCE(purchases.transactions, 0)',
-                            'revenue' => 'COALESCE(purchases.revenue_rials, 0)',
+                            'orders' => $resellers ? 'accounts.order_count' : 'COALESCE(purchases.order_count, 0)',
+                            'transactions' => $resellers ? 'accounts.transactions' : 'COALESCE(purchases.transactions, 0)',
+                            'revenue' => $resellers ? 'accounts.revenue_rials' : 'COALESCE(purchases.revenue_rials, 0)',
+                            'phones' => 'accounts.phones',
+                            'name_only' => 'accounts.name_only',
+                            'purchased_phones' => 'accounts.purchased_phones',
+                            'purchased_name_only' => 'accounts.purchased_name_only',
+                            'sales_rank' => 'accounts.sales_rank',
                             'wallet' => 'advanced_wallet.balance_rials',
                             'service_count' => 'COALESCE(advanced_services.service_count, 0)',
                             'service_active_count' => 'COALESCE(advanced_services.service_active_count, 0)',
@@ -700,6 +727,50 @@ final readonly class ReadCrmDirectory
                 }
             }
         });
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $rows
+     * @param  array<string,mixed>  $condition
+     * @return list<int>
+     */
+    private static function performanceMatches(array $rows, array $condition): array
+    {
+        $key = match ($condition['field']) {
+            'performance_rank' => 'rank',
+            'performance_tier' => 'tier',
+            'performance_state' => 'state',
+            'growth_percent' => 'growthPercent',
+            default => throw new \LogicException('Unexpected performance field.'),
+        };
+        $ids = [];
+        foreach ($rows as $id => $row) {
+            $actual = $row[$key] ?? null;
+            if ($actual === null) {
+                continue;
+            }
+            if (in_array($key, ['tier', 'state'], true)) {
+                $matched = $actual === $condition['value'];
+            } else {
+                $actual = (float) $actual;
+                $value = (float) $condition['value'];
+                $matched = match ($condition['operator']) {
+                    'eq' => $actual === $value,
+                    'neq' => $actual !== $value,
+                    'gt' => $actual > $value,
+                    'gte' => $actual >= $value,
+                    'lt' => $actual < $value,
+                    'lte' => $actual <= $value,
+                    'between' => $actual >= $value && $actual <= (float) $condition['valueTo'],
+                    default => false,
+                };
+            }
+            if ($matched) {
+                $ids[] = (int) $id;
+            }
+        }
+
+        return $ids;
     }
 
     private static function comparisonOperator(string $operator): string

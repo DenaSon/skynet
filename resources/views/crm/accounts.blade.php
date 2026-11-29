@@ -8,7 +8,7 @@
         ['key' => 'revenue_rials', 'label' => 'خرید تسویه‌شده'],
     ];
     if ($resellers) {
-        array_unshift($headers, ['key' => 'sales_rank', 'label' => 'رتبه فروش', 'sortable' => false],
+        array_unshift($headers, ['key' => 'sales_rank', 'label' => 'رتبه فروش'],
             ['key' => 'performance_rank', 'label' => 'رتبه عملکرد'],
             ['key' => 'performance_score', 'label' => 'امتیاز', 'sortable' => false],
             ['key' => 'performance_tier', 'label' => 'سطح', 'sortable' => false]);

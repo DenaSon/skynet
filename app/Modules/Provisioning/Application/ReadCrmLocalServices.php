@@ -25,11 +25,12 @@ final readonly class ReadCrmLocalServices
     }
 
     /** Local evidence only; neither state nor counts establish current provider availability. */
-    public function evidence(int $actorId): Builder
+    public function evidence(int $actorId, bool $resellerOnly = false): Builder
     {
         $this->access->handle($actorId);
 
         return $this->paidServices()
+            ->when($resellerOnly, static fn (Builder $query) => $query->where('orders.buyer_category', 'reseller'))
             ->select('orders.buyer_user_id')
             ->selectRaw('COUNT(*) as service_count')
             ->selectRaw("SUM(CASE WHEN subscriptions.state = 'active' THEN 1 ELSE 0 END) as service_active_count")
@@ -38,11 +39,12 @@ final readonly class ReadCrmLocalServices
     }
 
     /** @param list<int> $remoteIds */
-    public function providerBindings(int $actorId, array $remoteIds): Builder
+    public function providerBindings(int $actorId, array $remoteIds, bool $resellerOnly = false): Builder
     {
         $this->access->handle($actorId);
 
         return $this->paidServices()
+            ->when($resellerOnly, static fn (Builder $query) => $query->where('orders.buyer_category', 'reseller'))
             ->where('subscriptions.state', 'active')
             ->whereIntegerInRaw('subscriptions.remote_user_id', $remoteIds)
             ->select('orders.id as order_id', 'orders.buyer_user_id', 'subscriptions.reference', 'subscriptions.remote_user_id', 'subscriptions.remote_username');
