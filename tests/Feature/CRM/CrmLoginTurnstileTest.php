@@ -57,7 +57,7 @@ it('shows Turnstile only after three failed CRM password attempts', function ():
         ->assertOk()
         ->assertDontSee('cf-turnstile');
 
-    crmTurnstileFailedLogins($email);
+    crmTurnstileFailedLogins($this, $email);
 
     $this->get('https://crm.denagate.ir/login')
         ->assertOk()
@@ -82,7 +82,7 @@ it('requires a server-verified Turnstile token after the CRM failure threshold',
 
 it('accepts a verified CRM login token only for the expected action and hostname', function (): void {
     $user = crmTurnstileRoot();
-    crmTurnstileFailedLogins($user->email);
+    crmTurnstileFailedLogins($this, $user->email);
 
     Http::fake([
         'https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
@@ -125,7 +125,7 @@ it('rejects a successful Turnstile response for a different action or hostname',
 });
 
 it('fails closed when Turnstile is not configured after the CRM failure threshold', function (): void {
-    crmTurnstileFailedLogins('turnstile-unconfigured@example.test');
+    crmTurnstileFailedLogins($this, 'turnstile-unconfigured@example.test');
     config()->set('services.turnstile.secret', null);
 
     $this->get('https://crm.denagate.ir/login')->assertStatus(503);
