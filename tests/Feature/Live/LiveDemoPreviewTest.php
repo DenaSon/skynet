@@ -278,7 +278,7 @@ it('offers a local-only two-step slider preview without granting checkout or cal
     Http::assertNothingSent();
 });
 
-it('mirrors the reseller report UI with only local sample values and no live Radar calls', function (): void {
+it('renders the reseller report UI with local sample values and no network status cards', function (): void {
     $member = demoMember(661190);
     $this->post('https://live.denagate.ir/demo/auth/telegram', [
         'init_data' => demoSignedData(661190),
@@ -295,13 +295,12 @@ it('mirrors the reseller report UI with only local sample values and no live Rad
         ->assertSee('۹٬۲۵۰٬۰۰۰')
         ->assertSee('demoReportDays = 0', false)
         ->assertSee('demoReportSamples[demoReportDays].total', false)
-        ->assertSee('وضعیت اینترنت ایران')
-        ->assertSee('وضعیت عمومی اینترنت')
-        ->assertSee('اپراتورهای اینترنت')
-        ->assertSee('احتمال اختلال')
-        ->assertSee('اختلال شبکه')
-        ->assertSee('وضعیت‌ها ساختگی‌اند')
-        ->assertDontSee('Cloudflare Radar')
+        ->assertDontSee('وضعیت اینترنت ایران')
+        ->assertDontSee('وضعیت عمومی اینترنت')
+        ->assertDontSee('اپراتورهای اینترنت')
+        ->assertDontSee('احتمال اختلال')
+        ->assertDontSee('اختلال شبکه')
+        ->assertDontSee('network-indicator')
         ->assertDontSee('wire:init="loadNetworkStatus"', false)
         ->assertDontSee('wire:click', false)
         ->assertDontSee('wire:submit', false);
@@ -315,22 +314,24 @@ it('mirrors the reseller report UI with only local sample values and no live Rad
     Http::assertNothingSent();
 });
 
-it('keeps financial examples isolated to the demo template and reuses network icon styles', function (): void {
+it('keeps demo financial examples isolated and removes all network status UI', function (): void {
     $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
     $real = file_get_contents(resource_path('views/live/dashboard.blade.php'));
-    $indicator = file_get_contents(resource_path('views/components/live/network-indicator.blade.php'));
 
     expect($demo)->toContain('demoReportSamples')
         ->toContain('x-on:click="demoReportDays = {{ $days }}"')
         ->toContain('x-bind:aria-pressed="demoReportDays === {{ $days }}')
-        ->toContain('<x-live.network-indicator code="healthy" label="سالم" large />')
-        ->toContain('<x-live.network-indicator :code="$code" :label="$label" />')
         ->not->toContain('CloudflareRadarClient')
         ->not->toContain('ReadIranNetworkSummary')
+        ->not->toContain('وضعیت اینترنت ایران')
+        ->not->toContain('اپراتورهای اینترنت')
+        ->not->toContain('network-indicator')
         ->not->toContain('sales:report:30')
         ->not->toContain('wire:init')
         ->not->toContain('wire:click')
-        ->and($real)->toContain('x-intersect.once="load()"')
-        ->and($real)->toContain('$wire.getNetworkStatus()')
-        ->and($indicator)->toContain("'healthy' => 'text-[#087F73]'");
+        ->and($real)->not->toContain('x-intersect.once="load()"')
+        ->not->toContain('$wire.getNetworkStatus()')
+        ->not->toContain('وضعیت اینترنت ایران');
+
+    expect(is_file(resource_path('views/components/live/network-indicator.blade.php')))->toBeFalse();
 });
