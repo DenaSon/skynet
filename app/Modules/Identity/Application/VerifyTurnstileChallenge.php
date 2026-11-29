@@ -11,9 +11,6 @@ final class VerifyTurnstileChallenge
 {
     private const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
-    /**
-     * @param  mixed  $token
-     */
     public function handle(mixed $token, string $expectedAction, string $hostname): bool
     {
         if (! is_string($token) || $token === '' || strlen($token) > 2048 || ! $this->isConfiguredFor($hostname)) {
