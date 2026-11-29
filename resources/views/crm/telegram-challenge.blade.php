@@ -22,10 +22,10 @@
         <p class="error" role="alert">{{ session('telegram_auth_error') }}</p>
     @endif
 
-    <form method="post" action="{{ route('crm.telegram.start') }}" rel="noopener">
+    <form id="telegram-login-form" method="post" action="{{ route('crm.telegram.start') }}" rel="noopener">
         @csrf
         <button type="submit">ادامه با تلگرام</button>
-        <button class="secondary" type="submit" formtarget="_blank" id="telegram-new-tab">باز کردن در زبانه جدید</button>
+        <button class="secondary" type="submit" formtarget="_blank">باز کردن در زبانه جدید</button>
     </form>
 
     <form method="post" action="{{ route('logout') }}">
