@@ -24,6 +24,11 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->respond(function (Response $response): Response {
             $request = request();
+
+            if (strcasecmp($request->getHost(), (string) config('denagate_crm.host')) === 0) {
+                $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+            }
+
             $status = $response->getStatusCode();
             if ($request->getHost() !== config('denagate_live.host')
                 || config('denagate_live.enabled') !== true
