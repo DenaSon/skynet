@@ -176,6 +176,7 @@ it('keeps signed Demo sessions and exit independent of an existing real reseller
 it('keeps Demo UI close to the real dashboard while exposing no operational callbacks', function (): void {
     $preview = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
     $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $report = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
     $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
 
     expect($preview)->toContain('<x-live.shell section="overview" :demo="true">')
@@ -204,8 +205,8 @@ it('keeps Demo UI close to the real dashboard while exposing no operational call
         ->not->toContain('Remnawave')
         ->not->toContain('تمام اطلاعات این صفحه')
         ->not->toContain('هیچ کیف پول')
-        ->and($dashboard)->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />')
-        ->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')
+        ->and($report)->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />')
+        ->and($dashboard)->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')
         ->toContain('dg-stat block w-full text-center text-2xl sm:text-3xl')
         ->and($metric)->toContain('min-h-28')
         ->toContain('rounded-[18px]')

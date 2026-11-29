@@ -8,6 +8,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\Computed;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
@@ -74,10 +75,11 @@ it('renders six compact report cards in one grid and updates the selected report
     Http::assertNothingSent();
 });
 
-it('keeps all original report fields, price conversion and a single loading announcement', function (): void {
-    $view = file_get_contents(resource_path('views/live/dashboard.blade.php'));
-    $start = strpos($view, "@elseif (\$section === 'reports')");
-    $end = strpos($view, "@endif\n                @if (\$salesBotUrl !== null", $start);
+it('keeps all original report fields inside the named Island partial and navigation outside it', function (): void {
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $view = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
+    $start = strpos($view, "@island(name: 'sales-report', always: true)");
+    $end = strpos($view, '@endisland', $start);
 
     expect($start)->not->toBeFalse()
         ->and($end)->not->toBeFalse();
@@ -107,7 +109,15 @@ it('keeps all original report fields, price conversion and a single loading anno
         ->not->toContain('Radar')
         ->not->toContain('radar')
         ->not->toContain('getNetworkStatus')
-        ->not->toContain('x-intersect');
+        ->not->toContain('x-intersect')
+        ->not->toContain('showSection')
+        ->toContain("@if (\$this->section === 'reports')")
+        ->toContain('$report = $this->report;');
+
+    $includePosition = strpos($dashboard, "@include('live.partials.sales-report')");
+    $footerPosition = strpos($dashboard, '@if ($salesBotUrl !== null', $includePosition);
+    expect($includePosition)->not->toBeFalse()
+        ->and($footerPosition)->toBeGreaterThan($includePosition);
 
     expect(method_exists(Dashboard::class, 'getNetworkStatus'))->toBeFalse();
 
@@ -121,4 +131,35 @@ it('keeps all original report fields, price conversion and a single loading anno
     expect(substr_count($reports, 'wire:loading.delay wire:target="selectReportDays"'))->toBe(1)
         ->and(substr_count($reports, 'grid grid-cols-3'))->toBe(1)
         ->and(substr_count($reports, 'as [$label, $value, $isHistorical]'))->toBe(1);
+});
+
+it('memoizes the report per request and avoids report queries on unrelated section updates', function (): void {
+    $owner = User::factory()->create();
+    $owner->assignRole('reseller');
+    TelegramAccount::query()->create(['user_id' => $owner->id, 'telegram_user_id' => 989452]);
+
+    $this->actingAs($owner)->withSession(['denagate_live.user_id' => $owner->id]);
+
+    $reportMethod = new ReflectionMethod(Dashboard::class, 'report');
+    expect($reportMethod->getAttributes(Computed::class))->toHaveCount(1);
+
+    $component = Livewire::test(Dashboard::class);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    try {
+        $component->call('showSection', 'services');
+        $queries = DB::getQueryLog();
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    $reportQueries = array_filter(
+        $queries,
+        static fn (array $query): bool => str_contains($query['query'], 'sales_bank_settlements')
+            || str_contains($query['query'], 'sales_order_settlements'),
+    );
+
+    expect($reportQueries)->toBe([]);
 });

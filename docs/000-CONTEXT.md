@@ -5,6 +5,12 @@
 - CRM login remains available on `crm.denagate.ir`; non-technical web login hosts are unchanged.
 - DenaGate Live remains isolated to `live.denagate.ir`. No global middleware, `APP_URL`, bot configuration, DNS, queue, scheduler or Provider behavior is changed.
 
+## DenaGate Live — performance checkpoints (2026-11-29)
+
+- LIVE-PERF-01A merged through PR #645 as `7c9c8f86`; post-merge master CI run 46290020705 passed. It batches reseller service-order reads and removes the unused order-page read from service counts.
+- LIVE-PERF-01B is the next bounded increment: a Livewire 4 named Island pilot for the existing sales report, with request-scoped `#[Computed]`, report-window controls inside the Island and dashboard navigation outside. No persistent report cache or business/Provider changes.
+- The detailed acceptance boundary and later sequence are maintained in [docs/033-DENAGATE-LIVE-MINIAPP.md](033-DENAGATE-LIVE-MINIAPP.md). Source CI does not establish real device rendering or measured Production latency.
+
 ## DenaGate Identity — Telegram OIDC for CRM (2026-11-28)
 
 The reusable Telegram OIDC connector is implemented inside the existing Identity module; CRM is the first consumer. CRM login requires the existing password plus OIDC verification of the already-linked Telegram account. The signed token's numeric `id` claim is matched against `telegram_accounts.telegram_user_id`; `sub` is not used as the Telegram account ID. No new identity table or migration is needed. OIDC Client ID/Secret are separate from the existing Bot API token. Bot webhooks, Nutgram, reseller bot authentication and DenaGate Live Mini App authentication are out of scope and unchanged. See [docs/058-IDENTITY-TELEGRAM-OIDC.md](058-IDENTITY-TELEGRAM-OIDC.md). Source PR is under review; production activation requires BotFather callback registration and Runflare secrets before merge.
