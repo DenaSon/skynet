@@ -37,6 +37,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Livewire\Attributes\Json;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -49,13 +50,6 @@ final class Dashboard extends Component
     public string $section = 'overview';
 
     public int $reportDays = 30;
-
-    /** @var array<string,mixed>|null */
-    #[Locked]
-    public ?array $networkStatus = null;
-
-    #[Locked]
-    public bool $networkStatusLoaded = false;
 
     public ?int $serviceCursor = null;
 
@@ -193,10 +187,6 @@ final class Dashboard extends Component
                 $this->resetPlanSelection();
                 $this->resetRecentOrdersPagination();
             }
-            if ($section === 'reports' && $this->section !== 'reports') {
-                $this->networkStatus = null;
-                $this->networkStatusLoaded = false;
-            }
             $this->section = $section;
             $this->serviceCursor = null;
             $this->serviceExpiry = null;
@@ -206,24 +196,25 @@ final class Dashboard extends Component
     }
 
     /**
-     * Separate lazy read: Radar outages must never block or fail sales reporting.
-     * The existing reseller authorization is rechecked for this Livewire action.
+     * Return the read-only Radar summary directly to Alpine without re-rendering
+     * or serializing this dashboard's other actions behind the external reads.
      */
-    public function loadNetworkStatus(): void
+    #[Json]
+    public function getNetworkStatus(): ?array
     {
         $this->resellerId();
-        if ($this->section !== 'reports' || $this->networkStatusLoaded) {
-            return;
-        }
+        abort_unless($this->section === 'reports', 404);
 
         try {
-            $this->networkStatus = app(ReadIranNetworkSummary::class)->handle();
+            $summary = app(ReadIranNetworkSummary::class)->handle();
+            $summary['checkedAt'] = \App\Support\PersianCalendar::number($summary['checkedAt']);
+
+            return $summary;
         } catch (Throwable $exception) {
             self::logSafeFailure('radar_summary_read', $exception);
-            $this->networkStatus = null;
-        }
 
-        $this->networkStatusLoaded = true;
+            return null;
+        }
     }
 
     public function selectReportDays(int $days): void
