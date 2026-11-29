@@ -1,8 +1,8 @@
 <?php
 
 use App\Interfaces\Telegram\Processing\ClaimState;
-use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
+use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Telegram\Processing\TelegramUpdateReceipts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -161,7 +161,6 @@ it('classifies bank-list callback errors without logging raw Telegram API text',
             && ! array_key_exists('message', $context)),
     );
 });
-
 
 it('keeps Admin and Sales webhooks available on the technical host when its login page is hidden', function (): void {
     $admin = new class implements ProcessTelegramUpdate
