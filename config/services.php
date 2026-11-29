@@ -51,7 +51,6 @@ return [
         'dns_writes_enabled' => (bool) env('CLOUDFLARE_DNS_WRITES_ENABLED', false),
     ],
 
-
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'secret' => env('TURNSTILE_SECRET'),
