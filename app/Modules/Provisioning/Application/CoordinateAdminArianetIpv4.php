@@ -588,7 +588,7 @@ final readonly class CoordinateAdminArianetIpv4
     /** @return array<string,mixed>|null */
     private function decode(?string $json): ?array
     {
-        if ($json === null) {
+        if ($json === null || ChangeAdminArianetIpv4::isStandalone($json)) {
             return null;
         }
         $state = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
