@@ -94,6 +94,7 @@ it('renders the isolated Mary UI shell for a trusted Super Admin', function (): 
     $this->actingAs($root, 'web')->withSession(crm01aSecondFactor($root))
         ->get('https://crm.denagate.ir/admin/crm')
         ->assertOk()
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
         ->assertSeeLivewire(Shell::class)
         ->assertSee('پنل مدیریت مشتریان')
         ->assertSee('حالت فقط مشاهده')
@@ -238,7 +239,9 @@ it('rechecks trusted access on real Livewire update requests after allowlist rev
     $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
     $payload = ['components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => []]]];
 
-    $this->postJson($url, $payload, ['X-Livewire' => 'true'])->assertOk();
+    $this->postJson($url, $payload, ['X-Livewire' => 'true'])
+        ->assertOk()
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
 
     config()->set('super_admin.telegram_ids', ['997002', '997003']);
     $this->postJson($url, $payload, ['X-Livewire' => 'true'])->assertForbidden();
@@ -274,4 +277,34 @@ it('rejects a forged CRM Livewire snapshot', function (): void {
     $this->postJson('https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri(), [
         'components' => [['snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR), 'updates' => [], 'calls' => []]],
     ], ['X-Livewire' => 'true'])->assertStatus(419);
+});
+
+it('prevents indexing of every CRM response without affecting other hosts', function (): void {
+    $robotsHeader = 'noindex, nofollow, noarchive, nosnippet';
+
+    $this->get('https://crm.denagate.ir/login')
+        ->assertOk()
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://crm.denagate.ir/auth/telegram')
+        ->assertRedirect('https://crm.denagate.ir/login')
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://crm.denagate.ir/route-that-does-not-exist')
+        ->assertNotFound()
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://example.test/')
+        ->assertOk()
+        ->assertHeaderMissing('X-Robots-Tag');
+
+    config()->set('denagate_live.enabled', true);
+
+    $this->get('https://live.denagate.ir/')
+        ->assertOk()
+        ->assertHeaderMissing('X-Robots-Tag');
+
+    $layout = file_get_contents(resource_path('views/layouts/crm.blade.php')) ?: '';
+
+    expect($layout)->toContain('<meta name="robots" content="noindex, nofollow">');
 });

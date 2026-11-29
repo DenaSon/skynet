@@ -46,6 +46,7 @@ final class EnsureCrmScheme
             $response->headers->set('Cache-Control', 'no-store, private');
             $response->headers->set('Referrer-Policy', 'no-referrer');
             $response->headers->set('X-Content-Type-Options', 'nosniff');
+            $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
 
             if ($forwardedProto === 'https' || $request->isSecure()) {
                 $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
