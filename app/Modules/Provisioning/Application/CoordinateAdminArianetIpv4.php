@@ -382,16 +382,18 @@ final readonly class CoordinateAdminArianetIpv4
             if ($this->hosts->replacementInventory($actorId) !== $state['inventory']) {
                 throw new RuntimeException('Host inventory changed during coordination.');
             }
-            $targetNames = array_column(array_filter($state['steps'], static fn (array $step): bool => $step['kind'] === 'dns'), 'name');
+            // The managed DNS checks above already reject every unowned
+            // old/new IP record. Compare peers with those exact target names
+            // and literal IPs; unrelated hostnames need no individual lookup.
+            $targetNames = array_map('strtolower', array_column(array_filter(
+                $state['steps'],
+                static fn (array $step): bool => $step['kind'] === 'dns',
+            ), 'name'));
             foreach ($this->nodes->replacementAddresses($actorId) as $peer) {
                 if ($peer['uuid'] === $state['node']['uuid']) {
                     continue;
                 }
-                $peerIp = $peer['address'];
-                if (filter_var($peerIp, FILTER_VALIDATE_IP) === false) {
-                    $peerIp = $this->dns->replacementRecord($actorId, $peerIp)['record']['content'];
-                }
-                if (in_array($peerIp, [$state['oldIp'], $state['newIp']], true)
+                if (in_array($peer['address'], [$state['oldIp'], $state['newIp']], true)
                     || in_array(strtolower($peer['address']), $targetNames, true)
                     || strcasecmp($peer['address'], $state['node']['address']) === 0) {
                     throw new RuntimeException('A peer Node shares this Cloud endpoint.');
@@ -448,7 +450,6 @@ final readonly class CoordinateAdminArianetIpv4
         // coordination its endpoint may temporarily be neither the old nor
         // the new Cloud IPv4, so rediscovery from the live IP would be wrong.
         // assertCloudAndInventory verifies this frozen Node's full identity.
-
     }
 
     /** @param array<string,mixed> $state */

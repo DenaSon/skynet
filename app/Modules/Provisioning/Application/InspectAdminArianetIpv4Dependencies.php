@@ -252,11 +252,11 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 continue;
             }
             $peerAddress = $other['address'];
-            $peerIp = filter_var($peerAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
-                ? $peerAddress : null;
-            if ($peerIp === $oldIp
-                || ($newIp !== null && $peerIp === $newIp)
-                || strtolower($peerAddress) === strtolower($nodeAddress)) {
+            $peerName = strtolower($peerAddress);
+            if ($peerAddress === $oldIp
+                || ($newIp !== null && $peerAddress === $newIp)
+                || isset($addresses[$peerName])
+                || isset($oldIpHostnames[$peerName])) {
                 $issues[] = 'یک نود دیگر از آدرس وابسته به این سرور استفاده می‌کند.';
             }
         }

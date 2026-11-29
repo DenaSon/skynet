@@ -324,7 +324,7 @@ it('auto-discovers a direct-IP Node without a saved Cloud link', function (): vo
     Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
 });
 
-it('does not let unrelated external Node and Host hostnames block a direct-IP Node preview', function (): void {
+it('continues a direct-IP Node change despite unrelated external Node and Host hostnames', function (): void {
     $root = ari8Ready();
     $api = ari8Provider();
     $api->node['address'] = ARI8_OLD;
@@ -342,12 +342,46 @@ it('does not let unrelated external Node and Host hostnames block a direct-IP No
         ],
     ];
 
-    $plan = app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER);
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
 
     expect($plan['stage'])->toBe('ready')
         ->and($plan['steps'])->toHaveCount(2)
         ->and($api->mutations)->toBe([]);
     Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
+
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
+
+    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
+});
+
+it('rejects a peer using the selected direct-IP Node Host domain before coordination', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->node['address'] = ARI8_OLD;
+    $api->peerAddress = 'fr.coreflare.ir';
+
+    expect(fn () => app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER))
+        ->toThrow(RuntimeException::class, 'ownership is not fully verified');
+    expect($api->mutations)->toBe([])
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
+});
+
+it('rejects a peer sharing a selected Host domain after coordination was prepared', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->node['address'] = ARI8_OLD;
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $api->peerAddress = 'fr.coreflare.ir';
+
+    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
+        ->toThrow(RuntimeException::class);
+    expect($api->mutations)->toBe([]);
 });
 
 it('blocks unowned managed DNS references to the old or new IPv4 before creating a plan', function (): void {
