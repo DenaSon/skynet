@@ -301,7 +301,7 @@ it('renders the reseller report UI with local sample values and no network statu
         ->assertDontSee('احتمال اختلال')
         ->assertDontSee('اختلال شبکه')
         ->assertDontSee('network-indicator')
-        ->assertDontSee('wire:init="loadNetworkStatus"', false)
+        ->assertDontSee('wire:init', false)
         ->assertDontSee('wire:click', false)
         ->assertDontSee('wire:submit', false);
 
