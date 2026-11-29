@@ -43,6 +43,7 @@
             <x-header :title="$titles[$section]" subtitle="پنل مدیریت مشتریان" separator />
 
             @if ($section === 'customers')
+                @include('crm.sales-opportunities')
                 @include('crm.customer-segments')
             @endif
 
