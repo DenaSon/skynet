@@ -140,10 +140,15 @@ it('avoids a redundant detail read after validating the visible owner-scoped ser
     $order = live4aService($owner);
 
     $ownedOrderReads = 0;
-    DB::listen(static function ($query) use (&$ownedOrderReads): void {
+    $ownedOrderBatchReads = 0;
+    DB::listen(static function ($query) use (&$ownedOrderReads, &$ownedOrderBatchReads): void {
         $sql = strtolower(str_replace(['`', '"'], '', $query->sql));
-        if (preg_match('/from\s+sales_orders\s+where\s+buyer_user_id\s*=\s*\?\s+and\s+id\s*=\s*\?/i', $sql) === 1) {
+        if (preg_match('/from\\s+sales_orders\\s+where\\s+buyer_user_id\\s*=\\s*\\?\\s+and\\s+id\\s*=\\s*\\?/i', $sql) === 1) {
             $ownedOrderReads++;
+        }
+
+        if (preg_match('/from\\s+sales_orders\\s+where\\s+buyer_user_id\\s*=\\s*\\?\\s+and\\s+id\\s+in\\s*\\(/i', $sql) === 1) {
+            $ownedOrderBatchReads++;
         }
     });
 
@@ -153,8 +158,10 @@ it('avoids a redundant detail read after validating the visible owner-scoped ser
         ->assertSet('selectedServiceOrderId', $order)
         ->assertSee('جزئیات سرویس');
 
-    // Two owner-scoped page summaries, the selected detail, and renewal eligibility.
-    expect($ownedOrderReads)->toBe(4);
+    // The two visible-page summaries are batched; detail and renewal eligibility
+    // remain exact owner-scoped reads without repeating per-order page fetches.
+    expect($ownedOrderReads)->toBe(2)
+        ->and($ownedOrderBatchReads)->toBe(2);
     Http::assertNothingSent();
 });
 
