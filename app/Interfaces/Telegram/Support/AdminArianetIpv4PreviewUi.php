@@ -48,8 +48,16 @@ final readonly class AdminArianetIpv4PreviewUi
         $buttons = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari4:preview:'.$id.':'.$page))
             ->addRow(InlineKeyboardButton::make('◀️ جزئیات سرور', callback_data: 'ari2:view:'.$id.':'.$page));
+        $operation = null;
         try {
-            $result = $this->preview->handle($root, $id);
+            $operation = $this->changes->status($root, $id);
+        } catch (Throwable) {
+            // The read-only preview remains available when the journal is unavailable.
+        }
+        $matchIp = ($operation['status'] ?? null) === 'awaiting_coordination'
+            && is_string($operation['oldIpv4'] ?? null) ? $operation['oldIpv4'] : null;
+        try {
+            $result = $this->preview->handle($root, $id, $matchIp);
         } catch (Throwable) {
             $this->render($bot, 'دریافت پیش‌نمایش تعویض IP ممکن نیست؛ دوباره تلاش کنید.', $buttons);
 
@@ -82,7 +90,7 @@ final readonly class AdminArianetIpv4PreviewUi
                 $buttons->addRow(InlineKeyboardButton::make('🔴 تعویض واقعی IP',
                     callback_data: 'ari5:begin:'.$id.':'.$page));
             }
-            if ($this->changes->status($root, $id) !== null) {
+            if ($operation !== null) {
                 $buttons->addRow(InlineKeyboardButton::make('📋 وضعیت درخواست تعویض',
                     callback_data: 'ari5:status:'.$id.':'.$page));
             }

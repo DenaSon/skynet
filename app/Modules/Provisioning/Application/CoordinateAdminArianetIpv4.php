@@ -105,7 +105,7 @@ final readonly class CoordinateAdminArianetIpv4
             }
 
             $cloud = $this->cloud->detail($actorId, $serverId);
-            $identity = $this->preview->handle($actorId, $serverId);
+            $identity = $this->preview->handle($actorId, $serverId, $row->old_ipv4);
             if ($cloud['ipv4'] !== $new || $identity['nodeUuid'] === null) {
                 throw new RuntimeException('Cloud IPv4 or linked Node changed.');
             }

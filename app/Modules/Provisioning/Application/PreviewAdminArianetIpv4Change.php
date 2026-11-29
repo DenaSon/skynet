@@ -23,7 +23,7 @@ final readonly class PreviewAdminArianetIpv4Change
     ) {}
 
     /** @return array<string, mixed> */
-    public function handle(int $actorId, int $serverId): array
+    public function handle(int $actorId, int $serverId, ?string $matchIp = null): array
     {
         $this->access->handle($actorId);
         if ($serverId < 1) {
@@ -32,7 +32,7 @@ final readonly class PreviewAdminArianetIpv4Change
 
         // Always fetch a fresh Cloud snapshot; no cached fee, allowance or IP.
         $server = $this->cloud->detail($actorId, $serverId);
-        $resolved = $this->resolveNode($actorId, $serverId, $server['ipv4']);
+        $resolved = $this->resolveNode($actorId, $serverId, $matchIp ?? $server['ipv4']);
 
         return [
             'serverId' => $serverId,

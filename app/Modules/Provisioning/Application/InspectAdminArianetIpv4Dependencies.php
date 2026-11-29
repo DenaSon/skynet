@@ -31,7 +31,6 @@ final readonly class InspectAdminArianetIpv4Dependencies
         if ($serverId < 1) {
             throw new RuntimeException('Invalid Cloud server identity.');
         }
-        $cloud = $this->cloud->handle($actorId, $serverId);
         // Read the existing journal directly to avoid coupling the read-only
         // dependency audit to the action that uses it as its preflight.
         $operation = DB::table('arianet_cloud_ipv4_changes')
@@ -41,6 +40,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
             'oldIpv4' => $operation->old_ipv4,
             'newIpv4' => $operation->new_ipv4,
         ];
+        $matchIp = ($change['status'] ?? null) === 'awaiting_coordination'
+            && is_string($change['oldIpv4']) ? $change['oldIpv4'] : null;
+        $cloud = $this->cloud->handle($actorId, $serverId, $matchIp);
         $oldIp = $cloud['ipv4'];
         $newIp = null;
         $issues = [];
