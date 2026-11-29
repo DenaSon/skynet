@@ -7,8 +7,11 @@ namespace App\Providers;
 use App\Interfaces\Web\CRM\EnsureCrmAccess;
 use App\Interfaces\Web\Live\EnsureLiveEnabled;
 use App\Interfaces\Web\Live\EnsureLiveReseller;
+use App\Interfaces\Web\Live\MeasureLivePerformance;
 use App\Support\Health\DenaGateOperationalCheck;
 use App\Support\Health\OperationalProbe;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 use Spatie\Health\Checks\Checks\DatabaseCheck;
@@ -33,6 +36,9 @@ class AppServiceProvider extends ServiceProvider
             EnsureLiveReseller::class,
             EnsureCrmAccess::class,
         ]);
+
+        // One listener per application; only a measured Live request has a counter.
+        Event::listen(QueryExecuted::class, MeasureLivePerformance::recordQuery(...));
 
         $checks = [
             DatabaseCheck::new(),

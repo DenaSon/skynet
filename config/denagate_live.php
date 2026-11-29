@@ -8,4 +8,5 @@ return [
     'host' => 'live.denagate.ir',
     'url' => 'https://live.denagate.ir',
     'init_data_max_age' => 300,
+    'performance_enabled' => env('DENAGATE_LIVE_PERFORMANCE_ENABLED', false),
 ];
