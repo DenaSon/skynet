@@ -125,6 +125,23 @@ it('rejects a successful Turnstile response for a different action or hostname',
     $this->assertGuest('web');
 });
 
+it('fails closed when Cloudflare Siteverify is unavailable', function (): void {
+    $email = 'turnstile-upstream-error@example.test';
+    crmTurnstileFailedLogins($this, $email);
+
+    Http::fake([
+        'https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([], 503),
+    ]);
+
+    $this->post('https://crm.denagate.ir/login', [
+        'email' => $email,
+        'password' => 'wrong-password',
+        'cf-turnstile-response' => 'fresh-single-use-token',
+    ])->assertSessionHasErrors('cf-turnstile-response');
+
+    $this->assertGuest('web');
+});
+
 it('fails closed when Turnstile is not configured after the CRM failure threshold', function (): void {
     crmTurnstileFailedLogins($this, 'turnstile-unconfigured@example.test');
     config()->set('services.turnstile.secret', null);
