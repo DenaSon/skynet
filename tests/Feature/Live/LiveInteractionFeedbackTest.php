@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 it('disables each Livewire action on its own in-flight request without changing its callback', function (): void {
     $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
-        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
+        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/credit-wallet.blade.php'));
 
     expect($blade)->toBeString()
         ->not->toContain('wire:loading.delay role="status" class="mb-4"')

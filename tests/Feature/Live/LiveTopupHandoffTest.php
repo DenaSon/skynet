@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\Computed;
 use Livewire\Livewire;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -154,5 +155,61 @@ it('refreshes the actual ledger-backed balance after an approved payment without
     expect(DB::table('billing_journals')->count())->toBe($journalCount)
         ->and(DB::table('billing_topups')->count())->toBe(0)
         ->and(DB::table('sales_orders')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('keeps credit refresh inside its named Island and the shared navigation outside', function (): void {
+    $credit = file_get_contents(resource_path('views/live/partials/credit-wallet.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+
+    expect($credit)->toContain("@island(name: 'credit-wallet', always: true)")
+        ->toContain("@if (\$this->section === 'credit')")
+        ->toContain('$credit = $this->credit;')
+        ->toContain('wire:click="$refresh"')
+        ->toContain('wire:loading.attr="disabled"')
+        ->toContain('تازه‌سازی اعتبار')
+        ->toContain('تلاش دوباره')
+        ->toContain('$wallet->topups')
+        ->toContain('$topupBotUrl')
+        ->not->toContain('confirmWalletPayment')
+        ->not->toContain('showSection')
+        ->and($dashboard)->toContain("@include('live.partials.credit-wallet')")
+        ->toContain('wire:click="showSection(\'credit\')"')
+        ->toContain('wire:click="confirmWalletPayment"');
+
+    expect((new ReflectionMethod(Dashboard::class, 'credit'))->getAttributes(Computed::class))
+        ->toHaveCount(1);
+});
+
+it('reads fresh wallet history once per credit refresh and skips it on unrelated navigation', function (): void {
+    $buyer = live5aReseller(996106);
+    $this->actingAs($buyer)->withSession(['denagate_live.user_id' => $buyer->id]);
+
+    $page = Livewire::test(Dashboard::class)->call('showSection', 'credit');
+    foreach (['$refresh', 'reports', 'services', 'credit', '$refresh'] as $action) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            if ($action === '$refresh') {
+                $page->call('$refresh')->assertSee('تازه‌سازی اعتبار');
+            } else {
+                $page->call('showSection', $action);
+            }
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $topupQueries = array_filter(
+            $queries,
+            static fn (array $query): bool => str_contains($query['query'], 'billing_topups'),
+        );
+
+        expect($topupQueries)->toHaveCount(in_array($action, ['$refresh', 'credit'], true) ? 1 : 0);
+    }
+
+    expect(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('billing_topups')->count())->toBe(0);
     Http::assertNothingSent();
 });
