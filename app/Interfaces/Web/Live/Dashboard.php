@@ -1396,6 +1396,46 @@ final class Dashboard extends Component
         }
     }
 
+    /**
+     * Read only the current owner-scoped service directory when its Island renders.
+     *
+     * @return array{counts:array{total:int,activeRecorded:int,needsReview:int},page:SubscriptionCursorPage,labels:array<int,string>,checkedExpiry:array{cursor:?int,term:string,orderIds:list<int>,count:int,unknown:int,remaining:array<int,string>,statuses:array<int,string>,checkedAt:string}|null}|null
+     */
+    #[Computed]
+    public function serviceDirectory(): ?array
+    {
+        $buyerId = $this->resellerId();
+        if ($this->section !== 'services' || $this->selectedServiceOrderId !== null) {
+            return null;
+        }
+
+        try {
+            $counts = app(ListMyServices::class)->counts(SubscriptionViewer::web());
+            $page = $this->servicePage($buyerId);
+            $pageIds = array_map(static fn ($service): int => $service->orderId, $page->items);
+            $checkedExpiry = null;
+            if ($this->serviceExpiry !== null
+                && $this->serviceExpiry['cursor'] === $this->serviceCursor
+                && $this->serviceExpiry['term'] === $this->serviceSearchTerm
+                && $this->serviceExpiry['orderIds'] === $pageIds) {
+                $checkedExpiry = $this->serviceExpiry;
+            }
+
+            return [
+                'counts' => $counts,
+                'page' => $page,
+                'labels' => app(ManageResellerServiceLabels::class)->forOrders($buyerId, $pageIds),
+                'checkedExpiry' => $checkedExpiry,
+            ];
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            self::logSafeFailure('service_directory_read', $exception);
+
+            return null;
+        }
+    }
+
     public function render(): View
     {
         $userId = $this->resellerId();
@@ -1418,15 +1458,12 @@ final class Dashboard extends Component
             'topupBotUrl' => $topupBotUrl,
             'salesBotUrl' => $salesBotUrl,
             'counts' => null,
-            'services' => [],
             'labels' => [],
-            'checkedExpiry' => null,
             'selectedService' => null,
             'serviceStatusCanResume' => false,
             'resellerServiceStatusEnabled' => false,
             'renewalAvailable' => false,
             'renewalOrder' => null,
-            'nextServiceCursor' => null,
             'readError' => false,
             'catalogPresets' => [],
             'catalogBuilders' => [],
@@ -1515,48 +1552,35 @@ final class Dashboard extends Component
                 $data['wallet'] = app(ViewWallet::class)->handle($userId);
             }
 
-            if ($this->section === 'overview' || $this->section === 'services') {
-                $services = app(ListMyServices::class);
-                $data['counts'] = $services->counts(SubscriptionViewer::web());
-                if ($this->section === 'services' && $this->selectedServiceOrderId !== null) {
-                    $detail = app(GetMySubscription::class)->handle(
-                        SubscriptionViewer::web(), $this->selectedServiceOrderId,
-                    );
-                    $data['selectedService'] = $detail;
-                    $data['resellerServiceStatusEnabled'] = app(ManageResellerSubscriptionStatus::class)->enabled();
-                    if ($data['resellerServiceStatusEnabled'] === true
-                        && ($this->serviceLiveUsage['status'] ?? null) === 'disabled') {
-                        try {
-                            $data['serviceStatusCanResume'] = app(ManageResellerSubscriptionStatus::class)
-                                ->canResume($userId, $detail->summary->orderId);
-                        } catch (Throwable) {
-                            $data['serviceStatusCanResume'] = false;
-                        }
+            if ($this->section === 'overview') {
+                $data['counts'] = app(ListMyServices::class)->counts(SubscriptionViewer::web());
+            }
+
+            if ($this->section === 'services' && $this->selectedServiceOrderId !== null) {
+                $detail = app(GetMySubscription::class)->handle(
+                    SubscriptionViewer::web(), $this->selectedServiceOrderId,
+                );
+                $data['selectedService'] = $detail;
+                $data['resellerServiceStatusEnabled'] = app(ManageResellerSubscriptionStatus::class)->enabled();
+                if ($data['resellerServiceStatusEnabled'] === true
+                    && ($this->serviceLiveUsage['status'] ?? null) === 'disabled') {
+                    try {
+                        $data['serviceStatusCanResume'] = app(ManageResellerSubscriptionStatus::class)
+                            ->canResume($userId, $detail->summary->orderId);
+                    } catch (Throwable) {
+                        $data['serviceStatusCanResume'] = false;
                     }
-                    $data['renewalAvailable'] = app(PrepareRenewalDraft::class)->available(
-                        SubscriptionViewer::web(), $detail->summary->orderId,
-                    );
-                    $data['renewalOrder'] = app(OrderReader::class)->latestRenewalForSource(
-                        $userId, $detail->summary->orderId,
-                    );
-                    $data['labels'] = app(ManageResellerServiceLabels::class)->forOrders(
-                        $userId, [$detail->summary->orderId],
-                    );
-                } elseif ($this->section === 'services') {
-                    $page = $this->servicePage($userId);
-                    $data['services'] = $page->items;
-                    $data['nextServiceCursor'] = $page->nextBeforeOrderId;
-                    $pageIds = array_map(static fn ($service): int => $service->orderId, $page->items);
-                    if ($this->serviceExpiry !== null
-                        && $this->serviceExpiry['cursor'] === $this->serviceCursor
-                        && $this->serviceExpiry['term'] === $this->serviceSearchTerm
-                        && $this->serviceExpiry['orderIds'] === $pageIds) {
-                        $data['checkedExpiry'] = $this->serviceExpiry;
-                    }
-                    $data['labels'] = app(ManageResellerServiceLabels::class)->forOrders(
-                        $userId, array_map(static fn ($service): int => $service->orderId, $page->items),
-                    );
                 }
+                $data['renewalAvailable'] = app(PrepareRenewalDraft::class)->available(
+                    SubscriptionViewer::web(), $detail->summary->orderId,
+                );
+                $data['renewalOrder'] = app(OrderReader::class)->latestRenewalForSource(
+                    $userId, $detail->summary->orderId,
+                );
+                $data['labels'] = app(ManageResellerServiceLabels::class)->forOrders(
+                    $userId, [$detail->summary->orderId],
+                );
+
             }
 
         } catch (AuthorizationException $exception) {
