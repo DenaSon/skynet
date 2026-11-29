@@ -942,19 +942,20 @@
                                     </div>
 
                                     <div x-show="!loaded" class="mt-5">
-                                        <p x-show="loading" role="status" aria-live="polite" class="text-sm font-semibold text-[#617380]">در حال بررسی وضعیت شبکه…</p>
-                                        <p x-show="!loading && !failed" class="text-sm font-semibold text-[#617380]">برای مشاهده وضعیت، این بخش را باز کنید.</p>
-                                        <p x-show="failed" role="alert" class="text-sm font-semibold text-[#A65B0D]">دریافت اطلاعات شبکه انجام نشد.</p>
+                                        <p x-show="loading" role="status" aria-live="polite" style="display: none" class="text-sm font-semibold text-[#617380]">در حال بررسی وضعیت شبکه…</p>
+                                        <p x-show="!loading && !failed" class="text-sm font-semibold text-[#617380]">آماده دریافت اطلاعات شبکه</p>
+                                        <p x-show="failed" role="alert" style="display: none" class="text-sm font-semibold text-[#A65B0D]">دریافت اطلاعات شبکه انجام نشد.</p>
                                         <button
                                             x-show="failed"
-                                            type="button"
+                                            style="display: none"
+                                            type="button
                                             x-on:click="load()"
                                             class="mt-3 min-h-10 rounded-xl border border-[#D6E1E5] px-3 text-xs font-semibold text-[#087F73]"
                                         >تلاش مجدد</button>
                                         <p class="mt-2 text-xs text-[#687987]">گزارش فروش همچنان در دسترس است.</p>
                                     </div>
 
-                                    <div x-show="loaded" class="mt-4">
+                                    <div x-show="loaded" style="display: none" class="mt-4">
                                         <span class="inline-flex items-center gap-1.5 text-lg font-extrabold" x-bind:class="tone(country.code)">
                                             <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                 <circle x-show="country.code !== 'suspected'" cx="12" cy="12" r="10" />
@@ -985,7 +986,7 @@
                                             <div class="flex min-h-11 items-center justify-between gap-2 py-2">
                                                 <span class="text-sm font-semibold text-[#1B2935]" x-text="operator.name"></span>
                                                 <span x-show="!loaded" class="text-xs text-[#617380]" x-text="loading ? 'در حال بررسی…' : (failed ? 'اطلاعات کافی نیست' : 'در انتظار بررسی')"></span>
-                                                <span x-show="loaded" class="inline-flex items-center gap-1.5 text-xs font-extrabold" x-bind:class="tone(operator.code)">
+                                                <span x-show="loaded" style="display: none" class="inline-flex items-center gap-1.5 text-xs font-extrabold" x-bind:class="tone(operator.code)">
                                                     <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                         <circle x-show="operator.code !== 'suspected'" cx="12" cy="12" r="10" />
                                                         <path x-show="operator.code === 'healthy'" d="m7.5 12 3 3 6-6" />
@@ -1003,7 +1004,7 @@
                             </div>
 
                             <p class="mt-3 text-xs leading-7 text-[#617380]">
-                                <span x-show="loaded && checkedAt">آخرین بررسی: <bdi x-text="checkedAt"></bdi> (تهران)</span>
+                                <span x-show="loaded && checkedAt" style="display: none">آخرین بررسی: <bdi x-text="checkedAt"></bdi> (تهران)</span>
                                 <span class="block">وضعیت عمومی شبکه، تضمین اتصال اینترنت یا سرویس‌ها نیست.</span>
                             </p>
                         </section>
