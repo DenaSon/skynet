@@ -10,9 +10,10 @@
     /* DenaGate Live tokens: namespaced so existing Tailwind utilities stay unchanged. */
     --color-dg-primary: #14b8a6;
     --color-dg-action: #087f73;
-    --color-dg-canvas: #f6f8fa;
-    --color-dg-ink: #1b2935;
-    --color-dg-border: #e7ecef;
+    --color-dg-canvas: #f5f5f7;
+    --color-dg-ink: #0b1220;
+    --color-dg-border: #e2e5e9;
+    --color-dg-muted: #64748b;
 }
 
 /* DenaGate Live only — pinned, self-hosted Vazirmatn (SIL OFL, license in public/fonts). */
@@ -28,14 +29,14 @@
     font-family: 'Vazirmatn', ui-sans-serif, system-ui, sans-serif;
 }
 
-/* P0: presentation-only primitives; not applied to any existing Livewire markup yet. */
+/* UI-01: shared presentation-only primitives for Live and its read-only demo. */
 @layer components {
     .denagate-live .dg-card {
         padding: 1.25rem;
         border: 1px solid var(--color-dg-border);
-        border-radius: 1.5rem;
+        border-radius: 1.375rem;
         background: #fff;
-        box-shadow: 0 10px 30px rgb(14 34 44 / 4%);
+        box-shadow: 0 3px 12px rgb(11 18 32 / 4%);
     }
 
     /* Opt-in plan styling shared by reseller Live and the read-only demo (UX-02/03). */
@@ -43,31 +44,29 @@
         width: 100%;
         max-width: 23.5rem;
         justify-self: center;
-        border-color: #a5dcd1;
-        background: linear-gradient(145deg, #eaf8f4 0%, #ffffff 82%);
-        box-shadow: 0 10px 24px rgb(14 34 44 / 5%);
+        border-color: #c5e1da;
+        background: #fff;
+        box-shadow: 0 3px 12px rgb(11 18 32 / 4%);
     }
 
     .denagate-live .dg-plan-card[data-tone="blue"] {
-        border-color: #b6d0e9;
-        background: linear-gradient(145deg, #edf5fc 0%, #ffffff 82%);
+        border-color: #cddce9;
     }
 
     .denagate-live .dg-plan-card[data-tone="sand"] {
-        border-color: #e4d3ad;
-        background: linear-gradient(145deg, #fbf5e9 0%, #ffffff 82%);
+        border-color: #e6decb;
     }
 
     .denagate-live .dg-plan-card[data-tone="builder"] {
-        border-color: #c9d6df;
-        background: linear-gradient(145deg, #f0f5f8 0%, #ffffff 82%);
+        border-color: #d3dae2;
+        background: #f8fafb;
     }
 
     .denagate-live .dg-card-accent {
         padding: 1.25rem;
-        border: 1px solid #ccece4;
-        border-radius: 1.5rem;
-        background: #eaf8f4;
+        border: 1px solid #d5e8e3;
+        border-radius: 1.375rem;
+        background: #f0f9f6;
         color: var(--color-dg-ink);
     }
 
@@ -78,7 +77,7 @@
         direction: ltr;
         unicode-bidi: isolate;
         font-variant-numeric: tabular-nums;
-        font-size: clamp(1.375rem, 4vw, 2rem);
+        font-size: clamp(1.5rem, 4.5vw, 2.125rem);
         font-weight: 800;
         line-height: 1.4;
         overflow-wrap: anywhere;
@@ -137,9 +136,9 @@
         justify-content: center;
         gap: 0.5rem;
         padding: 0.625rem 1.125rem;
-        border: 1px solid #81959e;
+        border: 1px solid #d7dce3;
         border-radius: 0.875rem;
-        background: #fff;
+        background: #f3f5f7;
         color: var(--color-dg-ink);
         font: inherit;
         font-size: 0.875rem;
@@ -152,7 +151,7 @@
     }
 
     .denagate-live .dg-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
-        background: var(--color-dg-canvas);
+        background: #e8ecf1;
     }
 
     .denagate-live .dg-field {
@@ -160,7 +159,7 @@
         width: 100%;
         min-height: 44px;
         padding: 0.625rem 0.875rem;
-        border: 1px solid #81959e;
+        border: 1px solid #82909e;
         border-radius: 0.875rem;
         background: #fff;
         color: var(--color-dg-ink);
@@ -171,7 +170,7 @@
     }
 
     .denagate-live .dg-field::placeholder {
-        color: #576874;
+        color: var(--color-dg-muted);
         opacity: 1;
     }
 
@@ -196,15 +195,15 @@
 
     .denagate-live .dg-status {
         display: inline-flex;
-        min-height: 28px;
+        min-height: 26px;
         align-items: center;
         gap: 0.375rem;
         padding: 0.25rem 0.75rem;
-        border: 1px solid #dce4e8;
+        border: 1px solid #e2e5e9;
         border-radius: 999px;
-        background: #f0f3f5;
+        background: #f3f4f6;
         color: var(--color-dg-ink);
-        font-size: 0.8125rem;
+        font-size: 0.75rem;
         font-weight: 700;
         line-height: 1.5;
         overflow-wrap: anywhere;
@@ -231,7 +230,7 @@
     .denagate-live .dg-heading {
         margin: 0;
         color: var(--color-dg-ink);
-        font-size: clamp(1.125rem, 2.5vw, 1.5rem);
+        font-size: clamp(1.25rem, 2.5vw, 1.625rem);
         font-weight: 800;
         line-height: 1.6;
     }
@@ -241,10 +240,10 @@
         justify-items: center;
         gap: 0.75rem;
         padding: 1.5rem 1.25rem;
-        border: 1px dashed #c5d2d8;
+        border: 1px dashed #c7cfd8;
         border-radius: 1.25rem;
         background: #fff;
-        color: #576874;
+        color: var(--color-dg-muted);
         font-size: 0.875rem;
         line-height: 1.9;
         text-align: center;

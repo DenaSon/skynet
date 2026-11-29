@@ -9,15 +9,15 @@
     ];
 @endphp
 
-<div class="min-h-dvh bg-[#F6F8FA]" @if ($demo) x-data="{ demoSection: '{{ request()->query('section') === 'shop' ? 'shop' : 'overview' }}' }" @endif>
+<div class="min-h-dvh bg-[#F5F5F7]" @if ($demo) x-data="{ demoSection: '{{ request()->query('section') === 'shop' ? 'shop' : 'overview' }}' }" @endif>
     <div class="mx-auto flex min-h-dvh max-w-[1440px]">
         {{-- Compact desktop navigation; the same four actions stay accessible on mobile. --}}
-        <aside class="hidden w-64 shrink-0 border-l border-[#E7ECEF] bg-white px-5 py-8 lg:flex lg:flex-col">
+        <aside class="hidden w-64 shrink-0 border-l border-[#E2E5E9] bg-white px-5 py-8 lg:flex lg:flex-col">
             <div class="mb-12 flex items-center gap-3 px-2">
                 <img src="/images/denagate-logo.png" alt="لوگوی دناگیت" width="44" height="44" class="h-11 w-11 shrink-0 rounded-2xl object-contain" />
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
-                        <p class="text-lg font-extrabold tracking-tight text-[#1B2935]" dir="ltr">DenaGate</p>
+                        <p class="text-lg font-extrabold tracking-tight text-[#0B1220]" dir="ltr">DenaGate</p>
                         <span class="dg-status whitespace-nowrap px-2 py-1 text-[11px]" data-tone="{{ $demo ? 'neutral' : 'success' }}"><span class="h-1.5 w-1.5 shrink-0 rounded-full {{ $demo ? 'bg-[#A9BAC3]' : 'bg-[#14B8A6] motion-safe:animate-pulse' }}" aria-hidden="true"></span>{{ $demo ? 'حالت دمو' : 'فعال' }}</span>
                     </div>
                     <p class="text-xs font-medium text-[#647787]">{{ $demo ? 'پیش‌نمایش نمایندگی' : 'پنل نمایندگی' }}</p>
@@ -33,12 +33,12 @@
                     wire:click="showSection('{{ $key }}')" wire:target="showSection('{{ $key }}')" wire:loading.attr="disabled"
                 @endif
                         @if ($demo)
-                            x-bind:class="demoSection === '{{ $key }}' ? 'bg-[#E7F8F3] text-[#087F73]' : 'text-[#677987] hover:bg-[#F6F8FA] hover:text-[#1B2935]'"
+                            x-bind:class="demoSection === '{{ $key }}' ? 'bg-[#E7F8F3] text-[#087F73]' : 'text-[#677987] hover:bg-[#F5F5F7] hover:text-[#0B1220]'"
                         @endif
                         @class([
                             'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6] data-loading:opacity-70',
                             'bg-[#E7F8F3] text-[#087F73]' => ! $demo && $section === $key,
-                            'text-[#677987] hover:bg-[#F6F8FA] hover:text-[#1B2935]' => ! $demo && $section !== $key,
+                            'text-[#677987] hover:bg-[#F5F5F7] hover:text-[#0B1220]' => ! $demo && $section !== $key,
                         ])
                         @if (! $demo && $section === $key) aria-current="page" @endif>
                         <span class="h-2 w-2 rounded-full {{ ! $demo && $section === $key ? 'bg-[#14B8A6]' : (! $demo ? 'bg-[#C5D2D8]' : '') }}"
@@ -48,20 +48,20 @@
                 @endforeach
             </nav>
 
-            <div class="mt-auto rounded-2xl bg-[#F6F8FA] px-4 py-4 text-xs leading-7 text-[#647787]">
+            <div class="mt-auto rounded-2xl bg-[#F5F5F7] px-4 py-4 text-xs leading-7 text-[#647787]">
                 {{ $demo ? 'آشنایی با امکانات پنل نمایندگی' : 'مدیریت حساب و سرویس‌های نمایندگی' }}
             </div>
         </aside>
 
         <div class="flex min-w-0 flex-1 flex-col">
-            <header class="sticky top-0 z-20 border-b border-[#E7ECEF] bg-white/95 backdrop-blur-xl">
+            <header class="sticky top-0 z-20 border-b border-[#E2E5E9] bg-white/95 backdrop-blur-xl">
                 <div class="mx-auto flex h-[76px] max-w-6xl items-center justify-between gap-3 px-5 md:px-9">
                     <div class="flex min-w-0 items-center gap-3">
                         <img src="/images/denagate-logo.png" alt="لوگوی دناگیت" width="40" height="40" class="h-10 w-10 shrink-0 rounded-[14px] object-contain lg:hidden" />
                         <div class="min-w-0">
                             <p class="text-[11px] font-medium text-[#71818B]">{{ $demo ? 'پیش‌نمایش نمایندگی' : 'پنل نمایندگی' }}</p>
                             <div class="flex min-w-0 flex-wrap items-center gap-2">
-                                <p class="truncate text-base font-bold text-[#1B2935]" dir="ltr">DenaGate</p>
+                                <p class="truncate text-base font-bold text-[#0B1220]" dir="ltr">DenaGate</p>
                                 <span class="dg-status whitespace-nowrap px-2 py-1 text-[11px]" data-tone="{{ $demo ? 'neutral' : 'success' }}"><span class="h-1.5 w-1.5 shrink-0 rounded-full {{ $demo ? 'bg-[#A9BAC3]' : 'bg-[#14B8A6] motion-safe:animate-pulse' }}" aria-hidden="true"></span>{{ $demo ? 'حالت دمو' : 'فعال' }}</span>
                             </div>
                         </div>
@@ -83,7 +83,7 @@
     </div>
 
     {{-- Native mobile app-style navigation, available without a JS drawer. --}}
-    <nav class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[#E7ECEF] bg-white/95 px-2 pt-2 backdrop-blur-xl lg:hidden"
+    <nav class="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[#E2E5E9] bg-white/95 px-2 pt-2 backdrop-blur-xl lg:hidden"
         style="padding-bottom: max(8px, env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px)); padding-inline-start: max(8px, env(safe-area-inset-right), var(--tg-content-safe-area-inset-right, 0px)); padding-inline-end: max(8px, env(safe-area-inset-left), var(--tg-content-safe-area-inset-left, 0px));"
         aria-label="دسترسی سریع پنل">
         @foreach ($navigationItems as [$key, $label])
