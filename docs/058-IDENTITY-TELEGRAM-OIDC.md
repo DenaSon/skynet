@@ -117,3 +117,13 @@ CRM logs fixed event names for start, authenticated callback arrival, rejection 
 ## CRM login bot protection — Cloudflare Turnstile (2026-11-29)
 
 The shared Identity password login remains unchanged on non-CRM hosts. On `crm.denagate.ir` only, Turnstile is shown after three failed password attempts for the same normalized email and IP within the ten-minute failure-counter window. The existing per-email/IP and per-IP login throttles remain unchanged. The server verifies each token through Cloudflare Siteverify before password authentication and requires success, action `crm_login`, and the exact CRM hostname from the configured allowlist. Missing configuration and upstream/validation failures fail closed. A successful password login clears the failure counter but still requires the existing Telegram OIDC second factor and `SuperAdminTrust`. No bot, Mini App, callback, schema or dependency changes. Configuration and acceptance are specified in [docs/065-CRM-LOGIN-TURNSTILE.md](065-CRM-LOGIN-TURNSTILE.md).
+
+## 8. Public technical host login isolation (separate hardening, 2026-11-29)
+
+- The shared human password-login endpoints `GET /login` and `POST /login` return 404 on the exact public technical host aliases `xdeploy.ir` and `www.xdeploy.ir`.
+- This is route-scoped only: the technical host root and all other paths remain available.
+- Admin and Sales Bot webhook routes under `/api/telegram/*/webhook` keep their existing API middleware and independent secret checks; their public URLs are unchanged.
+- CRM password login and Telegram OIDC remain available on `crm.denagate.ir`. Other non-technical web login hosts are unchanged.
+- DenaGate Live remains isolated to `live.denagate.ir`; its Telegram Mini App authentication and session behavior are unchanged.
+- No changes are made to `APP_URL`, DNS, bot credentials, webhook registration, global middleware, queues, scheduler or Provider integrations.
+
