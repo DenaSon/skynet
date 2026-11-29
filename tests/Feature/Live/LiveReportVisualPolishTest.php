@@ -75,8 +75,9 @@ it('renders six compact report cards in one grid and updates the selected report
     Http::assertNothingSent();
 });
 
-it('keeps all original report fields inside the named Island and navigation outside it', function (): void {
-    $view = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+it('keeps all original report fields inside the named Island partial and navigation outside it', function (): void {
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $view = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
     $start = strpos($view, "@island(name: 'sales-report', always: true)");
     $end = strpos($view, '@endisland', $start);
 
@@ -112,6 +113,11 @@ it('keeps all original report fields inside the named Island and navigation outs
         ->not->toContain('showSection')
         ->toContain("@if (\$this->section === 'reports')")
         ->toContain('@php($report = $this->report)');
+
+    $includePosition = strpos($dashboard, "@include('live.partials.sales-report')");
+    $footerPosition = strpos($dashboard, "@if (\\$salesBotUrl !== null");
+    expect($includePosition)->not->toBeFalse()
+        ->and($footerPosition)->toBeGreaterThan($includePosition);
 
     expect(method_exists(Dashboard::class, 'getNetworkStatus'))->toBeFalse();
 
