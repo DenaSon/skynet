@@ -70,7 +70,7 @@ it('does not instrument other hosts or disabled diagnostics', function (): void 
     $this->postJson('https://live.denagate.ir/livewire-perf-test/update')
         ->assertOk()->assertHeaderMissing('X-DenaGate-Perf-Id');
 
-    Log::shouldNotHaveReceived('info', ['denagate_live.performance', \Mockery::any()]);
+    Log::shouldNotHaveReceived('info', ['denagate_live.performance', Mockery::any()]);
 });
 
 it('does not count queries outside the instrumented request', function (): void {
