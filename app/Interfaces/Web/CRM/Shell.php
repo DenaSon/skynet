@@ -86,7 +86,7 @@ final class Shell extends Component
 
     public function addAdvancedCondition(): void
     {
-        if ($this->section === 'customers' && count($this->advancedConditions) < 5) {
+        if (in_array($this->section, ['customers', 'resellers'], true) && count($this->advancedConditions) < 5) {
             $this->advancedConditions[] = ['field' => 'orders', 'operator' => 'gte', 'value' => '1'];
             $this->resetPage();
         }
@@ -94,7 +94,7 @@ final class Shell extends Component
 
     public function removeAdvancedCondition(int $index): void
     {
-        if ($this->section === 'customers' && isset($this->advancedConditions[$index])) {
+        if (in_array($this->section, ['customers', 'resellers'], true) && isset($this->advancedConditions[$index])) {
             array_splice($this->advancedConditions, $index, 1);
             $this->resetPage();
         }
@@ -122,7 +122,9 @@ final class Shell extends Component
         unset($this->advancedConditions[$index]['valueTo']);
         $this->advancedConditions[$index]['operator'] = 'eq';
         $this->advancedConditions[$index]['value'] = match ($value) {
-            'last_seen', 'first_purchase', 'last_purchase' => '',
+            'last_seen', 'first_purchase', 'last_purchase', 'registered_date' => '',
+            'performance_tier' => 'gold',
+            'performance_state' => 'ranked',
             'rw_status' => 'ACTIVE',
             default => '1',
         };
@@ -237,6 +239,7 @@ final class Shell extends Component
             $preset = app(ManageCrmSavedFilters::class)->load(
                 (int) Auth::guard('web')->id(),
                 $this->selectedPresetId(),
+                $this->section,
             );
             // Selecting a preset loads its name only; applying its criteria is explicit.
             $this->savedFilterName = $preset['name'];
@@ -253,7 +256,7 @@ final class Shell extends Component
     private function savePreset(bool $update): void
     {
         $this->runPresetAction(function (ManageCrmSavedFilters $manager, int $actorId) use ($update): void {
-            $id = $manager->save($actorId, $this->savedFilterName, $this->directoryFilters(), $update ? $this->selectedPresetId() : null);
+            $id = $manager->save($actorId, $this->savedFilterName, $this->directoryFilters(), $update ? $this->selectedPresetId() : null, $this->section);
             $this->savedFilterId = (string) $id;
             $this->savedFilterName = trim($this->savedFilterName);
             $this->savedFilterMessage = 'فیلتر ذخیره شد.';
@@ -263,7 +266,7 @@ final class Shell extends Component
     public function applySavedFilter(): void
     {
         $this->runPresetAction(function (ManageCrmSavedFilters $manager, int $actorId): void {
-            $preset = $manager->load($actorId, $this->selectedPresetId());
+            $preset = $manager->load($actorId, $this->selectedPresetId(), $this->section);
             $criteria = $preset['criteria'];
             $this->period = (string) $criteria['period'];
             $this->from = (string) ($criteria['from'] ?? '');
@@ -287,7 +290,7 @@ final class Shell extends Component
     public function deleteSavedFilter(): void
     {
         $this->runPresetAction(function (ManageCrmSavedFilters $manager, int $actorId): void {
-            $manager->delete($actorId, $this->selectedPresetId());
+            $manager->delete($actorId, $this->selectedPresetId(), $this->section);
             $this->reset(['savedFilterId', 'savedFilterName']);
             $this->savedFilterMessage = 'فیلتر ذخیره‌شده حذف شد.';
         });
@@ -309,7 +312,7 @@ final class Shell extends Component
         }
 
         try {
-            app(ManageCrmSavedFilters::class)->load($actorId, $this->selectedPresetId());
+            app(ManageCrmSavedFilters::class)->load($actorId, $this->selectedPresetId(), $this->section);
         } catch (ValidationException) {
             $this->reset(['savedFilterId', 'savedFilterName']);
         } catch (QueryException|\JsonException) {
@@ -319,7 +322,7 @@ final class Shell extends Component
 
     private function runPresetAction(callable $action): void
     {
-        abort_unless($this->section === 'customers', 404);
+        abort_unless(in_array($this->section, ['customers', 'resellers'], true), 404);
         $actorId = (int) Auth::guard('web')->id();
         $this->savedFilterMessage = '';
         $this->resetErrorBag('savedFilter');
@@ -366,9 +369,9 @@ final class Shell extends Component
         $this->salesChart = [];
         $this->registrationsChart = [];
         $savedFilters = null;
-        if ($this->section === 'customers') {
+        if (in_array($this->section, ['customers', 'resellers'], true)) {
             try {
-                $savedFilters = app(ManageCrmSavedFilters::class)->list((int) Auth::guard('web')->id());
+                $savedFilters = app(ManageCrmSavedFilters::class)->list((int) Auth::guard('web')->id(), $this->section);
             } catch (QueryException) {
                 Log::warning('CRM saved filter list unavailable');
             }
