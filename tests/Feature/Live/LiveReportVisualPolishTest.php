@@ -115,7 +115,7 @@ it('keeps all original report fields inside the named Island partial and navigat
         ->toContain('@php($report = $this->report)');
 
     $includePosition = strpos($dashboard, "@include('live.partials.sales-report')");
-    $footerPosition = strpos($dashboard, "@if (\\$salesBotUrl !== null");
+    $footerPosition = strpos($dashboard, '@if ($salesBotUrl !== null');
     expect($includePosition)->not->toBeFalse()
         ->and($footerPosition)->toBeGreaterThan($includePosition);
 
