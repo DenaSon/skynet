@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#F6F8FA">
     <meta name="robots" content="noindex, nofollow">
+    @if (config('denagate_live.performance_enabled') === true)
+        <meta name="denagate-live-performance" content="enabled">
+    @endif
     <title>DenaGate | پنل نمایندگی</title>
     <link rel="preload" href="/fonts/vazirmatn-variable.woff2" as="font" type="font/woff2" crossorigin>
     <script async src="https://telegram.org/js/telegram-web-app.js?64"></script>
