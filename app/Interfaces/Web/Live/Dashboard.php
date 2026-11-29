@@ -30,6 +30,7 @@ use App\Modules\Sales\Application\ReadResellerSalesReport;
 use App\Modules\Sales\Application\RegisterPendingResellerOrder;
 use App\Modules\Sales\Application\SettleWalletOrder;
 use App\Support\Network\ReadIranNetworkSummary;
+use App\Support\PersianCalendar;
 use App\Support\SubscriptionRenewalReminder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
@@ -207,7 +208,7 @@ final class Dashboard extends Component
 
         try {
             $summary = app(ReadIranNetworkSummary::class)->handle();
-            $summary['checkedAt'] = \App\Support\PersianCalendar::number($summary['checkedAt']);
+            $summary['checkedAt'] = PersianCalendar::number($summary['checkedAt']);
 
             return $summary;
         } catch (Throwable $exception) {
