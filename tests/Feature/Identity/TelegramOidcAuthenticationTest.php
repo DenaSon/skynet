@@ -182,10 +182,20 @@ it('reuses one pending Telegram OIDC transaction across repeated same-session st
     expect($second->authorizationUrl)->toBe($first->authorizationUrl)
         ->and(telegramOidcTransaction())->toBe($transaction);
 
+    Cache::put(
+        'identity:telegram-oidc:consumed:'.hash('sha256', $transaction['state']),
+        true,
+        now()->addMinutes(10),
+    );
+    $retry = $flow->begin($session, $redirectUri, (int) $user->id);
+    parse_str((string) parse_url($retry->authorizationUrl, PHP_URL_QUERY), $retryQuery);
+
+    expect($retryQuery['state'] ?? null)->not->toBe($transaction['state']);
+
     $otherActor = $flow->begin($session, $redirectUri, (int) $user->id + 1);
     parse_str((string) parse_url($otherActor->authorizationUrl, PHP_URL_QUERY), $otherQuery);
 
-    expect($otherQuery['state'] ?? null)->not->toBe($transaction['state'])
+    expect($otherQuery['state'] ?? null)->not->toBe($retryQuery['state'] ?? null)
         ->and(telegramOidcTransaction()['user_id'])->toBe((int) $user->id + 1);
 });
 
