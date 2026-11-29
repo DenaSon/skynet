@@ -107,7 +107,7 @@ it('accepts a verified CRM login token only for the expected action and hostname
 
 it('rejects a successful Turnstile response for a different action or hostname', function (): void {
     $email = 'turnstile-mismatch@example.test';
-    crmTurnstileFailedLogins($email);
+    crmTurnstileFailedLogins($this, $email);
 
     Http::sequence()
         ->push(['success' => true, 'action' => 'other_action', 'hostname' => 'crm.denagate.ir'])
