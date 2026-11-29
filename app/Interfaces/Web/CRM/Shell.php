@@ -79,7 +79,7 @@ final class Shell extends Component
 
     public string $advancedMode = 'and';
 
-    /** @var list<array{field:string,operator:string,value:string}> */
+    /** @var list<array{field:string,operator:string,value:string,valueTo?:string}> */
     public array $advancedConditions = [];
 
     public function addAdvancedCondition(): void
@@ -100,16 +100,27 @@ final class Shell extends Component
 
     public function updatedAdvancedConditions(mixed $value, ?string $key = null): void
     {
-        if ($key === null || ! preg_match('/^(\\d+)\\.field$/', $key, $matches)) {
+        if ($key === null || ! preg_match('/^(\\d+)\\.(field|operator)$/', $key, $matches)) {
             return;
         }
         $index = (int) $matches[1];
         if (! isset($this->advancedConditions[$index])) {
             return;
         }
+        if ($matches[2] === 'operator') {
+            if ($value === 'between') {
+                $this->advancedConditions[$index]['valueTo'] = $this->advancedConditions[$index]['value'];
+            } else {
+                unset($this->advancedConditions[$index]['valueTo']);
+            }
+
+            return;
+        }
+
+        unset($this->advancedConditions[$index]['valueTo']);
         $this->advancedConditions[$index]['operator'] = 'eq';
         $this->advancedConditions[$index]['value'] = match ($value) {
-            'last_seen' => '',
+            'last_seen', 'first_purchase', 'last_purchase' => '',
             'rw_status' => 'ACTIVE',
             default => '1',
         };

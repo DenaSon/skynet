@@ -27,6 +27,21 @@ final readonly class ReadCrmSales
             ->groupBy('buyer_id');
     }
 
+    public function purchaseDates(int $actorId, Carbon $from, Carbon $until): Builder
+    {
+        return DB::query()->fromSub($this->business->crmSettledRows($actorId, $from, $until), 'settled')
+            ->selectRaw('buyer_id, MIN(settled_at) as first_purchase_at, MAX(settled_at) as last_purchase_at')
+            ->groupBy('buyer_id');
+    }
+
+    public function purchasedVolume(int $actorId, Carbon $from, Carbon $until): Builder
+    {
+        return DB::query()->fromSub($this->settledOrderIds($actorId, $from, $until), 'valid_order')
+            ->join('sales_orders as orders', 'orders.id', '=', 'valid_order.order_id')
+            ->selectRaw('orders.buyer_user_id as buyer_id, SUM(orders.traffic_gb) as purchased_gb')
+            ->groupBy('orders.buyer_user_id');
+    }
+
     public function contacts(int $actorId, Carbon $from, Carbon $until): Builder
     {
         $this->access->handle($actorId);

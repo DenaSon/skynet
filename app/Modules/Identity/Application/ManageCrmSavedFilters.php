@@ -139,6 +139,7 @@ final readonly class ManageCrmSavedFilters
             'field' => (string) $condition['field'],
             'operator' => (string) $condition['operator'],
             'value' => (string) $condition['value'],
+            ...($condition['operator'] === 'between' ? ['valueTo' => (string) $condition['valueTo']] : []),
         ], $validated['advancedConditions']);
 
         return array_intersect_key($validated, array_flip(self::KEYS));

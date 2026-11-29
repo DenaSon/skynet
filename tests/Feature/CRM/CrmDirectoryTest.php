@@ -1822,6 +1822,10 @@ it('filters provider services through verified bindings, cached GET inventory an
     expect($data['rows']->total())->toBe(1)
         ->and((int) $data['rows']->items()[0]->id)->toBe($buyer->id)
         ->and($data['providerObservedAt'])->toBe(now()->timestamp);
+    $filters['advancedConditions'] = [['field' => 'rw_days_left', 'operator' => 'between', 'value' => '2', 'valueTo' => '2']];
+    expect((int) $reader->handle($root->id, 'customers', $filters)['rows']->items()[0]->id)->toBe($buyer->id);
+    $filters['advancedConditions'] = [['field' => 'rw_days_left', 'operator' => 'gt', 'value' => '1']];
+    expect($reader->handle($root->id, 'customers', $filters)['rows']->total())->toBe(1);
     $filters['advancedConditions'] = [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']];
     expect((int) $reader->handle($root->id, 'customers', $filters)['rows']->items()[0]->id)->toBe($expired->id);
     $filters['advancedConditions'] = [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'ACTIVE']];
@@ -1917,5 +1921,79 @@ it('renders Mary filter controls and preserves date criteria and pagination when
         ->and($state['until'])->toBe('')
         ->and($state['registeredFrom'])->toBe('')
         ->and($state['paginators'][0]['page'])->toBe(1);
+    Http::assertNothingSent();
+});
+
+it('filters purchase dates, purchased volume, average and elapsed days using canonical evidence', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member', ['created_at' => now()->subDays(10)]);
+    $unknown = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    $reseller->assignRole('member');
+    $this->travelTo(Carbon::parse('2026-11-20 12:00:00', 'Asia/Tehran')->utc());
+    crm01bOrder($buyer, 'direct', 100_000);
+    $this->travelTo(Carbon::parse('2026-11-27 12:00:00', 'Asia/Tehran')->utc());
+    crm01bOrder($buyer, 'direct', 300_000);
+    crm01bOrder($buyer, 'direct', 900_000, 'pending_payment', false);
+    crm01bOrder($reseller, 'reseller', 200_000);
+    DB::table('telegram_bot_contacts')->insert([
+        'user_id' => $buyer->id,
+        'bot_key' => 'sales',
+        'chat_id' => 997113,
+        'delivery_status' => 'reachable',
+        'last_seen_at' => now()->subDays(2)->subHours(1),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $reader = app(ReadCrmDirectory::class);
+    $ids = static function (array $condition, string $period = 'all') use ($reader, $root): array {
+        return collect($reader->handle($root->id, 'customers', crm01bFilters([
+            'period' => $period, 'advancedConditions' => [$condition],
+        ]))['rows']->items())->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+    };
+    expect($ids(['field' => 'first_purchase', 'operator' => 'eq', 'value' => '2026-11-20'], 'today'))->toBe([$buyer->id])
+        ->and($ids(['field' => 'last_purchase', 'operator' => 'between', 'value' => '2026-11-26', 'valueTo' => '2026-11-27']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'first_purchase_days', 'operator' => 'eq', 'value' => '3']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'last_seen_days', 'operator' => 'between', 'value' => '2', 'valueTo' => '2']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'purchased_gb', 'operator' => 'eq', 'value' => '40']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'purchased_gb', 'operator' => 'eq', 'value' => '20'], 'today'))->toBe([$buyer->id])
+        ->and($ids(['field' => 'purchased_gb', 'operator' => 'eq', 'value' => '0']))->toBe([$unknown->id])
+        ->and($ids(['field' => 'average_purchase', 'operator' => 'eq', 'value' => '20000']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'average_purchase', 'operator' => 'gt', 'value' => '19999']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'average_purchase', 'operator' => 'neq', 'value' => '0']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'average_purchase', 'operator' => 'lt', 'value' => '20000']))->toBe([])
+        ->and($ids(['field' => 'last_purchase', 'operator' => 'neq', 'value' => '2026-11-27']))->toBe([])
+        ->and($ids(['field' => 'last_seen_days', 'operator' => 'neq', 'value' => '2']))->toBe([]);
+    Http::assertNothingSent();
+});
+
+it('validates inclusive ranges and keeps the optional upper value in saved filters and exports', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    crm01bOrder($buyer, 'direct', 100_000);
+    crm01bUser('member');
+    $reader = app(ReadCrmDirectory::class);
+    $condition = ['field' => 'orders', 'operator' => 'between', 'value' => '1', 'valueTo' => '2'];
+    $criteria = crm01bFilters(['advancedMode' => 'and', 'segment' => 'off', 'advancedConditions' => [$condition]]);
+    $manager = app(ManageCrmSavedFilters::class);
+    $id = $manager->save($root->id, 'بازه خرید', $criteria);
+    expect($manager->load($root->id, $id)['criteria']['advancedConditions'])->toBe([$condition]);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'customers', $criteria, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect($export['rows'])->toHaveCount(1)
+        ->and($export['rows'][0]['id'])->toBe($buyer->id);
+
+    foreach ([
+        ['field' => 'orders', 'operator' => 'between', 'value' => '1'],
+        [...$condition, 'valueTo' => '0'],
+        [...$condition, 'valueTo' => ['2']],
+        [...$condition, 'operator' => 'eq'],
+        ['field' => 'last_purchase', 'operator' => 'between', 'value' => '2026-11-27', 'valueTo' => '2026-11-26'],
+        ['field' => 'last_purchase', 'operator' => 'between', 'value' => '2026-11-27', 'valueTo' => '2026-02-30'],
+        ['field' => 'rw_days_left', 'operator' => 'between', 'value' => '2', 'valueTo' => '1'],
+        ['field' => 'wallet_known', 'operator' => 'between', 'value' => '0', 'valueTo' => '1'],
+    ] as $invalid) {
+        expect(fn () => $reader->handle($root->id, 'customers', crm01bFilters(['advancedConditions' => [$invalid]])))->toThrow(ValidationException::class);
+    }
     Http::assertNothingSent();
 });
