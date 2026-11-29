@@ -6,6 +6,7 @@ use App\Interfaces\Web\Live\ValidateTelegramInitData;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Role;
 
@@ -68,7 +69,8 @@ it('accepts a signed Sales Mini App identity and creates a reseller-only session
     $this->get('https://live.denagate.ir/dashboard')->assertRedirect();
 
     $this->post('https://live.denagate.ir/auth/telegram', ['init_data' => liveSignedData(445566)])
-        ->assertRedirect();
+        ->assertStatus(303)
+        ->assertRedirect('https://live.denagate.ir/dashboard');
     $this->assertAuthenticatedAs($user, 'web');
 
     $this->get('https://live.denagate.ir/dashboard')->assertOk()->assertSee($user->name);
@@ -163,6 +165,7 @@ it('keeps HTTPS login and server logout while hiding the logout form from the da
     $user = liveReseller(787878);
 
     $this->post('http://live.denagate.ir/auth/telegram', ['init_data' => liveSignedData(787878)])
+        ->assertStatus(303)
         ->assertRedirect('https://live.denagate.ir/dashboard');
 
     $this->get('http://live.denagate.ir/dashboard')
@@ -235,6 +238,22 @@ it('shows Persian login errors without flashing credentials or changing denial s
         ->assertStatus(422)->assertSee('اطلاعات ورود کامل نیست')
         ->assertSessionMissing('_old_input')->assertDontSee('SECRET');
     $this->assertGuest();
+});
+
+it('logs fixed login outcomes without Telegram credentials or identifiers', function (): void {
+    $user = liveReseller(445566);
+    Log::spy();
+
+    $this->post('https://live.denagate.ir/auth/telegram', ['init_data' => 'PRIVATE-INVALID-DATA'])
+        ->assertForbidden();
+    $this->post('https://live.denagate.ir/auth/telegram', ['init_data' => liveSignedData(445566)])
+        ->assertRedirect('https://live.denagate.ir/dashboard');
+
+    $this->assertAuthenticatedAs($user, 'web');
+    Log::shouldHaveReceived('notice')
+        ->with('denagate_live.login_rejected', ['reason' => 'invalid_or_expired_signature'])
+        ->once();
+    Log::shouldHaveReceived('info')->with('denagate_live.login_accepted')->once();
 });
 
 it('returns a session error for expired Livewire requests and a safe recovery page without auto login', function (): void {

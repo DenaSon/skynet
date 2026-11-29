@@ -16,7 +16,7 @@
     <meta name="theme-color" content="#F6F8FA">
     <link rel="preload" href="/fonts/vazirmatn-variable.woff2" as="font" type="font/woff2" crossorigin>
     <title>DenaGate Live | پنل نمایندگی</title>
-    <script src="https://telegram.org/js/telegram-web-app.js?64"></script>
+    <script async src="https://telegram.org/js/telegram-web-app.js?64"></script>
     <style>
         @font-face { font-family: Vazirmatn; src: url('/fonts/vazirmatn-variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
         * { box-sizing: border-box; }
