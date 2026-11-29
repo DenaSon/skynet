@@ -29,7 +29,6 @@ use App\Modules\Sales\Application\QuoteSimilarResellerService;
 use App\Modules\Sales\Application\ReadResellerSalesReport;
 use App\Modules\Sales\Application\RegisterPendingResellerOrder;
 use App\Modules\Sales\Application\SettleWalletOrder;
-use App\Support\Network\ReadIranNetworkSummary;
 use App\Support\PersianCalendar;
 use App\Support\SubscriptionRenewalReminder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -38,7 +37,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-use Livewire\Attributes\Json;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -195,28 +193,6 @@ final class Dashboard extends Component
             $this->serviceExpiry = null;
             $this->serviceExpiryError = null;
             $this->resetServiceDetail($buyerId);
-        }
-    }
-
-    /**
-     * Return the read-only Radar summary directly to Alpine without re-rendering
-     * or serializing this dashboard's other actions behind the external reads.
-     */
-    #[Json]
-    public function getNetworkStatus(): ?array
-    {
-        $this->resellerId();
-        abort_unless($this->section === 'reports', 404);
-
-        try {
-            $summary = app(ReadIranNetworkSummary::class)->handle();
-            $summary['checkedAt'] = PersianCalendar::number($summary['checkedAt']);
-
-            return $summary;
-        } catch (Throwable $exception) {
-            self::logSafeFailure('radar_summary_read', $exception);
-
-            return null;
         }
     }
 
