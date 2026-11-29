@@ -13,45 +13,49 @@
         </div>
 
         <section x-show="demoSection === 'overview'" aria-label="نمای کلی نمونه">
-            <section class="dg-card-accent relative overflow-hidden bg-gradient-to-bl from-[#E9F8F3] via-white to-white p-6 md:p-10">
-                <div class="relative z-10">
-                    <span class="mb-4 inline-flex items-center gap-2 rounded-full border border-[#CCEDE4] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#087F73]">
-                        <span class="h-2 w-2 rounded-full bg-[#14B8A6]" aria-hidden="true"></span>
-                        پنل نمایندگی
-                    </span>
-                    <h1 class="max-w-3xl break-words text-[25px] font-extrabold leading-[1.75] tracking-tight text-[#1B2935] md:text-4xl">
-                        به پنل نمایندگی خوش آمدید
-                    </h1>
-                    <p class="mt-2 max-w-xl text-sm leading-8 text-[#617380]">اعتبار، سرویس‌ها و فروش در یک نگاه</p>
-                    <button type="button" class="dg-btn-primary mt-6 min-h-12 px-6 py-3"
-                        x-on:click="demoSection = 'shop'">مشاهده پلن‌ها <span class="mr-2" aria-hidden="true">←</span></button>
+            <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+                <div class="min-w-0">
+                    <h1 class="dg-heading break-words">به پنل نمایندگی خوش آمدید</h1>
+                    <p class="mt-1 text-sm leading-6 text-[#64748B]">اعتبار، سرویس‌ها و فروش در یک نگاه</p>
                 </div>
-                <div class="pointer-events-none absolute -bottom-24 -left-24 h-60 w-60 rounded-full bg-[#14B8A6]/10 blur-3xl" aria-hidden="true"></div>
-            </section>
-
-            <h2 class="dg-heading mb-5 mt-8">نمای کلی</h2>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-5">
-                <section class="dg-card p-5 md:p-7">
-                    <p class="text-xs font-semibold text-[#536C76]">اعتبار قابل استفاده</p>
-                    <p class="dg-stat mt-3" dir="ltr">۲٬۵۰۰٬۰۰۰ <span class="text-xs font-normal text-[#687987]">تومان</span></p>
-                    <button type="button" class="dg-btn-secondary mt-4 w-full"
-                        x-on:click="demoSection = 'credit'">جزئیات اعتبار ←</button>
+            </div>
+            <div class="mb-5 flex flex-wrap items-center gap-2">
+                <button type="button" x-on:click="demoSection = 'shop'" class="dg-btn-primary min-h-12 flex-1 sm:flex-none">
+                    مشاهده پلن‌ها <span aria-hidden="true">←</span>
+                </button>
+            </div>
+            <h2 class="dg-heading mb-3">نمای کلی</h2>
+            <div class="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3" data-layout="overview-bento">
+                <section class="dg-card dg-card-accent flex min-w-0 flex-col justify-between gap-5 p-5 min-[360px]:col-span-2 lg:col-span-1" data-surface="wallet">
+                    <div>
+                        <div class="mb-3 flex items-center justify-between gap-2">
+                            <p class="text-sm font-semibold text-[#CBD5E1]">اعتبار قابل استفاده</p>
+                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#5EEAD4]"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 10h18M16 15h2"/></svg></span>
+                        </div>
+                        <p class="dg-stat dg-wallet-balance" dir="ltr">۲٬۵۰۰٬۰۰۰ <span class="text-xs font-medium text-[#CBD5E1]">تومان</span></p>
+                    </div>
+                    <button type="button" x-on:click="demoSection = 'credit'" class="dg-btn-secondary w-full">جزئیات اعتبار ←</button>
                 </section>
-                <section class="dg-card p-5 md:p-7">
-                    <p class="text-xs font-semibold text-[#536C76]">سرویس‌های ثبت‌شده</p>
-                    <p class="dg-stat mt-3">۱۸</p>
-                    <p class="mt-1 text-xs text-[#536C76]">فعال در سوابق: ۱۵</p>
-                    <button type="button" class="dg-btn-secondary mt-4 w-full"
-                        x-on:click="demoSection = 'services'">فهرست سرویس‌ها ←</button>
+                <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
+                    <div class="min-w-0">
+                        <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[#E7F8F3] text-[#087F73]"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 7h.01M8 18h.01"/></svg></span>
+                        <p class="text-xs font-semibold leading-5 text-[#536C76]">سرویس‌های ثبت‌شده</p>
+                        <p class="dg-stat mt-2">۱۸</p>
+                        <p class="mt-1 text-xs leading-5 text-[#536C76]">فعال در سوابق: ۱۵</p>
+                    </div>
+                    <button type="button" x-on:click="demoSection = 'services'" class="dg-btn-secondary w-full px-2">فهرست سرویس‌ها ←</button>
                 </section>
-                <section class="dg-card p-5 md:p-7">
-                    <p class="text-xs font-semibold text-[#536C76]">خرید و تمدید · ۳۰ روز اخیر</p>
-                    <p class="dg-stat mt-3" dir="ltr">۹٬۲۵۰٬۰۰۰ <span class="text-xs font-normal text-[#687987]">تومان</span></p>
-                    <p class="mt-1 text-xs text-[#536C76]">۳۶ تراکنش تسویه‌شده</p>
-                    <button type="button" class="dg-btn-secondary mt-4 w-full"
-                        x-on:click="demoSection = 'reports'">گزارش فروش ←</button>
+                <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
+                    <div class="min-w-0">
+                        <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[#EDF2FA] text-[#405C82]"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg></span>
+                        <p class="text-xs font-semibold leading-5 text-[#536C76]">خرید و تمدید · ۳۰ روز اخیر</p>
+                        <p class="dg-stat mt-2" dir="ltr">۹٬۲۵۰٬۰۰۰ <span class="text-xs font-normal text-[#687987]">تومان</span></p>
+                        <p class="mt-1 text-xs leading-5 text-[#536C76]">۳۶ تراکنش تسویه‌شده</p>
+                    </div>
+                    <button type="button" x-on:click="demoSection = 'reports'" class="dg-btn-secondary w-full px-2">گزارش فروش ←</button>
                 </section>
             </div>
+
         </section>
 
         <section x-cloak x-show="demoSection === 'services'" aria-label="سرویس‌های نمونه">

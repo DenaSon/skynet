@@ -8,57 +8,61 @@
                         <button type="button" wire:click="$refresh" wire:target="$refresh" wire:loading.attr="disabled" class="mt-5 rounded-xl bg-[#14B8A6] px-5 py-2.5 text-sm font-bold text-white">تلاش دوباره<span wire:loading.delay wire:target="$refresh" role="status" class="text-xs font-semibold">در حال تازه‌سازی…</span></button>
                     </section>
                 @elseif ($section === 'overview')
-                    <section class="dg-card-accent relative overflow-hidden bg-gradient-to-bl from-[#E9F8F3] via-white to-white p-6 md:p-10">
-                        <div class="relative z-10">
-                            <span class="mb-4 inline-flex items-center gap-2 rounded-full border border-[#CCEDE4] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#087F73]">
-                                <span class="h-2 w-2 rounded-full bg-[#14B8A6]" aria-hidden="true"></span>
-                                پنل نمایندگی
-                            </span>
-                            <h1 class="max-w-3xl break-words text-[25px] font-extrabold leading-[1.75] tracking-tight text-[#1B2935] md:text-4xl">
-                                خوش آمدید، <bdi>{{ $name }}</bdi>
-                            </h1>
-                            <p class="mt-2 max-w-xl text-sm leading-8 text-[#617380]">اعتبار، سرویس‌ها و فروش شما در یک نگاه</p>
-                            <button type="button" wire:click="showSection('shop')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-primary mt-6 min-h-12 px-6 py-3">
-                                خرید سرویس <span class="mr-2" aria-hidden="true">←</span>
-                            </button>
-                            @if ($salesBotUrl !== null)
-                                <a href="{{ $salesBotUrl }}" target="_blank" rel="noopener noreferrer"
-                                    x-on:click="const tg = window.Telegram?.WebApp; if (tg && tg.platform !== 'unknown' && typeof tg.openTelegramLink === 'function') { $event.preventDefault(); tg.openTelegramLink($el.href); }"
-                                    class="mt-4 inline-flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold text-[#087F73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6]">
-                                    بازگشت به بات فروش ←
-                                </a>
-                            @endif
+                    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+                        <div class="min-w-0">
+                            <h1 class="dg-heading break-words">خوش آمدید، <bdi>{{ $name }}</bdi></h1>
+                            <p class="mt-1 text-sm leading-6 text-[#64748B]">اعتبار، سرویس‌ها و فروش شما در یک نگاه</p>
                         </div>
-                        <div class="pointer-events-none absolute -bottom-24 -left-24 h-60 w-60 rounded-full bg-[#14B8A6]/10 blur-3xl" aria-hidden="true"></div>
-                    </section>
-
-                    <h2 class="dg-heading mb-5 mt-8">نمای کلی</h2>
+                    </div>
+                    <div class="mb-5 flex flex-wrap items-center gap-2">
+                        <button type="button" wire:click="showSection('shop')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-primary min-h-12 flex-1 sm:flex-none">
+                            خرید سرویس <span aria-hidden="true">←</span>
+                        </button>
+                        @if ($salesBotUrl !== null)
+                            <a href="{{ $salesBotUrl }}" target="_blank" rel="noopener noreferrer"
+                                x-on:click="const tg = window.Telegram?.WebApp; if (tg && tg.platform !== 'unknown' && typeof tg.openTelegramLink === 'function') { $event.preventDefault(); tg.openTelegramLink($el.href); }"
+                                class="inline-flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold text-[#087F73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6]">بازگشت به بات فروش ←</a>
+                        @endif
+                    </div>
+                    <h2 class="dg-heading mb-3">نمای کلی</h2>
                     @php
                         $overviewReport = $this->report;
                     @endphp
-                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-5">
-                        <section class="dg-card p-5 md:p-7">
-                            <p class="text-xs font-semibold text-[#536C76]">اعتبار قابل استفاده</p>
-                            <p class="dg-stat mt-3" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($wallet->balanceRials, 10)) )) }} <span class="text-xs font-normal text-[#687987]">تومان</span></p>
-                            <button type="button" wire:click="showSection('credit')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary mt-4 w-full">جزئیات اعتبار ←</button>
+                    <div class="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3" data-layout="overview-bento">
+                        <section class="dg-card dg-card-accent flex min-w-0 flex-col justify-between gap-5 p-5 min-[360px]:col-span-2 lg:col-span-1" data-surface="wallet">
+                            <div>
+                                <div class="mb-3 flex items-center justify-between gap-2">
+                                    <p class="text-sm font-semibold text-[#CBD5E1]">اعتبار قابل استفاده</p>
+                                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#5EEAD4]"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 10h18M16 15h2"/></svg></span>
+                                </div>
+                                <p class="dg-stat dg-wallet-balance" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($wallet->balanceRials, 10)) )) }} <span class="text-xs font-medium text-[#CBD5E1]">تومان</span></p>
+                            </div>
+                            <button type="button" wire:click="showSection('credit')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full">جزئیات اعتبار ←</button>
                         </section>
-                        <section class="dg-card p-5 md:p-7">
-                            <p class="text-xs font-semibold text-[#536C76]">سرویس‌های ثبت‌شده</p>
-                            <p class="dg-stat mt-3">{{ \App\Support\PersianCalendar::number((string) ( number_format($counts['total']) )) }}</p>
-                            <p class="mt-1 text-xs text-[#536C76]">فعال در سوابق: {{ \App\Support\PersianCalendar::number((string) ( number_format($counts['activeRecorded']) )) }}</p>
-                            <button type="button" wire:click="showSection('services')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary mt-4 w-full">فهرست سرویس‌ها ←</button>
+                        <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
+                            <div class="min-w-0">
+                                <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[#E7F8F3] text-[#087F73]"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 7h.01M8 18h.01"/></svg></span>
+                                <p class="text-xs font-semibold leading-5 text-[#536C76]">سرویس‌های ثبت‌شده</p>
+                                <p class="dg-stat mt-2">{{ \App\Support\PersianCalendar::number((string) ( number_format($counts['total']) )) }}</p>
+                                <p class="mt-1 text-xs leading-5 text-[#536C76]">فعال در سوابق: {{ \App\Support\PersianCalendar::number((string) ( number_format($counts['activeRecorded']) )) }}</p>
+                            </div>
+                            <button type="button" wire:click="showSection('services')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full px-2">فهرست سرویس‌ها ←</button>
                         </section>
-                        <section class="dg-card p-5 md:p-7">
-                            <p class="text-xs font-semibold text-[#536C76]">خرید و تمدید · ۳۰ روز اخیر</p>
-                            @if ($overviewReport !== null)
-                                <p class="dg-stat mt-3" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($overviewReport['revenueRials'], 10)) )) }} <span class="text-xs font-normal text-[#687987]">تومان</span></p>
-                                <p class="mt-1 text-xs text-[#536C76]">{{ \App\Support\PersianCalendar::number((string) ( number_format($overviewReport['transactions']) )) }} تراکنش تسویه‌شده</p>
-                            @else
-                                <p class="mt-3 text-sm font-semibold text-[#687987]">گزارش فروش فعلاً در دسترس نیست.</p>
-                            @endif
-                            <button type="button" wire:click="showSection('reports')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary mt-4 w-full">گزارش فروش ←</button>
+                        <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
+                            <div class="min-w-0">
+                                <span class="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-[#EDF2FA] text-[#405C82]"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg></span>
+                                <p class="text-xs font-semibold leading-5 text-[#536C76]">خرید و تمدید · ۳۰ روز اخیر</p>
+                                @if ($overviewReport !== null)
+                                    <p class="dg-stat mt-2" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($overviewReport['revenueRials'], 10)) )) }} <span class="text-xs font-normal text-[#687987]">تومان</span></p>
+                                    <p class="mt-1 text-xs leading-5 text-[#536C76]">{{ \App\Support\PersianCalendar::number((string) ( number_format($overviewReport['transactions']) )) }} تراکنش تسویه‌شده</p>
+                                @else
+                                    <p class="mt-3 text-sm font-semibold text-[#687987]">گزارش فروش فعلاً در دسترس نیست.</p>
+                                @endif
+                            </div>
+                            <button type="button" wire:click="showSection('reports')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full px-2">گزارش فروش ←</button>
                         </section>
                     </div>
+
                 @elseif ($section === 'shop')
                     <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
                         <div>

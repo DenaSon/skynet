@@ -245,3 +245,7 @@ Deliver a **premium, minimal, Persian-first, Apple-inspired, Telegram-native-fee
 5. Update **this one living document** at the end of each phase: PR link, merge SHA, checks, operator acceptance, pending items, risks and next authorized phase. Report **انجام‌شده / تست‌شده / باقی‌مانده / ریسک‌ها**. Keep earlier phases marked as historical, not silently overwritten.
 
 **Release discipline:** P0/P1/P2A/P2B/P3 are merged; P4 was independently approved with a separate bounded code PR and client QA matrix. No new phase is authorized. Approval of one phase never authorizes the next. Do not label the whole Polish “complete” until every phase meets its own acceptance criteria and remaining real-device checks are recorded.
+
+### UI-02 — compact shell and Bento overview (2026-11-29)
+
+Visual-only increment: replace the large welcome hero with a compact greeting and retain the existing purchase and Sales Bot return actions. Use one dark wallet surface and two compact service/report metric cards; stack at very narrow widths, two columns from 360px and three at desktop. Retain all original values, report fallback, existing Livewire bindings and conditional bot link. Match the Demo overview with its same fixtures and local Alpine navigation. Compact the shared header and mobile/desktop navigation without changing destinations, SDK, safe areas, roles, Island boundaries or PHP/runtime logic. No new dependency or configuration. Source tests and build/CI before merge; real mobile/desktop visual acceptance remains pending.

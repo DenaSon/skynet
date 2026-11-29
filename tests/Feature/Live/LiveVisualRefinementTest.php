@@ -107,3 +107,25 @@ it('uses opt-in compact plan styling shared with the read-only demo without chan
         ->not->toContain('wire:click')
         ->not->toContain('wire:submit');
 });
+
+it('keeps the premium overview layout and all contextual destinations aligned with the read-only demo', function (): void {
+    $live = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+    $css = file_get_contents(resource_path('css/app.css'));
+
+    expect($live)->toContain('data-layout="overview-bento"')
+        ->toContain('data-surface="wallet"')
+        ->toContain('min-[360px]:grid-cols-2 lg:grid-cols-3')
+        ->toContain("wire:click=\"showSection('shop')\"")
+        ->toContain("wire:click=\"showSection('credit')\"")
+        ->toContain("wire:click=\"showSection('services')\"")
+        ->toContain("wire:click=\"showSection('reports')\"")
+        ->toContain('بازگشت به بات فروش')
+        ->toContain('$overviewReport = $this->report;')
+        ->and($demo)->toContain('data-layout="overview-bento"')
+        ->toContain('data-surface="wallet"')
+        ->toContain('min-[360px]:grid-cols-2 lg:grid-cols-3')
+        ->not->toContain('wire:click')
+        ->and($css)->toContain('.denagate-live .dg-card[data-surface="wallet"]')
+        ->toContain('background: var(--color-dg-ink);');
+});
