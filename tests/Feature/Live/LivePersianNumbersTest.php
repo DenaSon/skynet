@@ -15,7 +15,8 @@ it('renders formatted Persian numbers without changing raw machine-facing values
 });
 
 it('localizes text in Live and Demo but retains ASCII protocol and form values', function (): void {
-    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
     $report = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
     $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
     expect($report)->toContain('number_format(intdiv($report[\'revenueRials\'], 10))')
@@ -25,8 +26,8 @@ it('localizes text in Live and Demo but retains ASCII protocol and form values',
 
     expect($dashboard)->toContain('PersianCalendar::number')
         ->toContain('x-model.number="value"')
-        ->toContain('x-on:click="$wire.chooseBuilderVolume(value)"')
-        ->toContain('x-on:click="$wire.chooseBuilderDays(value)"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderVolume(value)"')
+        ->toContain('x-on:click="$wire.$island(\'shop-catalog\').chooseBuilderDays(value)"')
         ->toContain('x-text="new Intl.NumberFormat(\'fa-IR\'')
         ->toContain('wire:model="customerUsername"')
         ->toContain('value="{{ $serviceSubscriptionUrl }}"')

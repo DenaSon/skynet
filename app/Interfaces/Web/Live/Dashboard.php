@@ -22,10 +22,12 @@ use App\Modules\Sales\Application\CreatePendingRenewalOrder;
 use App\Modules\Sales\Application\ListQuotedPresets;
 use App\Modules\Sales\Application\ListResellerBuilders;
 use App\Modules\Sales\Application\ManageResellerServiceLabels;
+use App\Modules\Sales\Application\OrderDetails;
 use App\Modules\Sales\Application\OrderReader;
 use App\Modules\Sales\Application\PlanPriceQuote;
 use App\Modules\Sales\Application\PlanSummary;
 use App\Modules\Sales\Application\PrepareRenewalDraft;
+use App\Modules\Sales\Application\QuotedPreset;
 use App\Modules\Sales\Application\QuoteSimilarResellerService;
 use App\Modules\Sales\Application\ReadResellerSalesReport;
 use App\Modules\Sales\Application\RegisterPendingResellerOrder;
@@ -1484,6 +1486,105 @@ final class Dashboard extends Component
             : null;
     }
 
+    /**
+     * Read-only shop catalog and selected-plan presentation; checkout stays on the root.
+     *
+     * @return array{catalogPresets:list<QuotedPreset>,catalogBuilders:list<PlanSummary>,selectedPlan:?PlanSummary,planQuote:?PlanPriceQuote,quoteError:?string,recentOrders:list<OrderDetails>,recentOrderLabels:array<int,string>,recentOrdersNextCursor:?int,recentOrdersHasPrevious:bool}|null
+     */
+    #[Computed]
+    public function shopCatalog(): ?array
+    {
+        $userId = $this->resellerId();
+        if ($this->section !== 'shop' || $this->createdOrderId !== null) {
+            return null;
+        }
+
+        $data = [
+            'catalogPresets' => [],
+            'catalogBuilders' => [],
+            'selectedPlan' => null,
+            'planQuote' => null,
+            'quoteError' => null,
+            'recentOrders' => [],
+            'recentOrderLabels' => [],
+            'recentOrdersNextCursor' => null,
+            'recentOrdersHasPrevious' => false,
+        ];
+
+        try {
+            if ($this->selectedPlanId === null) {
+                $orderPage = app(OrderReader::class)->pageNewPlans($userId, 9, $this->recentOrdersCursor);
+                $data['recentOrders'] = $orderPage->orders;
+                $data['recentOrdersNextCursor'] = $orderPage->nextBeforeOrderId;
+                $data['recentOrdersHasPrevious'] = $this->recentOrdersHistory !== [];
+                $data['recentOrderLabels'] = app(ManageResellerServiceLabels::class)
+                    ->forRecentNewPlanOrders($userId, array_map(
+                        static fn ($order): int => $order->id, $orderPage->orders,
+                    ));
+            }
+            $presets = app(ListQuotedPresets::class)->handle($userId);
+            $builders = app(ListResellerBuilders::class)->handle($userId);
+            $data['catalogPresets'] = $presets;
+            $data['catalogBuilders'] = $builders;
+
+            if ($this->selectedPlanId !== null) {
+                $selected = null;
+                foreach ($presets as $entry) {
+                    if ($entry->plan->id === $this->selectedPlanId) {
+                        $selected = $entry->plan;
+                        break;
+                    }
+                }
+                if ($selected === null) {
+                    foreach ($builders as $builder) {
+                        if ($builder->id === $this->selectedPlanId) {
+                            $selected = $builder;
+                            break;
+                        }
+                    }
+                }
+
+                if (! $selected instanceof PlanSummary) {
+                    $data['quoteError'] = 'این پلن دیگر قابل ارائه نیست. لطفاً پلن دیگری انتخاب کنید.';
+                } else {
+                    $data['selectedPlan'] = $selected;
+
+                    if ($this->quoteRequested) {
+                        $days = self::positiveNumber($this->daysInput);
+                        $gb = $selected->kind === 'time' ? null : self::positiveNumber($this->gbInput);
+
+                        if ($days === null || ($selected->kind === 'time' && $this->gbInput !== '')
+                            || ($selected->kind !== 'time' && $gb === null)) {
+                            $data['quoteError'] = 'مقدار روز یا حجم معتبر نیست. لطفاً دوباره بررسی کنید.';
+                        } else {
+                            try {
+                                $quote = app(CalculatePlanQuote::class)->handle(
+                                    $userId, $selected->id, $days, $gb,
+                                );
+                                if ($this->confirmedQuoteHash !== null
+                                    && ! hash_equals($this->confirmedQuoteHash, self::quoteHash($quote))) {
+                                    $data['quoteError'] = 'مبلغ یا مشخصات تغییر کرده است. دوباره قیمت نهایی را بررسی کنید.';
+                                } else {
+                                    $data['planQuote'] = $quote;
+                                }
+                            } catch (ValidationException) {
+                                $data['quoteError'] = 'برای این انتخاب قیمت قابل ارائه نیست. مقادیر را تغییر دهید یا پلن دیگری انتخاب کنید.';
+                            }
+                        }
+                    }
+                }
+            }
+
+            return $data;
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            self::logSafeFailure('shop_catalog_read', $exception);
+
+            return null;
+        }
+    }
+
     public function render(): View
     {
         $userId = $this->resellerId();
@@ -1504,17 +1605,8 @@ final class Dashboard extends Component
             'renewalAvailable' => false,
             'renewalOrder' => null,
             'readError' => false,
-            'catalogPresets' => [],
-            'catalogBuilders' => [],
-            'selectedPlan' => null,
-            'planQuote' => null,
-            'quoteError' => null,
             'createdOrder' => null,
             'createdCustomerName' => null,
-            'recentOrders' => [],
-            'recentOrderLabels' => [],
-            'recentOrdersNextCursor' => null,
-            'recentOrdersHasPrevious' => false,
         ];
 
         try {
@@ -1522,69 +1614,6 @@ final class Dashboard extends Component
                 $data['createdOrder'] = app(OrderReader::class)->findNewPlan($userId, $this->createdOrderId);
                 $data['createdCustomerName'] = app(ManageResellerServiceLabels::class)
                     ->forRecentNewPlanOrders($userId, [$this->createdOrderId])[$this->createdOrderId] ?? null;
-            } elseif ($this->section === 'shop') {
-                if ($this->selectedPlanId === null) {
-                    $orderPage = app(OrderReader::class)->pageNewPlans($userId, 9, $this->recentOrdersCursor);
-                    $data['recentOrders'] = $orderPage->orders;
-                    $data['recentOrdersNextCursor'] = $orderPage->nextBeforeOrderId;
-                    $data['recentOrdersHasPrevious'] = $this->recentOrdersHistory !== [];
-                    $data['recentOrderLabels'] = app(ManageResellerServiceLabels::class)
-                        ->forRecentNewPlanOrders($userId, array_map(
-                            static fn ($order): int => $order->id, $orderPage->orders,
-                        ));
-                }
-                $presets = app(ListQuotedPresets::class)->handle($userId);
-                $builders = app(ListResellerBuilders::class)->handle($userId);
-                $data['catalogPresets'] = $presets;
-                $data['catalogBuilders'] = $builders;
-
-                if ($this->selectedPlanId !== null) {
-                    $selected = null;
-                    foreach ($presets as $entry) {
-                        if ($entry->plan->id === $this->selectedPlanId) {
-                            $selected = $entry->plan;
-                            break;
-                        }
-                    }
-                    if ($selected === null) {
-                        foreach ($builders as $builder) {
-                            if ($builder->id === $this->selectedPlanId) {
-                                $selected = $builder;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (! $selected instanceof PlanSummary) {
-                        $data['quoteError'] = 'این پلن دیگر قابل ارائه نیست. لطفاً پلن دیگری انتخاب کنید.';
-                    } else {
-                        $data['selectedPlan'] = $selected;
-
-                        if ($this->quoteRequested) {
-                            $days = self::positiveNumber($this->daysInput);
-                            $gb = $selected->kind === 'time' ? null : self::positiveNumber($this->gbInput);
-
-                            if ($days === null || ($selected->kind === 'time' && $this->gbInput !== '')
-                                || ($selected->kind !== 'time' && $gb === null)) {
-                                $data['quoteError'] = 'مقدار روز یا حجم معتبر نیست. لطفاً دوباره بررسی کنید.';
-                            } else {
-                                try {
-                                    $quote = app(CalculatePlanQuote::class)->handle(
-                                        $userId, $selected->id, $days, $gb,
-                                    );
-                                    if ($this->confirmedQuoteHash !== null
-                                        && ! hash_equals($this->confirmedQuoteHash, self::quoteHash($quote))) {
-                                        $data['quoteError'] = 'مبلغ یا مشخصات تغییر کرده است. دوباره قیمت نهایی را بررسی کنید.';
-                                    } else {
-                                        $data['planQuote'] = $quote;
-                                    }
-                                } catch (ValidationException) {
-                                    $data['quoteError'] = 'برای این انتخاب قیمت قابل ارائه نیست. مقادیر را تغییر دهید یا پلن دیگری انتخاب کنید.';
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             if ($this->section === 'overview') {

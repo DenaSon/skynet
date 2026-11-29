@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 it('disables each Livewire action on its own in-flight request without changing its callback', function (): void {
     $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'))
         .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'))
         .file_get_contents(resource_path('views/live/partials/credit-wallet.blade.php'));
 
@@ -30,6 +31,7 @@ it('disables each Livewire action on its own in-flight request without changing 
 
 it('provides specific progress feedback for expensive and sensitive actions', function (): void {
     $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'))
         .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
 
     foreach ([
@@ -59,7 +61,8 @@ it('provides specific progress feedback for expensive and sensitive actions', fu
 });
 
 it('shows exact order and service context before risky confirmations and preserves field help', function (): void {
-    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
 
     expect($blade)
         ->toContain('برای سفارش #{{ \\App\\Support\\PersianCalendar::number')
