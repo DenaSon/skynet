@@ -27,6 +27,19 @@ final readonly class ReadCrmDirectory
 {
     public const int EXPORT_LIMIT = 2000;
 
+    // Fixed shortcuts; criteria are also used verbatim for the directory and its exports.
+    private const array OPPORTUNITIES = [
+        'renewal' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_days_left', 'operator' => 'lte', 'value' => '3']]],
+        'low_volume' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_remaining_mb', 'operator' => 'lt', 'value' => '1024']]],
+        'trial_conversion' => ['period' => 'all', 'purchase' => 'no', 'advancedConditions' => [['field' => 'trial', 'operator' => 'eq', 'value' => '1']]],
+        'expired' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']]],
+        'inactive' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'last_seen_days', 'operator' => 'gte', 'value' => '30']]],
+        'unused_wallet' => ['period' => '30', 'purchase' => 'all', 'advancedConditions' => [
+            ['field' => 'wallet', 'operator' => 'gt', 'value' => '0'],
+            ['field' => 'orders', 'operator' => 'eq', 'value' => '0'],
+        ]],
+    ];
+
     private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase'];
 
     private const array CUSTOMER_SEGMENTS = ['valuable', 'loyal', 'new_customer', 'trial_only', 'wallet_positive', 'at_risk', 'old_interaction', 'unknown_interaction'];
@@ -43,9 +56,17 @@ final readonly class ReadCrmDirectory
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
-    public function handle(int $actorId, string $section, array $filters): array
+    public function handle(int $actorId, string $section, array $filters, bool $showOpportunities = false): array
     {
-        return $this->read($actorId, $section, $filters, 50);
+        return $this->read($actorId, $section, $filters, 50, $showOpportunities);
+    }
+
+    /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>} */
+    public function opportunityCriteria(int $actorId, string $key): array
+    {
+        $this->access->handle($actorId);
+
+        return self::OPPORTUNITIES[$key] ?? throw ValidationException::withMessages(['opportunity' => 'فرصت انتخاب‌شده معتبر نیست.']);
     }
 
     /**
@@ -70,14 +91,23 @@ final readonly class ReadCrmDirectory
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
-    private function read(int $actorId, string $section, array $filters, int $perPage): array
+    private function read(int $actorId, string $section, array $filters, int $perPage, bool $showOpportunities = false): array
     {
         $filters = $this->validateFilters($actorId, $section, $filters);
 
-        // Network I/O is outside the SQL transaction.
-        $provider = array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), ReadCrmProviderServices::FIELDS) !== []
-            ? app(ReadCrmProviderServices::class)->snapshot($actorId)
-            : null;
+        $showOpportunities = $showOpportunities && $section === 'customers';
+        $requiresProvider = array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), ReadCrmProviderServices::FIELDS) !== [];
+        // One on-demand snapshot, outside SQL. Card-only failure must not hide local results.
+        $provider = null;
+        if ($requiresProvider || $showOpportunities) {
+            try {
+                $provider = app(ReadCrmProviderServices::class)->snapshot($actorId);
+            } catch (ValidationException $exception) {
+                if ($requiresProvider) {
+                    throw $exception;
+                }
+            }
+        }
 
         $today = Carbon::now('Asia/Tehran')->startOfDay();
         $from = match ($filters['period']) {
@@ -96,7 +126,7 @@ final readonly class ReadCrmDirectory
         $from = $from->utc();
         $until = $until->utc();
 
-        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage, $provider): array {
+        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage, $provider, $showOpportunities): array {
             if ($section === 'dashboard') {
                 return $this->overview($actorId, $from, $until);
             }
@@ -115,13 +145,26 @@ final readonly class ReadCrmDirectory
                 $counts = (array) $summary->first();
             }
 
+            $conditions = $filters['advancedConditions'] ?? [];
+            $cardIndexes = [];
+            if ($showOpportunities) {
+                foreach (self::OPPORTUNITIES as $key => $criteria) {
+                    foreach ($criteria['advancedConditions'] as $condition) {
+                        if (in_array($condition['field'], ReadCrmProviderServices::FIELDS, true)) {
+                            $cardIndexes[$key] = count($conditions);
+                            $conditions[] = $condition;
+                        }
+                    }
+                }
+            }
             $providerMatches = $provider === null ? [] : app(ReadCrmProviderServices::class)
-                ->matchingBuyers($actorId, $provider, $filters['advancedConditions']);
+                ->matchingBuyers($actorId, $provider, $conditions);
 
             return [
                 'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage, $providerMatches),
                 'segments' => $counts,
                 'providerObservedAt' => $provider['observed_at'] ?? null,
+                'opportunities' => $showOpportunities ? $this->opportunityCounts($actorId, $cardIndexes, $providerMatches, $provider !== null) : null,
             ];
         });
     }
@@ -349,6 +392,52 @@ final readonly class ReadCrmDirectory
      */
     private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches): LengthAwarePaginator
     {
+        $query = $this->accountQuery($actorId, $resellers, $filters, $from, $until, $segments, $providerMatches);
+
+        $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
+        if ($resellers) {
+            $sorts += ['phones' => 'phones', 'name_only' => 'name_only'];
+        }
+
+        // Lists and exports show current rank only; the profile retains the previous period.
+        $performance = $resellers ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
+        if ($resellers && $filters['sort'] === 'performance_rank') {
+            $ranks = [];
+            foreach ($performance['rows'] ?? [] as $id => $row) {
+                if ($row['rank'] !== null) {
+                    $ranks[(int) $id] = (int) $row['rank'];
+                }
+            }
+            if ($ranks !== []) {
+                // Both values originate from the authorized server-side cohort,
+                // never the browser. Keep unranked accounts last in either direction.
+                $case = 'CASE accounts.id';
+                foreach ($ranks as $id => $rank) {
+                    $case .= " WHEN $id THEN $rank";
+                }
+                $case .= ' ELSE NULL END';
+                $direction = $filters['direction'] === 'desc' ? 'DESC' : 'ASC';
+                $query->orderByRaw("($case) IS NULL")->orderByRaw("($case) $direction");
+            }
+        } else {
+            $query->orderBy($sorts[$filters['sort']] ?? 'accounts.id', $filters['direction']);
+        }
+        $page = $query->orderBy('accounts.id')->paginate($perPage, page: (int) $filters['page']);
+        if ($resellers) {
+            foreach ($page->items() as $row) {
+                $row->performance = $performance['rows'][(int) $row->id] ?? null;
+            }
+        }
+
+        return $page;
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @param  array<int,list<int>>  $providerMatches
+     */
+    private function accountQuery(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, array $providerMatches): Builder
+    {
         $query = $this->rankedAccounts($actorId, $resellers, $from, $until);
         if ($resellers) {
             // Rank the complete cohort before the outer search/status filters.
@@ -400,42 +489,35 @@ final readonly class ReadCrmDirectory
             $this->applyAdvancedConditions($actorId, $query, $filters, $providerMatches, $from, $until);
         }
 
-        $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
-        if ($resellers) {
-            $sorts += ['phones' => 'phones', 'name_only' => 'name_only'];
+        return $query;
+    }
+
+    /**
+     * @param  array<string,int>  $cardIndexes
+     * @param  array<int,list<int>>  $providerMatches
+     * @return array<string,int|null>
+     */
+    private function opportunityCounts(int $actorId, array $cardIndexes, array $providerMatches, bool $providerAvailable): array
+    {
+        $today = Carbon::now('Asia/Tehran')->startOfDay();
+        $until = $today->copy()->addDay()->utc();
+        $counts = [];
+        foreach (self::OPPORTUNITIES as $key => $criteria) {
+            $matches = [];
+            if (isset($cardIndexes[$key])) {
+                if (! $providerAvailable) {
+                    $counts[$key] = null;
+
+                    continue;
+                }
+                $matches[0] = $providerMatches[$cardIndexes[$key]] ?? [];
+            }
+            $from = $criteria['period'] === '30' ? $today->copy()->subDays(29)->utc() : Carbon::parse('1970-01-01', 'Asia/Tehran')->utc();
+            $filters = [...$criteria, 'status' => 'active', 'telegram' => 'all', 'advancedMode' => 'and'];
+            $counts[$key] = $this->accountQuery($actorId, false, $filters, $from, $until, null, $matches)->count('accounts.id');
         }
 
-        // Lists and exports show current rank only; the profile retains the previous period.
-        $performance = $resellers ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
-        if ($resellers && $filters['sort'] === 'performance_rank') {
-            $ranks = [];
-            foreach ($performance['rows'] ?? [] as $id => $row) {
-                if ($row['rank'] !== null) {
-                    $ranks[(int) $id] = (int) $row['rank'];
-                }
-            }
-            if ($ranks !== []) {
-                // Both values originate from the authorized server-side cohort,
-                // never the browser. Keep unranked accounts last in either direction.
-                $case = 'CASE accounts.id';
-                foreach ($ranks as $id => $rank) {
-                    $case .= " WHEN $id THEN $rank";
-                }
-                $case .= ' ELSE NULL END';
-                $direction = $filters['direction'] === 'desc' ? 'DESC' : 'ASC';
-                $query->orderByRaw("($case) IS NULL")->orderByRaw("($case) $direction");
-            }
-        } else {
-            $query->orderBy($sorts[$filters['sort']] ?? 'accounts.id', $filters['direction']);
-        }
-        $page = $query->orderBy('accounts.id')->paginate($perPage, page: (int) $filters['page']);
-        if ($resellers) {
-            foreach ($page->items() as $row) {
-                $row->performance = $performance['rows'][(int) $row->id] ?? null;
-            }
-        }
-
-        return $page;
+        return $counts;
     }
 
     /** @param array<string, mixed> $filters
