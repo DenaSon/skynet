@@ -57,6 +57,15 @@ return [
         'cache_seconds' => (int) env('CLOUDFLARE_RADAR_CACHE_SECONDS', 600),
     ],
 
+    'turnstile' => [
+        'site_key' => env('TURNSTILE_SITE_KEY'),
+        'secret' => env('TURNSTILE_SECRET'),
+        'hostnames' => array_values(array_filter(array_map(
+            static fn (string $hostname): string => strtolower(trim($hostname)),
+            explode(',', (string) env('TURNSTILE_HOSTNAMES', 'crm.denagate.ir')),
+        ))),
+    ],
+
     'remnawave' => [
         'url' => env('REMNAWAVE_PANEL_URL'),
         'token' => env('REMNAWAVE_API_TOKEN'),
