@@ -208,7 +208,7 @@ final class OrderReader
      * Read a bounded set of orders owned by one active buyer in a single query.
      * Results preserve the requested ID order; missing/foreign IDs fail closed.
      *
-     * @param  list<int>  $orderIds
+     * @param  array<int, mixed>  $orderIds
      * @return list<OrderDetails>
      */
     public function findMany(int $buyerId, array $orderIds): array
@@ -220,21 +220,23 @@ final class OrderReader
         }
 
         $seen = [];
+        $validatedIds = [];
         foreach ($orderIds as $orderId) {
             if (! is_int($orderId) || $orderId < 1 || isset($seen[$orderId])) {
                 throw ValidationException::withMessages(['orders' => 'Invalid order lookup.']);
             }
 
             $seen[$orderId] = true;
+            $validatedIds[] = $orderId;
         }
 
-        if ($orderIds === []) {
+        if ($validatedIds === []) {
             return [];
         }
 
         $rows = DB::table('sales_orders')
             ->where('buyer_user_id', $buyerId)
-            ->whereIn('id', $orderIds)
+            ->whereIn('id', $validatedIds)
             ->get();
 
         $ordersById = [];
@@ -244,7 +246,7 @@ final class OrderReader
         }
 
         $orders = [];
-        foreach ($orderIds as $orderId) {
+        foreach ($validatedIds as $orderId) {
             if (! isset($ordersById[$orderId])) {
                 throw ValidationException::withMessages(['orders' => 'Order not found.']);
             }
