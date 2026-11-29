@@ -68,10 +68,17 @@ final readonly class AdminArianetIpv4PreviewUi
 
         // A confirmed target list is required before offering a real write.
         $impact = null;
+        $standalone = false;
         try {
             $impact = $this->dependencies->handle($root, $id);
-            if ($this->changes->enabled() && $this->dns->wizardEnabled()
-                && $impact['ready'] === true && $impact['dns'] !== []) {
+            $standalone = $result['nodeUuid'] === null && $impact['standalone'] === true
+                && $impact['oldIp'] === $result['ipv4'];
+            if ($this->changes->enabled($standalone)
+                && $impact['ready'] === true
+                && ($standalone || ($this->dns->wizardEnabled() && $impact['dns'] !== []))
+                && $result['status'] === 'running' && $result['changeAllowed'] === true
+                && $result['pending'] === false && is_int($result['freeLeft'])
+                && ($result['freeLeft'] > 0 || ($result['freeLeft'] === 0 && is_int($result['feeRials']) && $result['feeRials'] > 0))) {
                 $buttons->addRow(InlineKeyboardButton::make('🔴 تعویض واقعی IP',
                     callback_data: 'ari5:begin:'.$id.':'.$page));
             }
@@ -105,6 +112,12 @@ final readonly class AdminArianetIpv4PreviewUi
                 ? implode('، ', array_column($impact['dns'], 'hostname')) : 'نیازمند بررسی'],
         ];
 
+        if ($standalone) {
+            $fields = array_slice($fields, 0, 8);
+            $fields[] = ['نوع سرور', 'مستقل'];
+            $fields[] = ['وابستگی نود و دامنه‌های مدیریت‌شده', 'شناسایی نشد'];
+        }
+
         if ($dns['name'] !== null) {
             $fields[] = ['نام رکورد A', $dns['name']];
             $fields[] = ['IPv4 رکورد A', $dns['ipv4']];
@@ -115,7 +128,7 @@ final readonly class AdminArianetIpv4PreviewUi
         if ($impact === null || ! $impact['ready']) {
             $warnings[] = 'دامنه‌ها یا انتساب اتصال‌ها نیازمند بررسی‌اند؛ تغییر IP فعلاً مجاز نیست.';
         }
-        if (! $this->dns->wizardEnabled()) {
+        if (! $standalone && ! $this->dns->wizardEnabled()) {
             $warnings[] = 'مجوز تغییر DNS غیرفعال است؛ ابتدا آن را در تنظیمات سرویس فعال کنید.';
         }
         if ($result['ipv4'] === null || $result['changeAllowed'] !== true || $result['pending'] !== false) {
@@ -124,7 +137,7 @@ final readonly class AdminArianetIpv4PreviewUi
         if ($result['freeLeft'] === null || ($result['freeLeft'] === 0 && $result['feeRials'] === null)) {
             $warnings[] = 'سهمیه یا هزینه نیازمند بررسی مجدد است.';
         }
-        if ($result['nodeState'] !== 'ip_match'
+        if (! $standalone && $result['nodeState'] !== 'ip_match'
             && ! ($result['nodeState'] === 'hostname' && $dns['state'] === 'match')) {
             $warnings[] = 'ارتباط نود با IPv4 فعلی به‌طور کامل تأیید نشده است.';
         }
@@ -149,7 +162,9 @@ final readonly class AdminArianetIpv4PreviewUi
             $plain .= "\n⚠️ ".TelegramUi::escape($warning);
         }
 
-        $notice = 'پس از تأیید، IP واقعی سرور تغییر می‌کند و دامنه‌های شناسایی‌شده در Cloudflare '
+        $notice = $standalone
+            ? 'فقط IP سرور در آریاسرویس تغییر می‌کند. وابستگی‌های خارج از دامنه مدیریت بر عهده شماست. این صفحه فقط پیش‌نمایش است.'
+            : 'پس از تأیید، IP واقعی سرور تغییر می‌کند و دامنه‌های شناسایی‌شده در Cloudflare '
             .'و آدرس مدیریتی نود هماهنگ می‌شوند؛ اتصال کاربران ممکن است موقتاً قطع شود. '
             .'این صفحه فقط پیش‌نمایش است.';
         $rich = '<h2>🔎 پیش‌نمایش تعویض IPv4</h2>'

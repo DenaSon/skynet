@@ -63,11 +63,32 @@ final readonly class InspectAdminArianetIpv4Dependencies
 
         $uuid = $cloud['nodeUuid'];
         if (! is_string($uuid)) {
+            // A missing mapping is not evidence that the server is unused.
+            try {
+                if (! $this->dns->readEnabled()) {
+                    throw new RuntimeException('Managed DNS inventory is unavailable.');
+                }
+                $addresses = array_unique([
+                    ...array_column($this->nodes->replacementAddresses($actorId), 'address'),
+                    ...array_column($this->hosts->replacementInventory($actorId), 'address'),
+                ]);
+                foreach ($addresses as $address) {
+                    $resolved = filter_var($address, FILTER_VALIDATE_IP) !== false
+                        ? $address : $this->dns->replacementRecord($actorId, $address)['record']['content'];
+                    if ($resolved === $oldIp) {
+                        throw new RuntimeException('A Node or Host still references the server.');
+                    }
+                }
+                $this->dns->assertNoIpReferences($actorId, $oldIp);
+            } catch (Throwable) {
+                $issues[] = 'نبود وابستگی نود یا دامنه به IP سرور تأیید نشد.';
+            }
+
             return [
                 'cloudName' => $cloud['name'], 'oldIp' => $oldIp, 'newIp' => $newIp,
                 'nodeName' => 'ثبت نشده', 'nodeAddress' => null,
-                'hosts' => [], 'dns' => [], 'issues' => [...$issues, 'سرور هنوز به نود متصل نشده است.'],
-                'ready' => false,
+                'hosts' => [], 'dns' => [], 'issues' => $issues,
+                'ready' => $issues === [], 'standalone' => $issues === [],
                 'affectedHostCount' => 0, 'directHostCount' => 0,
                 'otherNodeHostCount' => 0, 'unassignedOtherCount' => 0,
                 'ambiguousHostCount' => 0, 'sharedHostCount' => 0,
@@ -260,7 +281,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
             'hosts' => array_slice($hosts, 0, 10),
             'dns' => array_values(array_slice($dns, 0, 10)),
             'issues' => array_values(array_unique($issues)),
-            'ready' => $issues === [],
+            'ready' => $issues === [], 'standalone' => false,
             'affectedHostCount' => count($hosts),
             'directHostCount' => $direct,
             'otherNodeHostCount' => $explicitOther,

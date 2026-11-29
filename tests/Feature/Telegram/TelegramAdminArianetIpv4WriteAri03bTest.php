@@ -162,6 +162,10 @@ function ari5Fake(array &$state): void
             ]]);
         }
         if ($url === 'https://rw.ari5.test/api/nodes') {
+            if ($state['standalone'] ?? false) {
+                return Http::response(['response' => []]);
+            }
+
             return Http::response(['response' => [[
                 'uuid' => ARI5_NODE, 'name' => '<b>linked-node</b>',
                 'address' => $state['nodeAddress'], 'port' => 2222,
@@ -173,6 +177,10 @@ function ari5Fake(array &$state): void
             ]]]);
         }
         if ($url === 'https://rw.ari5.test/api/hosts') {
+            if ($state['standalone'] ?? false) {
+                return Http::response(['response' => []]);
+            }
+
             return Http::response(['response' => [[
                 'uuid' => ARI5_HOST, 'remark' => 'Germany REALITY',
                 'address' => 'fr.coreflare.ir', 'port' => 443, 'isDisabled' => false,
@@ -189,6 +197,10 @@ function ari5Fake(array &$state): void
             ]]);
         }
         if ($path === '/client/v4/zones/'.ARI5_ZONE.'/dns_records') {
+            if (($state['standalone'] ?? false) && ! ($state['dnsDependency'] ?? false)) {
+                return Http::response(['success' => true, 'result' => []]);
+            }
+
             return Http::response(['success' => true, 'result' => [[
                 'id' => ARI5_RECORD, 'name' => 'fr.coreflare.ir',
                 'type' => 'A', 'content' => $state['dnsIp'],
@@ -436,5 +448,44 @@ it('shows a one-shot Rich confirmation and maintains preview/return routes', fun
         }, index: 1);
 
     expect(DB::table('arianet_cloud_ipv4_changes')->count())->toBe(1);
+    ari5OnlyCloudPost(0);
+});
+
+it('changes a verified standalone server without DNS or Node write permission and releases its journal', function (): void {
+    $user = ari5Root();
+    $state = ari5State();
+    $state['standalone'] = true;
+    $state['freeLeft'] = 1;
+    ari5Fake($state);
+    config()->set('services.remnawave.writes_enabled', false);
+    config()->set('services.cloudflare.dns_writes_enabled', false);
+    $changes = app(ChangeAdminArianetIpv4::class);
+
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    expect($prepared['preview']['standalone'])->toBeTrue();
+    expect($changes->apply($user->id, ARI5_SERVER, $prepared['token'])['status'])->toBe('accepted');
+    expect(fn () => $changes->apply($user->id, ARI5_SERVER, $prepared['token']))->toThrow(RuntimeException::class);
+
+    $state['actionStatus'] = 'success';
+    $state['ipv4'] = '62.144.51.205';
+    expect($changes->reconcile($user->id, ARI5_SERVER)['status'])->toBe('completed');
+    expect(DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI5_SERVER)->value('active_server_id'))->toBeNull();
+    ari5OnlyCloudPost(1);
+});
+
+it('blocks standalone changes when a dependency exists or appears after confirmation', function (): void {
+    $user = ari5Root();
+    $state = ari5State();
+    ari5Fake($state);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    expect(fn () => $changes->prepare($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
+
+    $state['standalone'] = true;
+    $state['dnsDependency'] = true;
+    expect(fn () => $changes->prepare($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
+    $state['dnsDependency'] = false;
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    $state['dnsDependency'] = true;
+    expect(fn () => $changes->apply($user->id, ARI5_SERVER, $prepared['token']))->toThrow(RuntimeException::class);
     ari5OnlyCloudPost(0);
 });

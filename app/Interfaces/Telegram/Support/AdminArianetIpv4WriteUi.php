@@ -55,9 +55,9 @@ final readonly class AdminArianetIpv4WriteUi
             ['IPv4 فعلی', $p['ipv4']],
             ['هزینه تأییدشده', $fee],
             ['سهمیه رایگان', (string) $p['freeLeft']],
-            ['نود مرتبط', $p['node']['name']],
-            ['آدرس مدیریت نود', $p['node']['address']],
-            ['دامنه‌های قابل تغییر', implode('، ', array_column($p['dnsTargets'], 'hostname'))],
+            ['نود مرتبط', $p['node']['name'] ?? 'ندارد'],
+            ['آدرس مدیریت نود', $p['node']['address'] ?? 'ندارد'],
+            ['دامنه‌های قابل تغییر', $p['standalone'] ? 'ندارد' : implode('، ', array_column($p['dnsTargets'], 'hostname'))],
         ];
         $rows = '';
         $plain = '<b>⚠️ تأیید تعویض IPv4</b>';
@@ -66,8 +66,10 @@ final readonly class AdminArianetIpv4WriteUi
             $plain .= "\n".TelegramUi::escape($label).': '.TelegramUi::escape($value);
         }
 
-        $warning = 'این تغییر واقعی است و ممکن است هزینه و قطع موقت اتصال داشته باشد. '
-            .'پس از تأیید IP جدید، دامنه‌های مرتبط و IP مدیریتی نود هماهنگ می‌شوند. '
+        $warning = ($p['standalone']
+            ? 'فقط IP واقعی سرور تغییر می‌کند. وابستگی‌های خارج از دامنه مدیریت بر عهده شماست. '
+            : 'این تغییر واقعی است و ممکن است هزینه و قطع موقت اتصال داشته باشد. '
+                .'پس از تأیید IP جدید، دامنه‌های مرتبط و IP مدیریتی نود هماهنگ می‌شوند. ')
             .'درخواست نامشخص هرگز خودکار تکرار نمی‌شود.';
         $buttons = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔴 تأیید تعویض IP و هزینه',
@@ -178,6 +180,7 @@ final readonly class AdminArianetIpv4WriteUi
             'reserved', 'uncertain' => '⚠️ نتیجه نامشخص؛ نیازمند بررسی دستی',
             'accepted' => '🟡 پذیرفته‌شده؛ در انتظار نتیجه',
             'awaiting_coordination' => '⚠️ IP تغییر کرده؛ هماهنگی DNS و نود هنوز انجام نشده',
+            'completed' => '✅ تعویض IP تکمیل شد',
             'needs_review' => '⚠️ نیازمند بررسی دستی',
             'expired', 'cancelled' => 'منقضی یا لغوشده',
             default => 'وضعیت نیازمند بررسی',
@@ -192,7 +195,9 @@ final readonly class AdminArianetIpv4WriteUi
             ."\nIPv4 قبلی: ".TelegramUi::escape($row['oldIpv4'])
             ."\nIPv4 جدید: ".TelegramUi::escape($row['newIpv4'] ?? 'هنوز تأیید نشده')
             ."\nهزینه مبنا: ".TelegramUi::tomanPersian($row['feeRials']).' تومان';
-        $footer = 'مراحل هماهنگی اتصال‌ها در بخش مربوط به همین عملیات نمایش داده می‌شود؛ '
+        $footer = $row['standalone']
+            ? 'تنها IP سرور تغییر می‌کند؛ دسترسی واقعی به سرور جداگانه بررسی می‌شود.'
+            : 'مراحل هماهنگی اتصال‌ها در بخش مربوط به همین عملیات نمایش داده می‌شود؛ '
             .'اتصال واقعی کاربران جداگانه تست می‌شود.';
         $rich = '<h2>📋 وضعیت تعویض IPv4</h2><table bordered striped compact>'.$rows.'</table>'
             .'<footer>'.TelegramUi::escape($footer).'</footer>';

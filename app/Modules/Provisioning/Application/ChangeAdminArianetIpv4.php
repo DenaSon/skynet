@@ -30,12 +30,12 @@ final readonly class ChangeAdminArianetIpv4
         private ArianetCloudReadClient $read,
     ) {}
 
-    public function enabled(): bool
+    public function enabled(bool $standalone = false): bool
     {
         $token = config('services.arianet_cloud.read_token');
 
         return config('services.arianet_cloud.writes_enabled') === true
-            && config('services.remnawave.writes_enabled') === true
+            && ($standalone || config('services.remnawave.writes_enabled') === true)
             && is_string($token) && trim($token) !== '';
     }
 
@@ -48,7 +48,7 @@ final readonly class ChangeAdminArianetIpv4
     public function prepare(int $actorId, int $serverId): array
     {
         $this->access->handle($actorId);
-        $this->assertEnabled();
+        $this->assertEnabled(true);
         $preview = $this->verifiedPreview($actorId, $serverId);
         $token = bin2hex(random_bytes(12));
 
@@ -74,6 +74,7 @@ final readonly class ChangeAdminArianetIpv4
                     'fee_rials' => self::fee($preview),
                     'free_left' => $preview['freeLeft'],
                     'snapshot_hash' => self::fingerprint($preview),
+                    'coordination_state' => $preview['standalone'] ? self::STANDALONE : null,
                     'status' => 'prepared',
                     'expires_at' => now()->addMinutes(10),
                     'created_at' => now(),
@@ -95,7 +96,7 @@ final readonly class ChangeAdminArianetIpv4
     public function apply(int $actorId, int $serverId, string $token): array
     {
         $this->access->handle($actorId);
-        $this->assertEnabled();
+        $this->assertEnabled(true);
         if (! preg_match('/\A[a-f0-9]{24}\z/D', $token)) {
             throw new RuntimeException('Invalid IPv4 confirmation.');
         }
@@ -124,7 +125,8 @@ final readonly class ChangeAdminArianetIpv4
 
                 // Re-read the complete dependency view under the IP lock.
                 $fresh = $this->verifiedPreview($actorId, $serverId);
-                if ($row->old_ipv4 !== $fresh['ipv4'] || $row->snapshot_hash !== self::fingerprint($fresh)
+                if (self::isStandalone($row->coordination_state) !== $fresh['standalone']
+                    || $row->old_ipv4 !== $fresh['ipv4'] || $row->snapshot_hash !== self::fingerprint($fresh)
                     || (int) $row->fee_rials !== self::fee($fresh)) {
                     DB::table(self::TABLE)->where('id', $row->id)->where('status', 'prepared')->update([
                         'status' => 'expired', 'active_server_id' => null, 'updated_at' => now(),
@@ -141,7 +143,7 @@ final readonly class ChangeAdminArianetIpv4
     private function dispatchConfirmed(int $actorId, int $serverId, object $row): array
     {
         $this->access->handle($actorId);
-        $this->assertEnabled();
+        $this->assertEnabled(self::isStandalone($row->coordination_state));
         if (now()->greaterThanOrEqualTo($row->expires_at)) {
             DB::table(self::TABLE)->where('id', $row->id)->where('status', 'prepared')->update([
                 'status' => 'expired', 'active_server_id' => null, 'updated_at' => now(),
@@ -216,8 +218,8 @@ final readonly class ChangeAdminArianetIpv4
 
     /**
      * GET-only, operator-triggered reconciliation of the exact action receipt.
-     * A successful Cloud operation is marked awaiting_coordination, never a
-     * client-connectivity success, and never releases the active server slot.
+     * Linked operations retain the coordination lock; standalone operations
+     * release it only after independent verification of the new public IP.
      *
      * @return array<string,mixed>
      */
@@ -258,8 +260,11 @@ final readonly class ChangeAdminArianetIpv4
                     throw new RuntimeException('New IPv4 is not independently verified.');
                 }
 
+                $standalone = self::isStandalone($freshRow->coordination_state);
                 DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
-                    'status' => 'awaiting_coordination', 'new_ipv4' => $newIp, 'updated_at' => now(),
+                    'status' => $standalone ? 'completed' : 'awaiting_coordination',
+                    'active_server_id' => $standalone ? null : $serverId,
+                    'new_ipv4' => $newIp, 'updated_at' => now(),
                 ]);
             } elseif (($action['status'] ?? null) === 'error') {
                 $this->updateStatus((int) $freshRow->id, 'needs_review');
@@ -281,8 +286,26 @@ final readonly class ChangeAdminArianetIpv4
             || (int) explode('.', $ip)[0] >= 224
             || $preview['changeAllowed'] !== true || $preview['pending'] !== false
             || ! is_int($preview['freeLeft']) || $preview['freeLeft'] < 0
-            || ($preview['freeLeft'] === 0 && (! is_int($preview['feeRials']) || $preview['feeRials'] < 1))
-            || ! is_string($preview['nodeUuid'])
+            || ($preview['freeLeft'] === 0 && (! is_int($preview['feeRials']) || $preview['feeRials'] < 1))) {
+            throw new RuntimeException('Cloud or price readiness could not be verified.');
+        }
+
+        $impact = $this->dependencies->handle($actorId, $serverId);
+        if (! $impact['ready'] || $impact['issues'] !== [] || $impact['oldIp'] !== $ip) {
+            throw new RuntimeException('Related DNS records or Host ownership require review.');
+        }
+
+        $preview['standalone'] = $preview['nodeUuid'] === null && $impact['standalone'] === true;
+        $this->assertEnabled($preview['standalone']);
+        if ($preview['standalone']) {
+            $preview['dnsTargets'] = [];
+            $preview['affectedHosts'] = [];
+            $preview['nodeIdentity'] = [];
+
+            return $preview;
+        }
+
+        if (! is_string($preview['nodeUuid'])
             || ($preview['nodeState'] !== 'ip_match'
                 && ! ($preview['nodeState'] === 'hostname'
                     && $preview['dns']['state'] === 'match'
@@ -293,10 +316,7 @@ final readonly class ChangeAdminArianetIpv4
 
         // A reusable Profile/Inbound does not establish ownership. Include
         // only verified Node memberships and their managed A records.
-        $impact = $this->dependencies->handle($actorId, $serverId);
-        if (! $impact['ready'] || $impact['issues'] !== []
-            || $impact['dns'] === [] || $impact['directHostCount'] !== 0
-            || $impact['oldIp'] !== $ip
+        if ($impact['standalone'] || $impact['dns'] === [] || $impact['directHostCount'] !== 0
             || $impact['nodeAddress'] !== ($preview['node']['address'] ?? null)) {
             throw new RuntimeException('Related DNS records or Host ownership require review.');
         }
@@ -307,9 +327,9 @@ final readonly class ChangeAdminArianetIpv4
         return $preview;
     }
 
-    private function assertEnabled(): void
+    private function assertEnabled(bool $standalone = false): void
     {
-        if (! $this->enabled()) {
+        if (! $this->enabled($standalone)) {
             throw new RuntimeException('Cloud IPv4 writes are disabled in this environment.');
         }
     }
@@ -324,7 +344,7 @@ final readonly class ChangeAdminArianetIpv4
     private static function fingerprint(array $preview): string
     {
         $snapshot = [
-            'node-ipv4-v2', // Older paid previews did not authorize a Node address change.
+            $preview['standalone'] ? 'standalone-ipv4-v1' : 'node-ipv4-v2',
             $preview['serverId'], $preview['ipv4'], $preview['status'],
             $preview['changeAllowed'], $preview['pending'], $preview['freeLeft'],
             $preview['changeUsed'], $preview['feeRials'], $preview['nodeUuid'],
@@ -334,6 +354,13 @@ final readonly class ChangeAdminArianetIpv4
         ];
 
         return hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
+    }
+
+    private const STANDALONE = '{"mode":"standalone-ipv4-v1"}';
+
+    public static function isStandalone(?string $state): bool
+    {
+        return $state !== null && json_decode($state, true) === ['mode' => 'standalone-ipv4-v1'];
     }
 
     private function updateStatus(int $id, string $status, ?int $actionId = null): void
@@ -350,6 +377,7 @@ final readonly class ChangeAdminArianetIpv4
             'id' => (int) $row->id,
             'serverId' => (int) $row->cloud_server_id,
             'status' => $row->status,
+            'standalone' => self::isStandalone($row->coordination_state),
             'oldIpv4' => $row->old_ipv4,
             'newIpv4' => $row->new_ipv4,
             'feeRials' => (int) $row->fee_rials,
