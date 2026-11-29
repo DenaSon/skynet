@@ -1580,9 +1580,7 @@ final class Dashboard extends Component
                 $data['labels'] = app(ManageResellerServiceLabels::class)->forOrders(
                     $userId, [$detail->summary->orderId],
                 );
-
             }
-
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (Throwable $exception) {
