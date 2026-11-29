@@ -134,8 +134,6 @@ final readonly class PreviewAdminArianetIpv4Change
             $resolutionState = $usedMappingToDisambiguate ? 'saved_mapping' : $selected['source'];
         } elseif (count($matches) > 1) {
             $resolutionState = 'ambiguous';
-        } elseif (! $nodesAvailable) {
-            $resolutionState = 'unavailable';
         } elseif ($link !== null) {
             $resolutionState = 'saved_mapping';
             $selected = [
@@ -143,6 +141,8 @@ final readonly class PreviewAdminArianetIpv4Change
                 'source' => 'saved_mapping',
                 'record' => null,
             ];
+        } elseif (! $nodesAvailable) {
+            $resolutionState = 'unavailable';
         }
 
         $node = null;

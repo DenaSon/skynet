@@ -324,20 +324,8 @@ it('identifies direct-IP linked Nodes and never attempts DNS lookup for an IP ad
     $other = app(PreviewAdminArianetIpv4Change::class)->handle($user->id, ARI4_SERVER_ID);
     expect($other['nodeState'])->toBe('ip_mismatch');
 
-    Http::assertNotSent(static fn (Request $req): bool => str_starts_with($req->url(), 'https://api.cloudflare.com'));
-    ari4OnlyGets();
-});
-
-it('shows an unlinked state without querying Remnawave or Cloudflare', function (): void {
-    $user = ari4Root();
-    $state = ari4State();
-    ari4Fake($state);
-    $result = app(PreviewAdminArianetIpv4Change::class)->handle($user->id, ARI4_SERVER_ID);
-
-    expect($result['nodeState'])->toBe('unlinked')
-        ->and($result['nodeUuid'])->toBeNull()
-        ->and($result['dns']['state'])->toBe('not_applicable');
-    Http::assertSentCount(1);
+    Http::assertNotSent(static fn (Request $req): bool => str_contains($req->url(), 'name=62.144.51.204')
+        || str_contains($req->url(), 'name=62.144.51.205'));
     ari4OnlyGets();
 });
 
@@ -371,7 +359,8 @@ it('does not query arbitrary DNS zones outside the Cloudflare allowlist', functi
     $result = app(PreviewAdminArianetIpv4Change::class)->handle($user->id, ARI4_SERVER_ID);
     expect($result['nodeState'])->toBe('hostname')
         ->and($result['dns']['state'])->toBe('unverified');
-    Http::assertNotSent(static fn (Request $req): bool => str_starts_with($req->url(), 'https://api.cloudflare.com'));
+    Http::assertSent(static fn (Request $req): bool => str_contains($req->url(), '/zones?name=coreflare.ir'));
+    Http::assertNotSent(static fn (Request $req): bool => str_contains($req->url(), 'name=unmanaged.example.net'));
     ari4OnlyGets();
 });
 

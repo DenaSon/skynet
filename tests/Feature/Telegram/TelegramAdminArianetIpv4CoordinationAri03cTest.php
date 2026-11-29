@@ -195,7 +195,9 @@ function ari6Fake(array &$state): void
                         default => 'ab030303030303030303030303030303',
                     },
                     'name' => $name, 'type' => 'A',
-                    'content' => $name === 'other.coreflare.ir' ? '130.94.2.7' : $state['recordIp'],
+                    'content' => $name === 'other.coreflare.ir'
+                        || ($name === 'sub.coreflare.ir' && ($state['domainOnlyHosts'] ?? false))
+                        ? '130.94.2.7' : $state['recordIp'],
                     'proxied' => $name === 'sub.coreflare.ir',
                     'proxiable' => true,
                     'modified_on' => '2026-11-23T15:00:00Z',
@@ -488,14 +490,16 @@ it('uses the immutable old IP and verified new IP when Cloud is awaiting coordin
     ari6OnlyReads();
 });
 
-it('keeps missing Node mapping visible as blocked instead of assuming no impact', function (): void {
+it('auto-discovers a Node without a saved mapping while keeping unrelated direct Host ownership blocked', function (): void {
     $user = ari6Root();
     $state = ari6State();
     ari6Fake($state);
 
     $report = app(InspectAdminArianetIpv4Dependencies::class)->handle($user->id, ARI6_SERVER);
     expect($report['ready'])->toBeFalse()
-        ->and($report['nodeName'])->toBe('ثبت نشده')
+        ->and($report['nodeResolution']['state'])->toBe('cloudflare_dns')
+        ->and($report['nodeName'])->toBe('<script>GermanyOVH</script>')
+        ->and($report['directHostCount'])->toBeGreaterThan(0)
         ->and($report['issues'])->not->toBeEmpty();
     ari6OnlyReads();
 });

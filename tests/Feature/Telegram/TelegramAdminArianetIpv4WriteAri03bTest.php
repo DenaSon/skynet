@@ -482,13 +482,12 @@ it('changes a verified standalone server without DNS or Node write permission an
 it('blocks standalone changes when a dependency exists or appears after confirmation', function (): void {
     $user = ari5Root();
     $state = ari5State();
+    $state['standalone'] = true;
+    $state['dnsDependency'] = true;
     ari5Fake($state);
     $changes = app(ChangeAdminArianetIpv4::class);
     expect(fn () => $changes->prepare($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
 
-    $state['standalone'] = true;
-    $state['dnsDependency'] = true;
-    expect(fn () => $changes->prepare($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
     $state['dnsDependency'] = false;
     $prepared = $changes->prepare($user->id, ARI5_SERVER);
     $state['dnsDependency'] = true;
