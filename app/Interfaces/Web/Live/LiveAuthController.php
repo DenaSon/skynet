@@ -10,6 +10,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 final readonly class LiveAuthController
@@ -35,23 +36,38 @@ final readonly class LiveAuthController
     ): View|RedirectResponse {
         // Reject malformed input without flashing raw Telegram credentials into session.
         $raw = $request->input('init_data');
-        abort_unless(is_string($raw) && $raw !== '' && strlen($raw) <= 8192, 422);
+        if (! is_string($raw) || $raw === '' || strlen($raw) > 8192) {
+            Log::notice('denagate_live.login_rejected', ['reason' => 'invalid_input']);
+            abort(422);
+        }
         $token = config('telegram.sales.token');
         if (config('telegram.sales.enabled') !== true
             || ! is_string($token) || $token === ''
             || $token === config('nutgram.token')) {
+            Log::notice('denagate_live.login_rejected', ['reason' => 'sales_bot_unavailable']);
             abort(503);
         }
 
         $telegramId = $validator->userId($raw, $token);
-        abort_if($telegramId === null, 403);
+        if ($telegramId === null) {
+            Log::notice('denagate_live.login_rejected', ['reason' => 'invalid_or_expired_signature']);
+            abort(403);
+        }
 
         $actor = $telegram->handle($telegramId);
-        abort_if($actor === null, 403);
+        if ($actor === null) {
+            Log::notice('denagate_live.login_rejected', ['reason' => 'identity_unavailable']);
+            abort(403);
+        }
         if (! $buyers->isReseller($actor->userId)) {
             // Only a verified, active ordinary member sees the reseller introduction.
             // Invalid signatures, unknown identities and inactive/operator accounts stay denied.
-            abort_unless($buyers->isMember($actor->userId), 403);
+            if (! $buyers->isMember($actor->userId)) {
+                Log::notice('denagate_live.login_rejected', ['reason' => 'access_denied']);
+                abort(403);
+            }
+
+            Log::info('denagate_live.login_member_intro');
 
             return view('live.reseller-intro');
         }
@@ -61,6 +77,7 @@ final readonly class LiveAuthController
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
         $request->session()->put('denagate_live.user_id', $actor->userId);
+        Log::info('denagate_live.login_accepted');
 
         return redirect()->route('denagate-live.dashboard');
     }
