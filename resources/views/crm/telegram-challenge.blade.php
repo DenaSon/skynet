@@ -37,9 +37,11 @@
     (() => {
         const statusUrl = @json(route('crm.telegram.status'));
         let checking = false;
+        let redirecting = false;
+        let interval;
 
         const checkStatus = async () => {
-            if (checking || document.visibilityState === 'hidden') return;
+            if (checking || redirecting || document.visibilityState === 'hidden') return;
 
             checking = true;
 
@@ -55,6 +57,8 @@
                 const status = await response.json();
 
                 if (status.verified === true && typeof status.redirect === 'string') {
+                    redirecting = true;
+                    window.clearInterval(interval);
                     window.location.replace(status.redirect);
                 }
             } catch {
@@ -64,7 +68,7 @@
             }
         };
 
-        const interval = window.setInterval(checkStatus, 2500);
+        interval = window.setInterval(checkStatus, 2500);
 
         document.addEventListener('visibilitychange', checkStatus);
         window.addEventListener('pagehide', () => window.clearInterval(interval), { once: true });
