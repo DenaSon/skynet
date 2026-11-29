@@ -1924,7 +1924,6 @@ it('renders Mary filter controls and preserves date criteria and pagination when
     Http::assertNothingSent();
 });
 
-
 it('filters purchase dates, purchased volume, average and elapsed days using canonical evidence', function (): void {
     $root = crm01bUser('super-admin');
     $buyer = crm01bUser('member', ['created_at' => now()->subDays(10)]);
