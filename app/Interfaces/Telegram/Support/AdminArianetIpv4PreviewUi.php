@@ -299,7 +299,7 @@ final readonly class AdminArianetIpv4PreviewUi
         return match ($state) {
             'match' => '✅ رکورد A مطابق IP فعلی',
             'mismatch' => '⚠️ رکورد A با IP فعلی متفاوت است',
-            'not_applicable' => 'بررسی رکورد A لازم/ممکن نیست',
+            'not_applicable' => 'آدرس مدیریت نود IP مستقیم است',
             default => '⚠️ رکورد قابل تأیید نیست',
         };
     }

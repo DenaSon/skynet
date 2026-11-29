@@ -267,8 +267,9 @@ it('coordinates DNS then the Node management IP and requires real client accepta
     Http::assertNotSent(static fn (Request $r): bool => $r->method() === 'PATCH'
         && str_contains($r->url(), 'rw.ari8.test/api/hosts'));
 });
-it('supports a direct-IP Node with verified domain Hosts including a legacy unassigned Host', function (): void {
+it('supports a direct-IP Node without a saved Cloud link and keeps legacy domain Hosts', function (): void {
     $root = ari8Ready();
+    DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI8_SERVER)->delete();
     $api = ari8Provider(legacy: true);
     $api->node['address'] = ARI8_OLD;
     $service = app(CoordinateAdminArianetIpv4::class);
