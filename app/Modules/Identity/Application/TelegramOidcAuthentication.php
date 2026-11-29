@@ -125,6 +125,10 @@ final readonly class TelegramOidcAuthentication
             return null;
         }
 
+        if (Cache::has(self::CONSUMED_STATE_PREFIX.hash('sha256', $transaction['state']))) {
+            return null;
+        }
+
         return [
             'state' => $transaction['state'],
             'nonce' => $transaction['nonce'],
