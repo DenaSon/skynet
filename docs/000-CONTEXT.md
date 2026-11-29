@@ -1,3 +1,10 @@
+## Technical host login isolation (2026-11-29)
+
+- The public technical host `xdeploy.ir` (and `www.xdeploy.ir`) returns 404 only for the shared human password-login endpoints `GET /login` and `POST /login`.
+- The technical host root and all other paths remain available. Admin and Sales Telegram webhooks continue to use their existing `/api/telegram/*/webhook` endpoints and independent secret validation.
+- CRM login remains available on `crm.denagate.ir`; non-technical web login hosts are unchanged.
+- DenaGate Live remains isolated to `live.denagate.ir`. No global middleware, `APP_URL`, bot configuration, DNS, queue, scheduler or Provider behavior is changed.
+
 ## DenaGate Identity — Telegram OIDC for CRM (2026-11-28)
 
 The reusable Telegram OIDC connector is implemented inside the existing Identity module; CRM is the first consumer. CRM login requires the existing password plus OIDC verification of the already-linked Telegram account. The signed token's numeric `id` claim is matched against `telegram_accounts.telegram_user_id`; `sub` is not used as the Telegram account ID. No new identity table or migration is needed. OIDC Client ID/Secret are separate from the existing Bot API token. Bot webhooks, Nutgram, reseller bot authentication and DenaGate Live Mini App authentication are out of scope and unchanged. See [docs/058-IDENTITY-TELEGRAM-OIDC.md](058-IDENTITY-TELEGRAM-OIDC.md). Source PR is under review; production activation requires BotFather callback registration and Runflare secrets before merge.
