@@ -30,15 +30,11 @@ final readonly class ListQuotedPresets
             }
 
             try {
-                $quote = $this->quotes->handle(
-                    $buyerId, $plan->id, $plan->durationDays, $plan->trafficGb,
-                );
+                $results[] = $this->quotePreset($buyerId, $plan);
             } catch (ValidationException) {
                 // Draft, disabled, stale or below-floor tariffs are not offers.
                 continue;
             }
-
-            $results[] = new QuotedPreset($plan, $quote);
         }
 
         // Sort actual buyer prices before either presenter paginates. Equal
@@ -50,12 +46,23 @@ final readonly class ListQuotedPresets
 
     public function find(int $buyerId, int $planId): QuotedPreset
     {
-        foreach ($this->handle($buyerId) as $entry) {
-            if ($entry->plan->id === $planId) {
-                return $entry;
-            }
+        try {
+            return $this->quotePreset($buyerId, $this->plans->find($buyerId, $planId));
+        } catch (ValidationException) {
+            throw ValidationException::withMessages(['plan' => 'This plan is unavailable for preview.']);
+        }
+    }
+
+    private function quotePreset(int $buyerId, PlanSummary $plan): QuotedPreset
+    {
+        if ($plan->mode !== 'preset' || $plan->durationDays === null) {
+            throw ValidationException::withMessages(['plan' => 'This plan is unavailable for preview.']);
         }
 
-        throw ValidationException::withMessages(['plan' => 'This plan is unavailable for preview.']);
+        $quote = $this->quotes->handle(
+            $buyerId, $plan->id, $plan->durationDays, $plan->trafficGb,
+        );
+
+        return new QuotedPreset($plan, $quote);
     }
 }

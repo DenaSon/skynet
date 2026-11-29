@@ -1522,29 +1522,18 @@ final class Dashboard extends Component
                         static fn ($order): int => $order->id, $orderPage->orders,
                     ));
             }
-            $presets = app(ListQuotedPresets::class)->handle($userId);
-            $builders = app(ListResellerBuilders::class)->handle($userId);
-            $data['catalogPresets'] = $presets;
-            $data['catalogBuilders'] = $builders;
-
             if ($this->selectedPlanId !== null) {
-                $selected = null;
-                foreach ($presets as $entry) {
-                    if ($entry->plan->id === $this->selectedPlanId) {
-                        $selected = $entry->plan;
-                        break;
-                    }
-                }
-                if ($selected === null) {
-                    foreach ($builders as $builder) {
-                        if ($builder->id === $this->selectedPlanId) {
-                            $selected = $builder;
-                            break;
-                        }
+                try {
+                    $selected = app(ListQuotedPresets::class)->find($userId, $this->selectedPlanId)->plan;
+                } catch (ValidationException) {
+                    try {
+                        $selected = app(ListResellerBuilders::class)->find($userId, $this->selectedPlanId);
+                    } catch (ValidationException) {
+                        $selected = null;
                     }
                 }
 
-                if (! $selected instanceof PlanSummary) {
+                if ($selected === null) {
                     $data['quoteError'] = 'این پلن دیگر قابل ارائه نیست. لطفاً پلن دیگری انتخاب کنید.';
                 } else {
                     $data['selectedPlan'] = $selected;
@@ -1573,6 +1562,12 @@ final class Dashboard extends Component
                         }
                     }
                 }
+            }
+
+            // The full catalog is needed only for the list or an unavailable selection.
+            if ($data['selectedPlan'] === null) {
+                $data['catalogPresets'] = app(ListQuotedPresets::class)->handle($userId);
+                $data['catalogBuilders'] = app(ListResellerBuilders::class)->handle($userId);
             }
 
             return $data;

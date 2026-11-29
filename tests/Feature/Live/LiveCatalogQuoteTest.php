@@ -7,13 +7,17 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\CalculatePlanQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
+use App\Modules\Sales\Application\ListQuotedPresets;
+use App\Modules\Sales\Application\ListResellerBuilders;
 use App\Modules\Sales\Application\ManagePlanPricing;
 use App\Modules\Sales\Application\ManagePlans;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -482,6 +486,88 @@ it('does not read plan prices on unrelated section updates and refreshes the pub
 
     DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['status' => 'inactive']);
     $page->call('showSection', 'shop')->assertDontSee('پلن island-catalog');
+
+    live3aAssertNoCommerceWrites();
+});
+
+it('keeps selected plan price reads bounded when unrelated offers grow', function (): void {
+    $root = live3aRoot();
+    $reseller = live3aReseller(933323);
+    $preset = live3aPlan($root, 'targeted-preset');
+    $builder = live3aPlan($root, 'targeted-builder', 'builder', 'reseller', 10);
+
+    $this->actingAs($reseller)->withSession(['denagate_live.user_id' => $reseller->id]);
+    $page = Livewire::test(Dashboard::class)->call('showSection', 'shop')
+        ->call('selectPlan', $preset)
+        ->assertSee('۶۵٬۰۰۰.۲');
+
+    $countPriceReads = static function (Closure $operation): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            $operation();
+
+            return count(array_filter(
+                DB::getQueryLog(),
+                static fn (array $query): bool => str_contains($query['query'], 'sales_plan_prices'),
+            ));
+        } finally {
+            DB::disableQueryLog();
+        }
+    };
+
+    $measure = static fn (): array => [
+        $countPriceReads(static fn () => app(ListQuotedPresets::class)->find($reseller->id, $preset)),
+        $countPriceReads(static fn () => app(ListResellerBuilders::class)->find($reseller->id, $builder)),
+        $countPriceReads(static fn () => $page->call('$refresh')->assertSee('۶۵٬۰۰۰.۲')),
+    ];
+
+    expect($measure())->toBe([1, 1, 2]);
+    for ($i = 1; $i <= 3; $i++) {
+        live3aPlan($root, 'extra-preset-'.$i);
+        live3aPlan($root, 'extra-builder-'.$i, 'builder', 'reseller');
+    }
+    expect($measure())->toBe([1, 1, 2]);
+
+    expect(app(ListQuotedPresets::class)->handle($reseller->id))->toHaveCount(4)
+        ->and(app(ListResellerBuilders::class)->handle($reseller->id))->toHaveCount(4);
+
+    $page->call('backToPlans')->call('selectPlan', $builder)
+        ->call('chooseBuilderVolume', 75)
+        ->call('chooseBuilderDays', 45)
+        ->assertSee('۲۲٬۰۵۰');
+
+    expect($countPriceReads(static fn () => $page->call('$refresh')->assertSee('۲۲٬۰۵۰')))->toBe(2);
+
+    live3aAssertNoCommerceWrites();
+});
+
+it('preserves direct discovery authorization and fresh published-price gates', function (): void {
+    $root = live3aRoot();
+    $reseller = live3aReseller(933324);
+    $member = User::factory()->create();
+    $preset = live3aPlan($root, 'private-target', audience: 'reseller');
+    $builder = live3aPlan($root, 'builder-target', 'builder', 'reseller');
+    $presets = app(ListQuotedPresets::class);
+    $builders = app(ListResellerBuilders::class);
+
+    expect($presets->find($reseller->id, $preset))->toEqual($presets->handle($reseller->id)[0])
+        ->and($builders->find($reseller->id, $builder))->toEqual($builders->handle($reseller->id)[0]);
+
+    expect(fn () => $presets->find($member->id, $preset))->toThrow(ValidationException::class)
+        ->and(fn () => $builders->find($member->id, $builder))->toThrow(AuthorizationException::class)
+        ->and(fn () => $presets->find($reseller->id, $builder))->toThrow(ValidationException::class)
+        ->and(fn () => $builders->find($reseller->id, $preset))->toThrow(ValidationException::class);
+
+    DB::table('sales_plan_prices')->where('plan_id', $preset)->update(['status' => 'inactive']);
+    DB::table('sales_plan_prices')->where('plan_id', $builder)->update(['configured_plan_revision' => 1]);
+    expect(fn () => $presets->find($reseller->id, $preset))->toThrow(ValidationException::class)
+        ->and(fn () => $builders->find($reseller->id, $builder))->toThrow(ValidationException::class);
+
+    $reseller->forceFill(['is_active' => false])->save();
+    expect(fn () => $presets->find($reseller->id, $preset))->toThrow(AuthorizationException::class)
+        ->and(fn () => $builders->find($reseller->id, $builder))->toThrow(AuthorizationException::class);
 
     live3aAssertNoCommerceWrites();
 });
