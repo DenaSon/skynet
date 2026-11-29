@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 it('disables each Livewire action on its own in-flight request without changing its callback', function (): void {
-    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
+
     expect($blade)->toBeString()
         ->not->toContain('wire:loading.delay role="status" class="mb-4"')
         ->toContain('wire:loading.delay wire:target="showSection" role="status"');
@@ -26,7 +28,8 @@ it('disables each Livewire action on its own in-flight request without changing 
 });
 
 it('provides specific progress feedback for expensive and sensitive actions', function (): void {
-    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
+        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
 
     foreach ([
         'selectPlan' => 'در حال انتخاب…',

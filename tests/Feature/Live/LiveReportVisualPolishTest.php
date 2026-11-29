@@ -112,7 +112,9 @@ it('keeps all original report fields inside the named Island partial and navigat
         ->not->toContain('x-intersect')
         ->not->toContain('showSection')
         ->toContain("@if (\$this->section === 'reports')")
-        ->toContain('$report = $this->report;');
+        ->toContain('$report = $this->report;')
+        ->toContain('wire:click="$refresh"')
+        ->toContain('تلاش دوباره');
 
     $includePosition = strpos($dashboard, "@include('live.partials.sales-report')");
     $footerPosition = strpos($dashboard, '@if ($salesBotUrl !== null', $includePosition);
@@ -162,4 +164,24 @@ it('memoizes the report per request and avoids report queries on unrelated secti
     );
 
     expect($reportQueries)->toBe([]);
+
+    foreach ([7, 30, 0] as $days) {
+        $component->call('showSection', 'reports');
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            $component->call('selectReportDays', $days);
+            $queries = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $settlementQueries = array_filter(
+            $queries,
+            static fn (array $query): bool => str_contains($query['query'], 'sales_order_settlements'),
+        );
+
+        expect($settlementQueries)->toHaveCount(1);
+    }
 });
