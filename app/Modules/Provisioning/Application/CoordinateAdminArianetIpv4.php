@@ -444,10 +444,11 @@ final readonly class CoordinateAdminArianetIpv4
             || $this->changes->status($actorId, $serverId)['status'] !== 'awaiting_coordination') {
             throw new RuntimeException('Cloud IPv4 or operation status changed.');
         }
-        $link = $this->preview->handle($actorId, $serverId);
-        if ($link['nodeUuid'] !== $state['node']['uuid']) {
-            throw new RuntimeException('Cloud Node mapping changed.');
-        }
+        // The confirmed journal freezes the exact Node UUID. During staged
+        // coordination its endpoint may temporarily be neither the old nor
+        // the new Cloud IPv4, so rediscovery from the live IP would be wrong.
+        // assertCloudAndInventory verifies this frozen Node's full identity.
+
     }
 
     /** @param array<string,mixed> $state */

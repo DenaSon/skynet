@@ -282,17 +282,31 @@ it('supports a direct-IP Node with verified domain Hosts including a legacy unas
         ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
 });
 
-it('auto-discovers a unique Cloudflare Node without a saved Cloud link', function (): void {
+it('auto-discovers and coordinates a unique Cloudflare Node without a saved Cloud link', function (): void {
     $root = ari8Ready();
     DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI8_SERVER)->delete();
     $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
 
-    $plan = app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER);
-
+    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
     expect($plan['stage'])->toBe('ready')
         ->and($plan['steps'][1])->toMatchArray(['kind' => 'node', 'name' => 'GermanyOVH'])
         ->and($api->mutations)->toBe([]);
-    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
+
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
+
+    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
+    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && $request->url() === 'https://rw.ari8.test/api/nodes'
+        && $request->data() === ['uuid' => ARI8_NODE, 'address' => ARI8_NEW]);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && str_contains($request->url(), 'rw.ari8.test/api/hosts'));
 });
 
 it('auto-discovers a direct-IP Node without a saved Cloud link', function (): void {
