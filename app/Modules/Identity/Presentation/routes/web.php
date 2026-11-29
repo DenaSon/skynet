@@ -4,14 +4,15 @@ use App\Modules\Identity\Presentation\Controllers\AccountController;
 use App\Modules\Identity\Presentation\Controllers\AdminRoleController;
 use App\Modules\Identity\Presentation\Controllers\AdminUserController;
 use App\Modules\Identity\Presentation\Controllers\AuthenticatedSessionController;
+use App\Modules\Identity\Presentation\Middleware\BlockTechnicalHostLogin;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('web')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])
-        ->middleware('guest')->name('login');
+        ->middleware([BlockTechnicalHostLogin::class, 'guest'])->name('login');
 
     Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-        ->middleware(['guest', 'throttle:identity-login'])->name('identity.login');
+        ->middleware([BlockTechnicalHostLogin::class, 'guest', 'throttle:identity-login'])->name('identity.login');
 
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
         ->middleware('auth')->name('logout');
