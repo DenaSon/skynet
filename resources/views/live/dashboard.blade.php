@@ -871,29 +871,64 @@
                         </section>
                         <p class="mt-5 text-xs leading-7 text-[#536C76]">مبالغ، پرداخت شما به دناگیت هستند؛ فروش به مشتری یا سود شما را نشان نمی‌دهند. آمار خرید مربوط به بازه انتخابی است؛ سفارش‌های در انتظار پرداخت و تعداد سرویس‌ها، وضعیت فعلی حساب را نشان می‌دهند.</p>
 
-                        {{-- Independent, lazy Radar projection: sales reporting stays primary and never waits for an upstream API. --}}
-                        <section class="mt-9" aria-labelledby="iran-network-title">
+                        {{-- Radar is fetched only when visible; the JSON action runs independently and skips dashboard re-rendering. --}}
+                        <section
+                            class="mt-9"
+                            aria-labelledby="iran-network-title"
+                            wire:key="live-radar-summary"
+                            x-data="{
+                                loading: false,
+                                loaded: false,
+                                failed: false,
+                                country: {
+                                    code: 'unknown',
+                                    label: 'اطلاعات کافی نیست',
+                                    detail: 'اطلاعات کافی برای ارزیابی وضعیت در دسترس نیست.'
+                                },
+                                operators: [
+                                    { name: 'همراه اول', code: 'unknown', label: 'اطلاعات کافی نیست' },
+                                    { name: 'ایرانسل', code: 'unknown', label: 'اطلاعات کافی نیست' },
+                                    { name: 'رایتل', code: 'unknown', label: 'اطلاعات کافی نیست' }
+                                ],
+                                checkedAt: '',
+                                tone(code) {
+                                    return {
+                                        healthy: 'text-[#087F73]',
+                                        suspected: 'text-[#A65B0D]',
+                                        confirmed: 'text-[#C23B4A]'
+                                    }[code] ?? 'text-[#617380]';
+                                },
+                                async load() {
+                                    if (this.loading || this.loaded) return;
+
+                                    this.loading = true;
+                                    this.failed = false;
+
+                                    try {
+                                        const summary = await $wire.getNetworkStatus();
+
+                                        if (!summary || !summary.country || !Array.isArray(summary.operators)) {
+                                            throw new Error('Network summary unavailable');
+                                        }
+
+                                        this.country = summary.country;
+                                        this.operators = summary.operators;
+                                        this.checkedAt = summary.checkedAt ?? '';
+                                        this.loaded = true;
+                                    } catch {
+                                        this.failed = true;
+                                    } finally {
+                                        this.loading = false;
+                                    }
+                                }
+                            }"
+                            x-intersect.once="load()"
+                        >
                             <div class="mb-4">
                                 <p class="mb-1 text-xs font-semibold text-[#087F73]">پایش عمومی اینترنت</p>
                                 <h2 id="iran-network-title" class="dg-heading">وضعیت اینترنت ایران</h2>
                                 <p class="mt-1 text-xs leading-6 text-[#617380]">گزارش‌های احتمالی اختلال در ۲۴ ساعت اخیر</p>
                             </div>
-
-                            @if (! $networkStatusLoaded)
-                                <div wire:init="loadNetworkStatus" role="status" class="sr-only">در حال دریافت اطلاعات شبکه</div>
-                            @endif
-
-                            @php
-                                $countryNetwork = $networkStatus['country'] ?? [
-                                    'code' => 'unknown', 'label' => 'اطلاعات کافی نیست',
-                                    'detail' => 'اطلاعات کافی برای ارزیابی وضعیت در دسترس نیست.',
-                                ];
-                                $networkOperators = $networkStatus['operators'] ?? [
-                                    ['name' => 'همراه اول', 'code' => 'unknown', 'label' => 'اطلاعات کافی نیست'],
-                                    ['name' => 'ایرانسل', 'code' => 'unknown', 'label' => 'اطلاعات کافی نیست'],
-                                    ['name' => 'رایتل', 'code' => 'unknown', 'label' => 'اطلاعات کافی نیست'],
-                                ];
-                            @endphp
 
                             <div class="flex flex-col gap-3 md:flex-row">
                                 <article class="dg-card min-w-0 flex-1 p-4 sm:p-5" aria-labelledby="network-country-heading">
@@ -905,15 +940,34 @@
                                         </span>
                                         <h3 id="network-country-heading" class="text-sm font-extrabold text-[#1B2935]">وضعیت عمومی اینترنت</h3>
                                     </div>
-                                    @if (! $networkStatusLoaded)
-                                        <p class="mt-5 text-sm font-semibold text-[#617380]">در حال بررسی وضعیت شبکه…</p>
+
+                                    <div x-show="!loaded" class="mt-5">
+                                        <p x-show="loading" role="status" aria-live="polite" class="text-sm font-semibold text-[#617380]">در حال بررسی وضعیت شبکه…</p>
+                                        <p x-show="!loading && !failed" class="text-sm font-semibold text-[#617380]">برای مشاهده وضعیت، این بخش را باز کنید.</p>
+                                        <p x-show="failed" role="alert" class="text-sm font-semibold text-[#A65B0D]">دریافت اطلاعات شبکه انجام نشد.</p>
+                                        <button
+                                            x-show="failed"
+                                            type="button"
+                                            x-on:click="load()"
+                                            class="mt-3 min-h-10 rounded-xl border border-[#D6E1E5] px-3 text-xs font-semibold text-[#087F73]"
+                                        >تلاش مجدد</button>
                                         <p class="mt-2 text-xs text-[#687987]">گزارش فروش همچنان در دسترس است.</p>
-                                    @else
-                                        <div class="mt-4">
-                                            <x-live.network-indicator :code="$countryNetwork['code']" :label="$countryNetwork['label']" large />
-                                        </div>
-                                        <p class="mt-2 text-xs leading-6 text-[#536C76]">{{ $countryNetwork['detail'] }}</p>
-                                    @endif
+                                    </div>
+
+                                    <div x-show="loaded" class="mt-4">
+                                        <span class="inline-flex items-center gap-1.5 text-lg font-extrabold" x-bind:class="tone(country.code)">
+                                            <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <circle x-show="country.code !== 'suspected'" cx="12" cy="12" r="10" />
+                                                <path x-show="country.code === 'healthy'" d="m7.5 12 3 3 6-6" />
+                                                <path x-show="country.code === 'suspected'" d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z" />
+                                                <path x-show="country.code === 'suspected'" d="M12 9v4m0 4h.01" />
+                                                <path x-show="country.code === 'confirmed'" d="m9 9 6 6m0-6-6 6" />
+                                                <path x-show="country.code === 'unknown'" d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 4h.01" />
+                                            </svg>
+                                            <span x-text="country.label"></span>
+                                        </span>
+                                        <p class="mt-2 text-xs leading-6 text-[#536C76]" x-text="country.detail"></p>
+                                    </div>
                                 </article>
 
                                 <article class="dg-card min-w-0 flex-1 p-4 sm:p-5" aria-labelledby="network-operators-heading">
@@ -927,23 +981,29 @@
                                         <h3 id="network-operators-heading" class="text-sm font-extrabold text-[#1B2935]">اپراتورهای اینترنت</h3>
                                     </div>
                                     <div class="mt-3 divide-y divide-[#E7ECEF]">
-                                        @foreach ($networkOperators as $operator)
+                                        <template x-for="operator in operators" :key="operator.name">
                                             <div class="flex min-h-11 items-center justify-between gap-2 py-2">
-                                                <span class="text-sm font-semibold text-[#1B2935]">{{ $operator['name'] }}</span>
-                                                @if ($networkStatusLoaded)
-                                                    <x-live.network-indicator :code="$operator['code']" :label="$operator['label']" />
-                                                @else
-                                                    <span class="text-xs text-[#617380]">در حال بررسی…</span>
-                                                @endif
+                                                <span class="text-sm font-semibold text-[#1B2935]" x-text="operator.name"></span>
+                                                <span x-show="!loaded" class="text-xs text-[#617380]" x-text="loading ? 'در حال بررسی…' : (failed ? 'اطلاعات کافی نیست' : 'در انتظار بررسی')"></span>
+                                                <span x-show="loaded" class="inline-flex items-center gap-1.5 text-xs font-extrabold" x-bind:class="tone(operator.code)">
+                                                    <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <circle x-show="operator.code !== 'suspected'" cx="12" cy="12" r="10" />
+                                                        <path x-show="operator.code === 'healthy'" d="m7.5 12 3 3 6-6" />
+                                                        <path x-show="operator.code === 'suspected'" d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z" />
+                                                        <path x-show="operator.code === 'suspected'" d="M12 9v4m0 4h.01" />
+                                                        <path x-show="operator.code === 'confirmed'" d="m9 9 6 6m0-6-6 6" />
+                                                        <path x-show="operator.code === 'unknown'" d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 4h.01" />
+                                                    </svg>
+                                                    <span x-text="operator.label"></span>
+                                                </span>
                                             </div>
-                                        @endforeach
+                                        </template>
                                     </div>
                                 </article>
                             </div>
+
                             <p class="mt-3 text-xs leading-7 text-[#617380]">
-                                @if ($networkStatusLoaded && isset($networkStatus['checkedAt']))
-                                    آخرین بررسی: {{ \App\Support\PersianCalendar::number((string) ( $networkStatus['checkedAt'] )) }} (تهران)
-                                @endif
+                                <span x-show="loaded && checkedAt">آخرین بررسی: <bdi x-text="checkedAt"></bdi> (تهران)</span>
                                 <span class="block">وضعیت عمومی شبکه، تضمین اتصال اینترنت یا سرویس‌ها نیست.</span>
                             </p>
                         </section>
