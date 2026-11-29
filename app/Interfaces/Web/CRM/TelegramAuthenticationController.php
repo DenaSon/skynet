@@ -39,6 +39,17 @@ final readonly class TelegramAuthenticationController
         return view('crm.telegram-challenge');
     }
 
+    public function status(Request $request): JsonResponse
+    {
+        $actor = $this->trustedActor();
+        $verified = $this->alreadyVerified($request, $actor);
+
+        return response()->json([
+            'verified' => $verified,
+            'redirect' => $verified ? route('crm.dashboard') : null,
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
     public function start(Request $request): RedirectResponse
     {
         $actor = $this->trustedActor();
