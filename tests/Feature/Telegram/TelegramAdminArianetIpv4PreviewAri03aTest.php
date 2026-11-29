@@ -108,6 +108,7 @@ function ari4State(): array
     return [
         'cloudIp' => '62.144.51.204',
         'nodeAddress' => 'fr.coreflare.ir',
+        'hostAddress' => 'fr.coreflare.ir',
         'recordIp' => '62.144.51.204',
         'recordProxied' => false,
         'allowed' => true,
@@ -178,7 +179,7 @@ function ari4Fake(array &$state): void
         if ($url === 'https://rw.ari4.test/api/hosts') {
             return Http::response(['response' => [[
                 'uuid' => ARI4_HOST_UUID, 'remark' => 'Germany',
-                'address' => 'fr.coreflare.ir', 'port' => 443,
+                'address' => $state['hostAddress'] ?? $state['nodeAddress'], 'port' => 443,
                 'isDisabled' => false, 'nodes' => [ARI4_NODE_UUID],
                 'inbound' => [
                     'configProfileUuid' => ARI4_PROFILE_UUID,
@@ -196,7 +197,7 @@ function ari4Fake(array &$state): void
             return $state['dnsFail'] ? Http::response(['success' => false], 503)
                 : Http::response(['success' => true, 'result' => [[
                     'id' => ARI4_RECORD_ID,
-                    'name' => $state['nodeAddress'],
+                    'name' => $state['hostAddress'] ?? $state['nodeAddress'],
                     'type' => 'A',
                     'content' => $state['recordIp'],
                     'proxied' => $state['recordProxied'],
@@ -252,6 +253,41 @@ it('shows safe Rich preview with live paid fee, linked Node, matched managed DNS
 
     ari4OnlyGets();
     expect(count(Http::recorded()))->toBeGreaterThan(4);
+});
+
+it('auto-discovers a domain Node from its unique Cloudflare A record without a saved link', function (): void {
+    $user = ari4Root();
+    $state = ari4State();
+    ari4Fake($state);
+
+    $preview = app(PreviewAdminArianetIpv4Change::class)->handle($user->id, ARI4_SERVER_ID);
+
+    expect($preview['nodeUuid'])->toBe(ARI4_NODE_UUID)
+        ->and($preview['nodeState'])->toBe('hostname')
+        ->and($preview['nodeResolution']['state'])->toBe('cloudflare_dns')
+        ->and($preview['dns']['state'])->toBe('match');
+    ari4OnlyGets();
+
+    ari4Bot()->hearCallbackQueryData('ari4:preview:'.ARI4_SERVER_ID.':1')->reply()
+        ->assertRaw(static fn (NutgramRequest $request): bool => str_contains(ari4Rich($request), 'تطبیق خودکار با Cloudflare')
+            && str_contains(ari4Rich($request), 'RW linked node'), index: 1);
+    ari4OnlyGets();
+});
+
+it('auto-discovers a direct-IP Node without a saved link while keeping Host DNS separate', function (): void {
+    $user = ari4Root();
+    $state = ari4State();
+    $state['nodeAddress'] = $state['cloudIp'];
+    $state['hostAddress'] = 'fr.coreflare.ir';
+    ari4Fake($state);
+
+    $preview = app(PreviewAdminArianetIpv4Change::class)->handle($user->id, ARI4_SERVER_ID);
+
+    expect($preview['nodeUuid'])->toBe(ARI4_NODE_UUID)
+        ->and($preview['nodeState'])->toBe('ip_match')
+        ->and($preview['nodeResolution']['state'])->toBe('direct_ip')
+        ->and($preview['dns']['state'])->toBe('not_applicable');
+    ari4OnlyGets();
 });
 
 it('does not infer matching DNS when the record points elsewhere', function (): void {

@@ -194,10 +194,9 @@ Read-only quote must fail closed if the token lacks `ssh-keys:read` or a price/i
 needs an explicit minimal solution before the live purchase/install handoff.
 Canonical [ARI-04](050-ARIANET-CLOUD-ROADMAP.md#ari-04--planned-real-cloud-vps-purchase-and-existing-node-replacement-not-implemented).
 
-## ARI-03D — Simple real IPv4 change and Cloudflare DNS-only coordination (2026-11-23)
+## ARI-03D — Simple IPv4 change with automatic Node discovery (2026-11-30)
 
-**User-approved implementation is tracked by [PR #561](https://github.com/DenaSon/skynet/pull/561)**; consult the PR/CI for current merge status, which is not proof of a live Production operation. Canonical contract: [docs/050 ARI-03D](050-ARIANET-CLOUD-ROADMAP.md#ari-03d--domain-first-production-ipv4-change-2026-11-23). Every DenaGate Node/Host uses a Cloudflare-managed domain; normal replacement changes only verified A records, never Remnawave addresses or UUID. Reuse the current one-use Cloud journal, Arianet provider GET/POST and Cloudflare DNS Action; no staging/demo flow, new services, jobs, migrations or new dependency. Only confirmed `changeIpv4` can be enabled in Production; `createServer` remains blocked until ARI-04B. Independent Cloud and Cloudflare default-OFF write flags remain necessary, and production ENV remains unchanged by the code PR. A real named-server/fee change and DNS cutover still require separate operator approval. Any uncertainty must stop without blind write retries; client acceptance remains manual.
-
+The current ARI-03 flow reuses the existing one-use Cloud journal, Arianet GET/guarded POST, Remnawave Node identity checks and Cloudflare DNS Action. A local Cloud↔Node mapping is optional: discover a unique direct-IP Node or a Node hostname with an exact managed Cloudflare A record pointing to the live Cloud IPv4. Ambiguous matches and incomplete inventory block; saved mappings are only a tie-breaker/diagnostic fallback. Dependency checks are limited to the selected Node, its actual Host ownership and managed DNS references to the old/new IP; unrelated external hostnames are not resolved individually. PR 1 is read-only discovery/preflight only. PR 2 separately simplifies the existing staged write workflow. Existing Cloud, Cloudflare and Remnawave write gates, one-shot POST, journal, no-blind-retry recovery, v1 compatibility and manual client acceptance remain unchanged. Production ENV and live Provider state are not changed by either source PR.
 ---
 
 ## ARI — Arianet Cloud integration (authoritative delivery checkpoint, 2026-11-23)

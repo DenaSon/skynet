@@ -63,20 +63,27 @@ final readonly class InspectAdminArianetIpv4Dependencies
 
         $uuid = $cloud['nodeUuid'];
         if (! is_string($uuid)) {
-            // A missing mapping is not evidence that the server is unused.
+            $resolution = $cloud['nodeResolution'] ?? [];
+            if (($resolution['state'] ?? null) === 'ambiguous') {
+                $issues[] = 'چند نود با IP یا دامنه فعلی تطبیق دارند؛ انتخاب نود قطعی نیست.';
+            } elseif (($resolution['state'] ?? null) === 'unavailable') {
+                $issues[] = 'موجودی نودها برای شناسایی خودکار در دسترس نیست.';
+            }
+
+            // Only direct-IP endpoints and managed Cloudflare references can
+            // prove a dependency here. Unrelated external hostnames are not
+            // resolved one by one and cannot block this server's preview.
             try {
                 if (! $this->dns->readEnabled()) {
                     throw new RuntimeException('Managed DNS inventory is unavailable.');
                 }
-                $addresses = array_unique([
+                $addresses = [
                     ...array_column($this->nodes->replacementAddresses($actorId), 'address'),
                     ...array_column($this->hosts->replacementInventory($actorId), 'address'),
-                ]);
+                ];
                 foreach ($addresses as $address) {
-                    $resolved = filter_var($address, FILTER_VALIDATE_IP) !== false
-                        ? $address : $this->dns->replacementRecord($actorId, $address)['record']['content'];
-                    if ($resolved === $oldIp) {
-                        throw new RuntimeException('A Node or Host still references the server.');
+                    if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && $address === $oldIp) {
+                        throw new RuntimeException('A direct Node or Host still references the server.');
                     }
                 }
                 $this->dns->assertNoIpReferences($actorId, $oldIp);
@@ -87,7 +94,8 @@ final readonly class InspectAdminArianetIpv4Dependencies
             return [
                 'cloudName' => $cloud['name'], 'oldIp' => $oldIp, 'newIp' => $newIp,
                 'nodeName' => 'ثبت نشده', 'nodeAddress' => null,
-                'hosts' => [], 'dns' => [], 'issues' => $issues,
+                'nodeResolution' => $resolution,
+                'hosts' => [], 'dns' => [], 'issues' => array_values(array_unique($issues)),
                 'ready' => $issues === [], 'standalone' => $issues === [],
                 'affectedHostCount' => 0, 'directHostCount' => 0,
                 'otherNodeHostCount' => 0, 'unassignedOtherCount' => 0,
@@ -101,6 +109,15 @@ final readonly class InspectAdminArianetIpv4Dependencies
         $allHosts = $this->hosts->replacementInventory($actorId);
         $nodeName = $node['name'];
         $nodeAddress = $node['address'];
+        $oldIpHostnames = [];
+        try {
+            if (! $this->dns->readEnabled()) {
+                throw new RuntimeException('Managed DNS inventory is unavailable.');
+            }
+            $oldIpHostnames = array_fill_keys($this->dns->hostnamesForIp($actorId, $oldIp), true);
+        } catch (Throwable) {
+            $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
+        }
         if ($node['disabled']) {
             $issues[] = 'نود مرتبط غیرفعال است.';
         }
@@ -161,15 +178,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 && ! isset($peerAddresses[strtolower($host['address'])])
                 && $host['profileUuid'] === $node['profileUuid']
                 && in_array($host['inboundUuid'], $node['inboundUuids'], true)
-                && filter_var($host['address'], FILTER_VALIDATE_IP) === false) {
-                try {
-                    $candidate = $this->dns->replacementRecord($actorId, $host['address']);
-                    if ($candidate['record']['content'] === $oldIp) {
-                        $possibleLegacy = $sameNodeDomain = true;
-                    }
-                } catch (Throwable) {
-                    $issues[] = 'مالکیت یکی از دامنه‌های بدون انتساب قابل تأیید نیست.';
-                }
+                && filter_var($host['address'], FILTER_VALIDATE_IP) === false
+                && isset($oldIpHostnames[strtolower($host['address'])])) {
+                $possibleLegacy = $sameNodeDomain = true;
             }
 
             if (! $assigned && ! $possibleLegacy) {
@@ -238,17 +249,12 @@ final readonly class InspectAdminArianetIpv4Dependencies
             if ($other['uuid'] === $uuid) {
                 continue;
             }
-            $peerIp = $other['address'];
-            if (filter_var($peerIp, FILTER_VALIDATE_IP) === false) {
-                try {
-                    $peerIp = $this->dns->replacementRecord($actorId, $peerIp)['record']['content'];
-                } catch (Throwable) {
-                    $issues[] = 'IP مدیریتی یکی از نودهای دیگر قابل تأیید نیست.';
-                }
-            }
+            $peerAddress = $other['address'];
+            $peerIp = filter_var($peerAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+                ? $peerAddress : null;
             if ($peerIp === $oldIp
-                || isset($addresses[strtolower($other['address'])])
-                || ($newIp !== null && $peerIp === $newIp)) {
+                || ($newIp !== null && $peerIp === $newIp)
+                || strtolower($peerAddress) === strtolower($nodeAddress)) {
                 $issues[] = 'یک نود دیگر از آدرس وابسته به این سرور استفاده می‌کند.';
             }
         }
@@ -275,6 +281,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
             'newIp' => $newIp,
             'nodeName' => $nodeName,
             'nodeAddress' => $nodeAddress,
+            'nodeResolution' => $cloud['nodeResolution'] ?? [],
             'nodeSnapshot' => $node,
             'hostInventory' => $allHosts,
             'peerInventory' => $allNodes,

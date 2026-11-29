@@ -103,8 +103,11 @@ final readonly class AdminArianetIpv4PreviewUi
             ['تعداد تعویض انجام‌شده', self::count($result['changeUsed'])],
             ['هزینه تعویض بعدی', self::fee($result)],
             ['نود مرتبط', $node === null
-                ? ($result['nodeUuid'] === null ? 'ثبت نشده' : 'اطلاعات نود در دسترس نیست')
+                ? ($result['nodeUuid'] === null
+                    ? (($result['nodeResolution']['state'] ?? null) === 'ambiguous' ? 'چند نود تطبیق دارند' : 'شناسایی نشد')
+                    : 'اطلاعات نود در دسترس نیست')
                 : $node['name']],
+            ['روش شناسایی نود', self::nodeResolution($result['nodeResolution']['state'] ?? 'unmatched')],
             ['آدرس مدیریت نود', $node['address'] ?? 'نامشخص'],
             ['تطبیق آدرس نود', self::nodeStatus($result['nodeState'])],
             ['DNS مدیریت نود', self::dnsStatus($dns['state'])],
@@ -136,6 +139,16 @@ final readonly class AdminArianetIpv4PreviewUi
         }
         if ($result['freeLeft'] === null || ($result['freeLeft'] === 0 && $result['feeRials'] === null)) {
             $warnings[] = 'سهمیه یا هزینه نیازمند بررسی مجدد است.';
+        }
+        if (($result['nodeResolution']['state'] ?? null) === 'ambiguous') {
+            $warnings[] = 'چند نود با IP یا دامنه فعلی تطبیق دارند؛ تا رفع ابهام تعویض IP مجاز نیست.';
+        }
+        if (($result['nodeResolution']['state'] ?? null) === 'unavailable'
+            || ($result['nodeResolution']['nodeInventoryAvailable'] ?? true) !== true) {
+            $warnings[] = 'موجودی نودها برای شناسایی خودکار در دسترس نیست.';
+        }
+        if (($result['nodeResolution']['mappingConflict'] ?? false) === true) {
+            $warnings[] = 'نود بر اساس IP و DNS زنده شناسایی شد، اما انتساب ثبت‌شده قبلی با آن متفاوت است.';
         }
         if (! $standalone && $result['nodeState'] !== 'ip_match'
             && ! ($result['nodeState'] === 'hostname' && $dns['state'] === 'match')) {
@@ -263,8 +276,21 @@ final readonly class AdminArianetIpv4PreviewUi
             'ip_match' => '✅ IP یکسان',
             'ip_mismatch' => '⚠️ IP متفاوت',
             'hostname' => '🌐 آدرس دامنه‌ای',
+            'ambiguous' => '⚠️ چند نود تطبیق دارند',
             'unlinked' => 'اتصال ثبت نشده',
             default => 'نیازمند بررسی',
+        };
+    }
+
+    private static function nodeResolution(string $state): string
+    {
+        return match ($state) {
+            'direct_ip' => 'تطبیق خودکار با IP',
+            'cloudflare_dns' => 'تطبیق خودکار با Cloudflare',
+            'saved_mapping' => 'انتساب ثبت‌شده قبلی',
+            'ambiguous' => 'چند تطبیق؛ نیازمند بررسی',
+            'unavailable' => 'موجودی در دسترس نیست',
+            default => 'تطبیق پیدا نشد',
         };
     }
 
