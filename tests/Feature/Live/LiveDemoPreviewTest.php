@@ -206,7 +206,7 @@ it('keeps Demo UI close to the real dashboard while exposing no operational call
         ->not->toContain('تمام اطلاعات این صفحه')
         ->not->toContain('هیچ کیف پول')
         ->and($report)->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />')
-        ->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')
+        ->and($dashboard)->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')
         ->toContain('dg-stat block w-full text-center text-2xl sm:text-3xl')
         ->and($metric)->toContain('min-h-28')
         ->toContain('rounded-[18px]')
