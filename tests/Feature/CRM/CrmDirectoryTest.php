@@ -991,6 +991,22 @@ it('ranks the same complete commercial cohort across filters and records missing
     $filtered = $directory->handle($root->id, 'resellers', crm01bFilters(['search' => 'Rank B', 'period' => 'today', 'sort' => 'performance_rank']))['rows'];
     expect($filtered->total())->toBe(1)
         ->and($filtered->items()[0]->performance['rank'])->toBe($rows[$b->id]['rank']);
+    foreach ([
+        ['field' => 'performance_tier', 'operator' => 'eq', 'value' => 'gold'],
+        ['field' => 'performance_rank', 'operator' => 'eq', 'value' => '1'],
+        ['field' => 'growth_percent', 'operator' => 'between', 'value' => '149', 'valueTo' => '151'],
+    ] as $condition) {
+        $criteria = crm01bFilters(['period' => 'today', 'advancedConditions' => [$condition]]);
+        $page = $directory->handle($root->id, 'resellers', $criteria)['rows'];
+        expect($page->total())->toBe(1)
+            ->and((int) $page->items()[0]->id)->toBe($a->id)
+            ->and($page->items()[0]->performance['rank'])->toBe(1);
+    }
+    $criteria = crm01bFilters(['advancedConditions' => [['field' => 'growth_percent', 'operator' => 'neq', 'value' => '0']]]);
+    expect($directory->handle($root->id, 'resellers', $criteria)['rows']->total())->toBe(1);
+    $criteria = crm01bFilters(['advancedConditions' => [['field' => 'performance_state', 'operator' => 'eq', 'value' => 'unknown']]]);
+    $page = $directory->handle($root->id, 'resellers', $criteria)['rows'];
+    expect($page->total())->toBe(1)->and((int) $page->items()[0]->id)->toBe($unknown->id);
     $profile = app(ReadCrmProfile::class)->handle($root->id, $a->id, true, crm01cFilters(['tab' => 'overview', 'period' => 'today']));
     expect($profile['performance']['row']['score'])->toBe($rows[$a->id]['score'])
         ->and($profile['performance']['row']['previousRank'])->toBe(1);
@@ -1073,7 +1089,7 @@ it('combines advanced filters within the direct account cohort and preserves bas
         ->and($reader->handle($root->id, 'customers', [...$filters, 'period' => 'yesterday'])['rows']->total())->toBe(0);
     expect($reader->handle($root->id, 'customers', crm01bFilters())['rows']->total())->toBe(3);
     expect(fn () => $reader->handle($empty->id, 'customers', $filters))->toThrow(AuthorizationException::class);
-    expect(fn () => $reader->handle($root->id, 'resellers', $filters))->toThrow(ValidationException::class);
+    expect(fn () => $reader->handle($root->id, 'contacts', $filters))->toThrow(ValidationException::class);
     Http::assertNothingSent();
 });
 
@@ -1140,7 +1156,7 @@ it('filters direct customers by local paid service evidence without claiming liv
         ->and($export['rows'][0]['id'])->toBe($empty->id);
 
     expect(fn () => $reader->handle($buyer->id, 'customers', $criteria))->toThrow(AuthorizationException::class);
-    expect(fn () => $reader->handle($root->id, 'resellers', $criteria))->toThrow(ValidationException::class);
+    expect(fn () => $reader->handle($root->id, 'contacts', $criteria))->toThrow(ValidationException::class);
     Http::assertNothingSent();
 });
 
@@ -1193,7 +1209,7 @@ it('distinguishes missing wallet and trial evidence from recorded values in adva
     $filters = crm01bFilters(['advancedConditions' => [['field' => 'wallet_known', 'operator' => 'eq', 'value' => '0']]]);
     expect((int) $reader->handle($root->id, 'customers', $filters)['rows']->items()[0]->id)->toBe($unknown->id);
     $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->assertSee('فیلتر پیشرفته')->assertSee('افزودن شرط');
-    $this->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertDontSee('افزودن شرط');
+    $this->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertSee('افزودن شرط');
     Http::assertNothingSent();
 });
 
@@ -1439,7 +1455,7 @@ it('saves applies updates and deletes customer presets through real Livewire req
     ]]], ['X-Livewire' => 'true'])->assertOk();
     expect($response->json('components.0.effects.html'))->toContain('فیلتر ذخیره‌شده حذف شد.');
     expect(DB::table('crm_saved_filters')->count())->toBe(0);
-    $this->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertDontSee('فیلترهای ذخیره‌شده');
+    $this->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertSee('فیلترهای ذخیره‌شده');
     Http::assertNothingSent();
 });
 
@@ -2146,4 +2162,123 @@ it('opens sales opportunity cards and applies their filters through Livewire wit
         ->and($state['opportunitiesOpen'])->toBeTrue();
     expect(DB::table('crm_saved_filters')->count())->toBe(0);
     Http::assertSentCount(1);
+});
+
+it('filters reseller financial, contact, service and date evidence without mixing account cohorts or historical categories', function (): void {
+    crmProviderCache();
+    config()->set('billing.topups_enabled', true);
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('reseller', ['created_at' => now()->subDays(20)]);
+    $unknown = crm01bUser('reseller');
+    $member = crm01bUser('member');
+    $staff = crm01bUser('reseller');
+    $staff->assignRole('admin');
+    $buyer->assignRole('member');
+    $this->travelTo(Carbon::parse('2026-11-20 12:00:00', 'Asia/Tehran')->utc());
+    $first = crm01bOrder($buyer, 'reseller', 100_000);
+    $this->travelTo(Carbon::parse('2026-11-27 12:00:00', 'Asia/Tehran')->utc());
+    $second = crm01bOrder($buyer, 'reseller', 300_000);
+    $legacy = crm01bOrder($unknown, null, 2_000_000);
+    crm01bOrder($buyer, 'direct', 900_000);
+    crm01bOrder($buyer, 'reseller', 500_000, 'pending_payment', false);
+    crm01bOrder($member, 'direct', 900_000);
+    crm01bOrder($staff, 'reseller', 900_000);
+    DB::table('sales_service_customer_labels')->insert([
+        ['sales_order_id' => $first, 'label' => 'First', 'phone' => '+989121111111'],
+        ['sales_order_id' => $second, 'label' => 'Second', 'phone' => '+989121111111'],
+    ]);
+    app(CreditVerifiedAdminBankTopup::class)->handle($root->id, $buyer->id, 100_000, 'CRMRESELLERFILTERWALLET', 'Fixture credit');
+    $remote = [
+        crmProviderFixture(101, $second, 'ACTIVE', now()->addHours(48)->utc()->toIso8601String()),
+        crmProviderFixture(102, $legacy, 'ACTIVE', now()->addHours(24)->utc()->toIso8601String()),
+    ];
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => $remote, 'total' => count($remote)]])]);
+    $reader = app(ReadCrmDirectory::class);
+    foreach ([
+        ['field' => 'orders', 'operator' => 'eq', 'value' => '2'],
+        ['field' => 'transactions', 'operator' => 'eq', 'value' => '2'],
+        ['field' => 'average_purchase', 'operator' => 'eq', 'value' => '20000'],
+        ['field' => 'revenue', 'operator' => 'between', 'value' => '39000', 'valueTo' => '41000'],
+        ['field' => 'purchased_gb', 'operator' => 'eq', 'value' => '40'],
+        ['field' => 'wallet', 'operator' => 'gt', 'value' => '0'],
+        ['field' => 'phones', 'operator' => 'eq', 'value' => '1'],
+        ['field' => 'purchased_phones', 'operator' => 'eq', 'value' => '1'],
+        ['field' => 'first_purchase', 'operator' => 'eq', 'value' => '2026-11-20'],
+        ['field' => 'last_purchase_days', 'operator' => 'eq', 'value' => '0'],
+        ['field' => 'registered_date', 'operator' => 'eq', 'value' => '2026-11-07'],
+        ['field' => 'sales_rank', 'operator' => 'eq', 'value' => '1'],
+        ['field' => 'service_count', 'operator' => 'eq', 'value' => '1'],
+    ] as $condition) {
+        $page = $reader->handle($root->id, 'resellers', crm01bFilters(['advancedConditions' => [$condition]]))['rows'];
+        expect($page->total())->toBe(1)->and((int) $page->items()[0]->id)->toBe($buyer->id);
+    }
+    Http::assertNothingSent();
+    $criteria = crm01bFilters(['advancedConditions' => [
+        ['field' => 'rw_days_left', 'operator' => 'lte', 'value' => '3'],
+        ['field' => 'wallet', 'operator' => 'gt', 'value' => '0'],
+    ]]);
+    $page = $reader->handle($root->id, 'resellers', $criteria)['rows'];
+    expect($page->total())->toBe(1)->and((int) $page->items()[0]->id)->toBe($buyer->id);
+    $criteria['advancedMode'] = 'or';
+    $page = $reader->handle($root->id, 'resellers', $criteria)['rows'];
+    expect($page->total())->toBe(1);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'resellers', $criteria, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect($export['rows'])->toHaveCount(1)->and($export['rows'][0]['id'])->toBe($buyer->id);
+    expect(fn () => $reader->handle($buyer->id, 'resellers', $criteria))->toThrow(AuthorizationException::class);
+    foreach ([
+        ['resellers', ['field' => 'trial', 'operator' => 'eq', 'value' => '1']],
+        ['customers', ['field' => 'performance_tier', 'operator' => 'eq', 'value' => 'gold']],
+        ['resellers', ['field' => 'performance_tier', 'operator' => 'gt', 'value' => 'gold']],
+        ['resellers', ['field' => 'growth_percent', 'operator' => 'gte', 'value' => '-101']],
+    ] as [$section, $invalid]) {
+        expect(fn () => $reader->handle($root->id, $section, crm01bFilters(['advancedConditions' => [$invalid]])))->toThrow(ValidationException::class);
+    }
+    Http::assertSentCount(1);
+});
+
+it('isolates reseller saved filters from legacy customer presets and preserves owner-wide limits', function (): void {
+    $root = crm01bUser('super-admin');
+    $manager = app(ManageCrmSavedFilters::class);
+    $criteria = crm01bFilters(['segment' => 'off', 'advancedMode' => 'and', 'advancedConditions' => [['field' => 'orders', 'operator' => 'gte', 'value' => '1']]]);
+    $customer = $manager->save($root->id, 'Customer preset', $criteria);
+    $resellerCriteria = [...$criteria, 'sort' => 'performance_rank', 'advancedConditions' => [['field' => 'performance_tier', 'operator' => 'eq', 'value' => 'gold']]];
+    $reseller = $manager->save($root->id, 'Reseller preset', $resellerCriteria, section: 'resellers');
+    expect($manager->list($root->id))->toBe([['id' => (string) $customer, 'name' => 'Customer preset']])
+        ->and($manager->list($root->id, 'resellers'))->toBe([['id' => (string) $reseller, 'name' => 'Reseller preset']])
+        ->and($manager->load($root->id, $reseller, 'resellers')['criteria']['advancedConditions'])->toBe($resellerCriteria['advancedConditions']);
+    expect(fn () => $manager->load($root->id, $reseller))->toThrow(ValidationException::class);
+    expect(fn () => $manager->load($root->id, $customer, 'resellers'))->toThrow(ValidationException::class);
+    expect(fn () => $manager->delete($root->id, $reseller))->toThrow(ValidationException::class);
+    expect(fn () => $manager->save($root->id, 'Wrong section', $criteria, $reseller))->toThrow(ValidationException::class);
+    expect(fn () => $manager->save($root->id, 'Customer preset', $resellerCriteria, section: 'resellers'))->toThrow(ValidationException::class);
+    $manager->delete($root->id, $reseller, 'resellers');
+    expect($manager->list($root->id, 'resellers'))->toBe([])
+        ->and($manager->list($root->id))->toHaveCount(1);
+});
+
+it('opens and saves reseller advanced filters through the existing Mary UI Livewire component', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('reseller');
+    crm01bUser('reseller');
+    crm01bUser('member');
+    crm01bOrder($buyer, 'reseller', 100_000);
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertSee('crm-advanced-drawer')->assertSee('فیلترهای ذخیره‌شده')->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+        'updates' => ['advancedFiltersOpen' => true],
+        'calls' => [['path' => '', 'method' => 'addAdvancedCondition', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('تعداد نتایج: ۱', 'رتبه عملکرد');
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['savedFilterName' => 'Reseller purchases'],
+        'calls' => [['path' => '', 'method' => 'createSavedFilter', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $presets = app(ManageCrmSavedFilters::class);
+    expect($presets->list($root->id))->toBe([])
+        ->and($presets->list($root->id, 'resellers'))->toHaveCount(1);
+    Http::assertNothingSent();
 });
