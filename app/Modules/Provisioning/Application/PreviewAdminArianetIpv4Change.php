@@ -159,16 +159,12 @@ final readonly class PreviewAdminArianetIpv4Change
                 } elseif ($selected['source'] === 'cloudflare_dns') {
                     $nodeState = 'hostname';
                     $record = $selected['record'];
-                    if (is_array($record)) {
-                        $dns = [
-                            'state' => $record['content'] === $ipv4 ? 'match' : 'mismatch',
-                            'name' => $record['name'],
-                            'ipv4' => $record['content'],
-                            'proxied' => $record['proxied'],
-                        ];
-                    } else {
-                        $nodeState = 'unavailable';
-                    }
+                    $dns = [
+                        'state' => $record['content'] === $ipv4 ? 'match' : 'mismatch',
+                        'name' => $record['name'],
+                        'ipv4' => $record['content'],
+                        'proxied' => $record['proxied'],
+                    ];
                 } elseif (filter_var($node['address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
                     $nodeState = $node['address'] === $ipv4 ? 'ip_match' : 'ip_mismatch';
                 } elseif (filter_var($node['address'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false) {
