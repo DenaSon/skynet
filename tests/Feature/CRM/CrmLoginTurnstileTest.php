@@ -43,7 +43,7 @@ function crmTurnstileRoot(string $email = 'turnstile-root@example.test'): User
 function crmTurnstileFailedLogins(string $email, int $count = 3): void
 {
     for ($attempt = 0; $attempt < $count; $attempt++) {
-        test()->post('https://crm.denagate.ir/login', [
+        $test->post('https://crm.denagate.ir/login', [
             'email' => $email,
             'password' => 'wrong-password',
         ])->assertSessionHasErrors('email');
@@ -69,7 +69,7 @@ it('shows Turnstile only after three failed CRM password attempts', function ():
 it('requires a server-verified Turnstile token after the CRM failure threshold', function (): void {
     $email = 'turnstile-required@example.test';
 
-    crmTurnstileFailedLogins($email);
+    crmTurnstileFailedLogins($this, $email);
 
     $this->post('https://crm.denagate.ir/login', [
         'email' => $email,
