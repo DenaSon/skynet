@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#F6F8FA">
+    <meta name="theme-color" content="#F5F5F7">
     <meta name="robots" content="noindex, nofollow">
     @if (config('denagate_live.performance_enabled') === true)
         <meta name="denagate-live-performance" content="enabled">
@@ -25,7 +25,7 @@
     </style>
     @livewireStyles
 </head>
-<body class="denagate-live min-h-dvh bg-[#F6F8FA] text-[#1B2935] antialiased">
+<body class="denagate-live min-h-dvh bg-[#F5F5F7] text-[#0B1220] antialiased">
     {{ $slot }}
     @livewireScriptConfig
 </body>

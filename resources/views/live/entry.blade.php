@@ -10,15 +10,15 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
-    <meta name="theme-color" content="#F6F8FA">
+    <meta name="theme-color" content="#F5F5F7">
     <link rel="preload" href="/fonts/vazirmatn-variable.woff2" as="font" type="font/woff2" crossorigin>
     <title>DenaGate | {{ $demo ? 'پیش‌نمایش نمایندگی' : 'پنل نمایندگی' }}</title>
     <meta name="referrer" content="no-referrer">
     <style>
         @font-face { font-family: Vazirmatn; src: url('/fonts/vazirmatn-variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
-        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 15px/1.9 Vazirmatn, system-ui, sans-serif; background: #F6F8FA; color: #1B2935; }
-        main { width: min(90vw, 440px); box-sizing: border-box; border: 1px solid #E7ECEF; border-radius: 28px; padding: 32px; background: #fff; text-align: center; box-shadow: 0 16px 48px rgba(14,34,44,.05); }
-        h1 { font-size: 24px; margin: 0 0 10px; } p { color: #687887; margin: 8px 0; }
+        body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 15px/1.9 Vazirmatn, system-ui, sans-serif; background: #F5F5F7; color: #0B1220; }
+        main { width: min(90vw, 440px); box-sizing: border-box; border: 1px solid #E2E5E9; border-radius: 22px; padding: 32px; background: #fff; text-align: center; box-shadow: 0 3px 12px rgba(11,18,32,.04); }
+        h1 { font-size: 24px; margin: 0 0 10px; } p { color: #64748B; margin: 8px 0; }
         .brand { display: flex; align-items: center; justify-content: center; gap: 10px; color: #087F73; font-weight: 800; letter-spacing: .2px; direction: ltr; }
         .brand img { display: block; width: 48px; height: 48px; border-radius: 14px; object-fit: contain; }
         .notice { padding: 12px; border-radius: 14px; margin-top: 20px; background: #EAF8F4; color: #087F73; }

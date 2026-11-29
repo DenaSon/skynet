@@ -83,7 +83,7 @@ it('uses a readable, locally licensed Persian light theme without disturbing Liv
         ->assertOk()
         ->assertSee('denagate-live')
         ->assertSee('/fonts/vazirmatn-variable.woff2')
-        ->assertSee('bg-[#F6F8FA]')
+        ->assertSee('bg-[#F5F5F7]')
         ->assertSee('دسترسی سریع پنل')
         ->assertDontSee('action="/logout"', false)
         ->assertDontSee('خروج امن')

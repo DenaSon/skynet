@@ -64,3 +64,23 @@ it('provides accessible form and navigation states without changing the existing
         ->and($entry)->toContain('id="telegram-login"')
         ->not->toContain('@vite(');
 });
+
+it('uses the premium light visual tokens consistently across the shell and standalone entry', function (): void {
+    $css = file_get_contents(resource_path('css/app.css'));
+    $layout = file_get_contents(resource_path('views/live/layout.blade.php'));
+    $shell = file_get_contents(resource_path('views/components/live/shell.blade.php'));
+    $entry = file_get_contents(resource_path('views/live/entry.blade.php'));
+
+    expect($css)->toContain('--color-dg-canvas: #f5f5f7')
+        ->toContain('--color-dg-ink: #0b1220')
+        ->toContain('--color-dg-muted: #64748b')
+        ->toContain('--color-dg-border: #e2e5e9')
+        ->toContain('border-radius: 1.375rem;')
+        ->toContain('box-shadow: 0 3px 12px rgb(11 18 32 / 4%);')
+        ->not->toContain('linear-gradient(')
+        ->and($layout)->toContain('name="theme-color" content="#F5F5F7"')
+        ->toContain('bg-[#F5F5F7] text-[#0B1220]')
+        ->and($shell)->toContain('bg-[#F5F5F7]')
+        ->and($entry)->toContain('name="theme-color" content="#F5F5F7"')
+        ->toContain('background: #F5F5F7; color: #0B1220;');
+});
