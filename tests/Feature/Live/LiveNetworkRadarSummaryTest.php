@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Livewire\Attributes\Json;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
@@ -132,20 +133,22 @@ it('returns the Radar summary as a non-rendering JSON action after the report se
         'checkedAt' => '۱۳:۳۰',
     ];
 
+    expect((new ReflectionMethod(Dashboard::class, 'getNetworkStatus'))->getAttributes(Json::class))->toHaveCount(1);
+    expect($component->instance()->getNetworkStatus())->toBe($expected);
+
     $component->call('getNetworkStatus')
-        ->assertReturned($expected)
+        ->assertRenderSkipped()
         ->assertSee('گزارش فروش')
         ->assertSee('وضعیت اینترنت ایران')
         ->assertDontSee('Cloudflare Radar')
         ->assertDontSee('AS197207')
         ->assertDontSee('MIN0_MAX')
         ->assertDontSee('safe-radar-test-token')
-        ->call('getNetworkStatus')
-        ->assertReturned($expected)
         ->call('selectReportDays', 7)
         ->assertSet('reportDays', 7)
         ->assertSee('گزارش فروش');
 
+    expect($component->instance()->getNetworkStatus())->toBe($expected);
     Http::assertSentCount(9);
     Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/traffic_anomalies')
         && str_contains($request->url(), 'asn=197207')
@@ -181,11 +184,11 @@ it('keeps incomplete provider failures neutral without breaking the sales report
         'checkedAt' => '۱۳:۳۰',
     ];
 
-    Livewire::test(Dashboard::class)
+    $component = Livewire::test(Dashboard::class)
         ->call('showSection', 'reports')
-        ->call('getNetworkStatus')
-        ->assertReturned($expected)
         ->assertSee('گزارش فروش');
+
+    expect($component->instance()->getNetworkStatus())->toBe($expected);
 
     Http::assertSentCount(9);
 });
