@@ -16,12 +16,14 @@ it('renders formatted Persian numbers without changing raw machine-facing values
 
 it('localizes text in Live and Demo but retains ASCII protocol and form values', function (): void {
     $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $report = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
     $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+    expect($report)->toContain('number_format(intdiv($report[\'revenueRials\'], 10))')
+        ->toContain('wire:click="selectReportDays({{ $days }})"');
+
     $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
 
     expect($dashboard)->toContain('PersianCalendar::number')
-        ->toContain('number_format(intdiv($report[\'revenueRials\'], 10))')
-        ->toContain('wire:click="selectReportDays({{ $days }})"')
         ->toContain('x-model.number="value"')
         ->toContain('x-on:click="$wire.chooseBuilderVolume(value)"')
         ->toContain('x-on:click="$wire.chooseBuilderDays(value)"')
