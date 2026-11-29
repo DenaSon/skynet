@@ -40,7 +40,7 @@ function crmTurnstileRoot(string $email = 'turnstile-root@example.test'): User
     return $user;
 }
 
-function crmTurnstileFailedLogins(Tests\\TestCase $test, string $email, int $count = 3): void
+function crmTurnstileFailedLogins(TestCase $test, string $email, int $count = 3): void
 {
     for ($attempt = 0; $attempt < $count; $attempt++) {
         $test->post('https://crm.denagate.ir/login', [
