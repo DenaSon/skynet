@@ -122,7 +122,7 @@ The opted-in dashboard adds only a diagnostic meta tag. Official Livewire 4 inte
 
 Regression tests exercise scope, redaction, query counter cleanup and opt-in browser hooks; CI does not establish actual production latency. Rollback by disabling the flag or reverting the isolated PR.
 
-## LIVE-PERF-01A — batch reseller service reads (2026-11-29; PR #644)
+## LIVE-PERF-01A — batch reseller service reads (2026-11-29; PR #645)
 
 The bounded Live reseller service directory now reads the selected owner-scoped sales_orders rows through one OrderReader::findMany() query instead of calling OrderReader::find() once per service. The batch is limited to 50 IDs, preserves the original newest-first page order, checks the active buyer through the existing Identity boundary, scopes every row to the same buyer, and fails closed if any requested order is missing or foreign. Existing linked paid/fulfilled service filtering, subscription-state mapping, keyset cursor and provider isolation remain unchanged. serviceCounts() now uses the same active-buyer check directly rather than fetching an unused one-row order page before its aggregate.
 
