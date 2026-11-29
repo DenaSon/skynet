@@ -1,5 +1,6 @@
 <x-live.shell :section="$section">
                 <p wire:loading.delay wire:target="showSection" role="status" class="mb-4 text-xs font-semibold text-[#087F73]">در حال باز کردن بخش…</p>
+                <div id="live-section-content">
                 @if ($readError)
                     <section class="rounded-[28px] border border-[#F0E0C9] bg-white p-7 shadow-sm" role="alert">
                         <h1 class="text-xl font-extrabold text-[#1B2935]">دریافت اطلاعات امکان‌پذیر نیست</h1>
@@ -1019,4 +1020,5 @@
                         </a>
                     </div>
                 @endif
+                </div>
 </x-live.shell>

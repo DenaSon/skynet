@@ -184,15 +184,17 @@ final class Dashboard extends Component
     public function showSection(string $section): void
     {
         if (in_array($section, self::SECTIONS, true)) {
+            $buyerId = $this->resellerId();
+
             if ($this->section !== $section) {
-                $this->resetPlanSelection();
+                $this->resetPlanSelection($buyerId);
                 $this->resetRecentOrdersPagination();
             }
             $this->section = $section;
             $this->serviceCursor = null;
             $this->serviceExpiry = null;
             $this->serviceExpiryError = null;
-            $this->resetServiceDetail();
+            $this->resetServiceDetail($buyerId);
         }
     }
 
@@ -241,7 +243,7 @@ final class Dashboard extends Component
             return;
         }
 
-        $this->resetServiceDetail();
+        $this->resetServiceDetail($buyerId);
         $this->serviceSearchTerm = $term;
         $this->serviceSearchInput = $term;
         $this->serviceCursor = null;
@@ -257,9 +259,8 @@ final class Dashboard extends Component
     }
 
     /** Same owner-scoped page for rendering and detail selection; no Provider GET. */
-    private function servicePage(): SubscriptionCursorPage
+    private function servicePage(int $buyerId): SubscriptionCursorPage
     {
-        $buyerId = $this->resellerId();
         $viewer = SubscriptionViewer::web();
         $cursor = $this->serviceCursor;
         if ($cursor !== null && ($cursor < 1 || $cursor > 999_999_999_999_999)) {
@@ -280,9 +281,9 @@ final class Dashboard extends Component
 
     public function nextServices(int $cursor): void
     {
-        $this->resellerId();
+        $buyerId = $this->resellerId();
         if ($cursor > 0 && $cursor <= 999_999_999_999_999) {
-            $this->resetServiceDetail();
+            $this->resetServiceDetail($buyerId);
             $this->serviceExpiry = null;
             $this->serviceExpiryError = null;
             $this->serviceCursor = $cursor;
@@ -291,8 +292,8 @@ final class Dashboard extends Component
 
     public function firstServices(): void
     {
-        $this->resellerId();
-        $this->resetServiceDetail();
+        $buyerId = $this->resellerId();
+        $this->resetServiceDetail($buyerId);
         $this->serviceCursor = null;
         $this->serviceExpiry = null;
         $this->serviceExpiryError = null;
@@ -301,7 +302,7 @@ final class Dashboard extends Component
     /** Explicit, page-bounded provider GET; never run during ordinary Livewire rendering. */
     public function checkServiceExpiries(): void
     {
-        $this->resellerId();
+        $buyerId = $this->resellerId();
         $this->serviceExpiry = null;
         $this->serviceExpiryError = null;
         if ($this->section !== 'services' || $this->selectedServiceOrderId !== null) {
@@ -309,7 +310,7 @@ final class Dashboard extends Component
         }
 
         try {
-            $page = $this->servicePage();
+            $page = $this->servicePage($buyerId);
             $result = app(ReadResellerServiceHealth::class)->handle(
                 SubscriptionViewer::web(), $this->serviceCursor, $page,
             );
@@ -361,16 +362,15 @@ final class Dashboard extends Component
     /** Only a subscription visible on the current owned service page may be selected. */
     public function openService(int $orderId): void
     {
-        $this->resellerId();
-        $this->resetServiceDetail();
+        $buyerId = $this->resellerId();
+        $this->resetServiceDetail($buyerId);
         if ($this->section !== 'services' || $orderId < 1) {
             $this->serviceDetailError = 'این سرویس در دسترس نیست.';
 
             return;
         }
 
-        $viewer = SubscriptionViewer::web();
-        $page = $this->servicePage();
+        $page = $this->servicePage($buyerId);
         $visible = false;
         foreach ($page->items as $service) {
             if ($service->orderId === $orderId) {
@@ -385,30 +385,26 @@ final class Dashboard extends Component
             return;
         }
 
-        try {
-            // Read-only owner verification; no Provider access on opening a detail.
-            app(GetMySubscription::class)->handle($viewer, $orderId);
-            $this->selectedServiceOrderId = $orderId;
-        } catch (ValidationException) {
-            $this->serviceDetailError = 'این سرویس در دسترس نیست.';
-        }
+        // The current page is already owner-scoped; the detail render performs
+        // the authoritative owner check before exposing any service information.
+        $this->selectedServiceOrderId = $orderId;
     }
 
     public function backToServices(): void
     {
-        $this->resellerId();
-        $this->resetServiceDetail();
+        $buyerId = $this->resellerId();
+        $this->resetServiceDetail($buyerId);
     }
 
     /** One owner-verified Provider GET per explicit request; no background polling. */
     public function refreshServiceUsage(): void
     {
-        $this->resellerId();
+        $buyerId = $this->resellerId();
         $this->serviceLiveUsage = null;
         $this->serviceReminderText = null;
         $this->serviceUsageCheckedAt = null;
         $this->serviceUsageError = null;
-        $this->forgetServiceStatusConfirmation($this->resellerId());
+        $this->forgetServiceStatusConfirmation($buyerId);
 
         if ($this->section !== 'services' || $this->selectedServiceOrderId === null) {
             $this->serviceUsageError = 'ابتدا سرویس خود را انتخاب کنید.';
@@ -866,10 +862,10 @@ final class Dashboard extends Component
         $this->renewalConfirmBalanceRials = null;
     }
 
-    private function resetServiceDetail(): void
+    private function resetServiceDetail(int $buyerId): void
     {
-        $this->forgetRenewalConfirmation($this->resellerId());
-        $this->forgetServiceStatusConfirmation($this->resellerId());
+        $this->forgetRenewalConfirmation($buyerId);
+        $this->forgetServiceStatusConfirmation($buyerId);
         $this->serviceStatusNotice = null;
         $this->renewalPreview = null;
         $this->renewalError = null;
@@ -926,7 +922,7 @@ final class Dashboard extends Component
     /** A read-only shortcut into the existing new-customer quote/checkout. */
     public function buySimilarService(): void
     {
-        $this->resellerId();
+        $buyerId = $this->resellerId();
         $this->serviceDetailError = null;
         if ($this->section !== 'services' || $this->selectedServiceOrderId === null) {
             return;
@@ -940,7 +936,7 @@ final class Dashboard extends Component
 
             return;
         }
-        $this->resetServiceDetail();
+        $this->resetServiceDetail($buyerId);
         $this->selectPlan($quote->planId);
         $this->daysInput = (string) $quote->durationDays;
         $this->gbInput = $quote->trafficGb === null ? '' : (string) $quote->trafficGb;
@@ -952,7 +948,7 @@ final class Dashboard extends Component
     public function selectPlan(int $planId): void
     {
         $userId = $this->resellerId();
-        $this->resetPlanSelection();
+        $this->resetPlanSelection($userId);
 
         if ($planId < 1) {
             $this->planUnavailable = true;
@@ -1165,7 +1161,7 @@ final class Dashboard extends Component
     public function openOrder(int $orderId): void
     {
         $buyerId = $this->resellerId();
-        $this->resetPlanSelection();
+        $this->resetPlanSelection($buyerId);
         $this->section = 'shop';
 
         try {
@@ -1321,13 +1317,13 @@ final class Dashboard extends Component
 
     public function backToPlans(): void
     {
-        $this->resellerId();
-        $this->resetPlanSelection();
+        $buyerId = $this->resellerId();
+        $this->resetPlanSelection($buyerId);
     }
 
-    private function resetPlanSelection(): void
+    private function resetPlanSelection(int $buyerId): void
     {
-        $this->forgetWalletConfirmation($this->resellerId());
+        $this->forgetWalletConfirmation($buyerId);
         $this->selectedPlanId = null;
         $this->daysInput = '';
         $this->gbInput = '';
@@ -1547,7 +1543,7 @@ final class Dashboard extends Component
                         $userId, [$detail->summary->orderId],
                     );
                 } elseif ($this->section === 'services') {
-                    $page = $this->servicePage();
+                    $page = $this->servicePage($userId);
                     $data['services'] = $page->items;
                     $data['nextServiceCursor'] = $page->nextBeforeOrderId;
                     $pageIds = array_map(static fn ($service): int => $service->orderId, $page->items);

@@ -35,6 +35,7 @@ it('keeps the mobile shell safe-area-aware in Telegram and ordinary browsers wit
         ->toContain('resources/js/live.js')
         ->and($shell)
         ->toContain('aria-label="دسترسی سریع پنل"')
+        ->toContain('data-loading:opacity-70')
         ->toContain('grid-cols-4')
         ->toContain('lg:hidden')
         ->toContain('min-h-14')
@@ -53,6 +54,7 @@ it('keeps the mobile shell safe-area-aware in Telegram and ordinary browsers wit
         ->toContain('font-variant-numeric: tabular-nums');
 
     expect($dashboard)->toContain('<x-live.shell :section="$section">')
+        ->toContain('id="live-section-content"')
         ->not->toContain('aria-label="دسترسی سریع پنل"');
 
     expect($shell)->not->toContain('BackButton.show(')

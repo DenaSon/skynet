@@ -146,7 +146,11 @@ it('provides one shared shell for real and demo views with identical navigation 
 
     $real = Blade::render('<x-live.shell section="overview"><p>نماینده واقعی</p></x-live.shell>');
     expect($real)->toContain("wire:click=\"showSection('overview')\"")
+        ->toContain("wire:target=\"showSection('overview')\"")
+        ->toContain('data-loading:opacity-70')
+        ->not->toContain('wire:target="showSection"')
         ->not->toContain("x-on:click=\"demoSection = 'overview'\"");
+    expect(substr_count($real, 'wire:target="showSection('))->toBe(8);
     expect($real)->toContain('نماینده واقعی')
         ->toContain('حساب نماینده')
         ->toContain('پنل اختصاصی نمایندگان')
