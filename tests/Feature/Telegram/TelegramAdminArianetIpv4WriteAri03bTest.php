@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
+use App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -540,7 +541,7 @@ it('retains the lock for a changed linked IPv4 discovered during review and bloc
     $state['post'] = 'uncertain';
     ari5Fake($state);
     $changes = app(ChangeAdminArianetIpv4::class);
-    $links = app(\App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks::class);
+    $links = app(ManageAdminArianetCloudLinks::class);
     $unlink = $links->preview($user->id, ARI5_SERVER, null);
     $prepared = $changes->prepare($user->id, ARI5_SERVER);
     $changes->apply($user->id, ARI5_SERVER, $prepared['token']);

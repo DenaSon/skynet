@@ -408,7 +408,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     foreach ([
         'begin:{id}:{page}', 'apply:{id}:{page}:{token}',
         'cancel:{id}:{page}:{token}', 'status:{id}:{page}',
-        'reconcile:{id}:{page}',
+        'reconcile:{id}:{page}', 'review:{id}:{page}',
+        'close:{id}:{page}:{token}',
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari5:'.$name;
     }
