@@ -7,6 +7,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
+use Tests\TestCase;
 
 uses(RefreshDatabase::class);
 
