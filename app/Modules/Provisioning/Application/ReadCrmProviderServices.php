@@ -166,7 +166,7 @@ final readonly class ReadCrmProviderServices
      * @param  list<array{field:string,operator:string,value:mixed,valueTo?:mixed}>  $conditions
      * @return array<int,list<int>>
      */
-    public function matchingBuyers(int $actorId, array $snapshot, array $conditions): array
+    public function matchingBuyers(int $actorId, array $snapshot, array $conditions, bool $resellerOnly = false): array
     {
         $this->access->handle($actorId);
         $matches = [];
@@ -176,7 +176,7 @@ final readonly class ReadCrmProviderServices
             }
         }
 
-        foreach ($this->local->providerBindings($actorId, array_keys($snapshot['services']))->get() as $binding) {
+        foreach ($this->local->providerBindings($actorId, array_keys($snapshot['services']), $resellerOnly)->get() as $binding) {
             $service = $snapshot['services'][(int) $binding->remote_user_id];
             $reference = 'sales-order:'.$binding->order_id;
             if ($binding->reference !== $reference
