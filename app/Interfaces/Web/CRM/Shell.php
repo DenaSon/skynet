@@ -66,6 +66,8 @@ final class Shell extends Component
 
     public bool $advancedFiltersOpen = false;
 
+    public bool $opportunitiesOpen = false;
+
     public bool $savedFiltersOpen = false;
 
     public string $savedFilterId = '';
@@ -155,7 +157,7 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen'], true)) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen'], true)) {
             $this->resetPage();
         }
     }
@@ -172,6 +174,17 @@ final class Shell extends Component
         $this->reset(['savedFilterId', 'savedFilterName', 'savedFilterMessage']);
         $this->resetErrorBag('savedFilter');
         $this->resetPage();
+    }
+
+    public function applyOpportunity(string $key): void
+    {
+        abort_unless($this->section === 'customers', 404);
+        $criteria = app(ReadCrmDirectory::class)->opportunityCriteria((int) Auth::guard('web')->id(), $key);
+        $this->resetFilters();
+        $this->status = 'active';
+        $this->period = $criteria['period'];
+        $this->purchase = $criteria['purchase'];
+        $this->advancedConditions = $criteria['advancedConditions'];
     }
 
     public function exportDirectory(string $format): ?StreamedResponse
@@ -361,7 +374,7 @@ final class Shell extends Component
             }
         }
         try {
-            $data = app(ReadCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters());
+            $data = app(ReadCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters(), $this->section === 'customers' && $this->opportunitiesOpen);
         } catch (ValidationException $exception) {
             return view('crm.shell', ['data' => null, 'readFailed' => false, 'providerReadFailed' => isset($exception->errors()['provider']), 'savedFilters' => $savedFilters]);
         } catch (QueryException) {
