@@ -30,6 +30,9 @@ it('renders six compact report cards in one grid and updates the selected report
     Livewire::test(Dashboard::class)
         ->call('showSection', 'reports')
         ->assertSee('گزارش فروش')
+        ->assertDontSee('وضعیت اینترنت ایران')
+        ->assertDontSee('اپراتورهای اینترنت')
+        ->assertDontSee('getNetworkStatus')
         ->assertSee('مجموع خرید و تمدید از دناگیت')
         ->assertSee('شاخص‌های فروش و حساب')
         ->assertSee('وضعیت فعلی حساب')
@@ -100,7 +103,13 @@ it('keeps all original report fields, price conversion and a single loading anno
         ->not->toContain('report-sales-metrics-title')
         ->not->toContain('report-account-metrics-title')
         ->not->toContain('sales_orders')
-        ->not->toContain('provisioning_operations');
+        ->not->toContain('provisioning_operations')
+        ->not->toContain('Radar')
+        ->not->toContain('radar')
+        ->not->toContain('getNetworkStatus')
+        ->not->toContain('x-intersect');
+
+    expect(method_exists(Dashboard::class, 'getNetworkStatus'))->toBeFalse();
 
     $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
     expect($metric)->toContain('min-h-28')

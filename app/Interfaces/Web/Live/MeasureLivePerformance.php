@@ -21,7 +21,6 @@ final class MeasureLivePerformance
 
     private const ACTIONS = [
         'showSection',
-        'getNetworkStatus',
         'selectReportDays',
         'searchServices',
         'clearServiceSearch',
