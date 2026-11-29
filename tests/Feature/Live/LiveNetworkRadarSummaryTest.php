@@ -71,7 +71,7 @@ function radarLiveOwner(): User
     return $owner;
 }
 
-it('shows two network cards after sales reporting, fetching Radar only from the lazy action', function (): void {
+it('returns the Radar summary as a non-rendering JSON action after the report section is opened', function (): void {
     $this->actingAs(radarLiveOwner());
     Http::fake(function (Request $request) {
         $url = $request->url();
@@ -97,19 +97,51 @@ it('shows two network cards after sales reporting, fetching Radar only from the 
         ->call('showSection', 'reports')
         ->assertSee('مجموع خرید و تمدید از دناگیت')
         ->assertSee('وضعیت اینترنت ایران')
-        ->assertSee('در حال دریافت اطلاعات شبکه')
+        ->assertSee('x-intersect.once')
+        ->assertSee('$wire.getNetworkStatus()')
         ->assertSee('گزارش فروش')
         ->assertSee('خریدهای جدید');
     Http::assertNothingSent();
 
-    $component->call('loadNetworkStatus')
-        ->assertSee('سالم')
-        ->assertSee('احتمال اختلال')
-        ->assertSee('اختلال شبکه')
+    $expected = [
+        'country' => [
+            'code' => 'healthy',
+            'label' => 'سالم',
+            'detail' => 'در داده‌های به‌روز بررسی‌شده، نشانه‌ای از اختلال ثبت نشده است.',
+        ],
+        'operators' => [
+            [
+                'name' => 'همراه اول',
+                'code' => 'suspected',
+                'label' => 'احتمال اختلال',
+                'detail' => 'نشانه‌ای از اختلال احتمالی در ۲۴ ساعت اخیر دیده شده است.',
+            ],
+            [
+                'name' => 'ایرانسل',
+                'code' => 'healthy',
+                'label' => 'سالم',
+                'detail' => 'در داده‌های به‌روز بررسی‌شده، نشانه‌ای از اختلال ثبت نشده است.',
+            ],
+            [
+                'name' => 'رایتل',
+                'code' => 'confirmed',
+                'label' => 'اختلال شبکه',
+                'detail' => 'در ۲۴ ساعت اخیر، گزارش اختلال در داده‌های پایش ثبت شده است.',
+            ],
+        ],
+        'checkedAt' => '۱۳:۳۰',
+    ];
+
+    $component->call('getNetworkStatus')
+        ->assertReturned($expected)
+        ->assertSee('گزارش فروش')
+        ->assertSee('وضعیت اینترنت ایران')
         ->assertDontSee('Cloudflare Radar')
         ->assertDontSee('AS197207')
         ->assertDontSee('MIN0_MAX')
         ->assertDontSee('safe-radar-test-token')
+        ->call('getNetworkStatus')
+        ->assertReturned($expected)
         ->call('selectReportDays', 7)
         ->assertSet('reportDays', 7)
         ->assertSee('گزارش فروش');
@@ -121,7 +153,7 @@ it('shows two network cards after sales reporting, fetching Radar only from the 
     expect(DB::table('billing_journals')->count())->toBe($initialJournalCount);
 });
 
-it('keeps incomplete provider failures neutral without breaking the sales report', function (): void {
+it('keeps incomplete provider failures neutral without breaking the sales report JSON response', function (): void {
     $this->actingAs(radarLiveOwner());
     Http::fake(function (Request $request) {
         if (str_contains($request->url(), '/annotations/outages')
@@ -134,12 +166,27 @@ it('keeps incomplete provider failures neutral without breaking the sales report
             : radarLiveTraffic('NONE'));
     });
 
+    $expectedUnknown = [
+        'code' => 'unknown',
+        'label' => 'اطلاعات کافی نیست',
+        'detail' => 'اطلاعات کافی برای ارزیابی وضعیت در دسترس نیست.',
+    ];
+    $expected = [
+        'country' => $expectedUnknown,
+        'operators' => [
+            ['name' => 'همراه اول', ...$expectedUnknown],
+            ['name' => 'ایرانسل', ...$expectedUnknown],
+            ['name' => 'رایتل', ...$expectedUnknown],
+        ],
+        'checkedAt' => '۱۳:۳۰',
+    ];
+
     Livewire::test(Dashboard::class)
         ->call('showSection', 'reports')
-        ->call('loadNetworkStatus')
-        ->assertSee('اطلاعات کافی نیست')
-        ->assertSee('گزارش فروش')
-        ->assertSee('اطلاعات کافی نیست');
+        ->call('getNetworkStatus')
+        ->assertReturned($expected)
+        ->assertSee('گزارش فروش');
+
     Http::assertSentCount(9);
 });
 
@@ -175,30 +222,31 @@ it('uses actual recent outage data for ISP status and ignores old or malformed a
         ->and($snapshot['operators'][2]['code'])->toBe('unknown');
 });
 
-it('denies a non-reseller even if the network action is invoked directly', function (): void {
+it('denies a non-reseller even if the JSON network action is invoked directly', function (): void {
     $owner = radarLiveOwner();
     $this->actingAs($owner);
     Http::fake();
 
     $session = Livewire::test(Dashboard::class)->call('showSection', 'reports');
     $owner->syncRoles(['member']);
-    $session->call('loadNetworkStatus')->assertForbidden();
+    $session->call('getNetworkStatus')->assertForbidden();
     Http::assertNothingSent();
 });
 
-it('does not reveal any Radar data when not on reports and rechecks on later report entry', function (): void {
+it('allows the Radar JSON action only while the report section is active', function (): void {
     $this->actingAs(radarLiveOwner());
-    Http::fake([
-        'https://api.cloudflare.com/*' => Http::response(radarLiveTraffic('NONE')),
-    ]);
+    Http::fake();
 
     Livewire::test(Dashboard::class)
-        ->call('loadNetworkStatus')
-        ->assertSet('networkStatusLoaded', false)
+        ->call('getNetworkStatus')
+        ->assertStatus(404);
+
+    Livewire::test(Dashboard::class)
         ->call('showSection', 'reports')
         ->assertSee('وضعیت اینترنت ایران')
         ->call('showSection', 'services')
         ->assertDontSee('وضعیت اینترنت ایران');
+
     Http::assertNothingSent();
 });
 
