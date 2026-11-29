@@ -122,9 +122,11 @@ final readonly class ManageCrmSavedFilters
     {
         $this->validateSection($section);
 
-        return $this->owned($actorId)->when($section === 'customers',
+        return $this->owned($actorId)->when(
+            $section === 'customers',
             static fn (Builder $query) => $query->whereNull('criteria->section'),
-            static fn (Builder $query) => $query->where('criteria->section', 'resellers'));
+            static fn (Builder $query) => $query->where('criteria->section', 'resellers'),
+        );
     }
 
     private function validateSection(string $section): void
