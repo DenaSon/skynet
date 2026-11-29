@@ -94,6 +94,7 @@ it('renders the isolated Mary UI shell for a trusted Super Admin', function (): 
     $this->actingAs($root, 'web')->withSession(crm01aSecondFactor($root))
         ->get('https://crm.denagate.ir/admin/crm')
         ->assertOk()
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
         ->assertSeeLivewire(Shell::class)
         ->assertSee('پنل مدیریت مشتریان')
         ->assertSee('حالت فقط مشاهده')
@@ -238,7 +239,9 @@ it('rechecks trusted access on real Livewire update requests after allowlist rev
     $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
     $payload = ['components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => []]]];
 
-    $this->postJson($url, $payload, ['X-Livewire' => 'true'])->assertOk();
+    $this->postJson($url, $payload, ['X-Livewire' => 'true'])
+        ->assertOk()
+        ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
 
     config()->set('super_admin.telegram_ids', ['997002', '997003']);
     $this->postJson($url, $payload, ['X-Livewire' => 'true'])->assertForbidden();
