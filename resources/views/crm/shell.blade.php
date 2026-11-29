@@ -31,6 +31,22 @@
             'rw_days_left' => 'روزهای باقی‌مانده اشتراک',
             'rw_remaining_mb' => 'حجم باقی‌مانده اشتراک (مگابایت)',
         ];
+        if ($section === 'resellers') {
+            $fields = array_diff_key($fields, array_flip(['telegram', 'trial', 'seen', 'last_seen', 'first_purchase_days', 'last_seen_days']));
+            $fields += [
+                'registered_date' => 'تاریخ عضویت حساب (میلادی)',
+                'last_purchase_days' => 'روزهای گذشته از آخرین خرید نمایندگی',
+                'phones' => 'تعداد شماره یکتای مشتریان در بازه',
+                'name_only' => 'تعداد رکورد نام بدون شماره در بازه',
+                'purchased_phones' => 'تعداد شماره دارای خرید معتبر در بازه',
+                'purchased_name_only' => 'تعداد رکورد نام بدون شماره دارای خرید در بازه',
+                'sales_rank' => 'رتبه فروش در بازه گزارش',
+                'performance_rank' => 'رتبه عملکرد (۳۰ روز کامل گذشته)',
+                'performance_tier' => 'سطح عملکرد',
+                'performance_state' => 'وضعیت ارزیابی عملکرد',
+                'growth_percent' => 'رشد خرید نمایندگی (درصد، ۳۰ روز کامل)',
+            ];
+        }
         $money = static fn ($rials) => \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
     @endphp
 
@@ -51,7 +67,7 @@
                 <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-sm font-semibold text-dg-navy">فیلترهای گزارش</h2>
                     <div class="flex flex-wrap items-center gap-2">
-                        @if ($section === 'customers')
+                        @if (in_array($section, ['customers', 'resellers'], true))
                             <x-button label="فیلتر پیشرفته" icon="o-adjustments-horizontal" wire:click="$set('advancedFiltersOpen', true)" class="btn-outline btn-sm" />
                             <x-button label="فیلترهای ذخیره‌شده" icon="o-bookmark" wire:click="$set('savedFiltersOpen', true)" class="btn-outline btn-sm" />
                         @endif
@@ -108,7 +124,7 @@
                         <x-select label="وضعیت سفارش" :options="$options(['all' => 'همه', 'pending_payment' => 'در انتظار پرداخت', 'paid' => 'پرداخت‌شده', 'fulfilled' => 'تکمیل‌شده', 'refunded' => 'برگشت‌خورده', 'cancelled' => 'لغوشده'])" wire:model.live="orderStatus" />
                     @endif
                 </div>
-                @if ($section === 'customers' && $conditionCount > 0)
+                @if (in_array($section, ['customers', 'resellers'], true) && $conditionCount > 0)
                     <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-base-300 pt-3">
                         <x-badge :value="\App\Support\PersianCalendar::number((string) $conditionCount).' شرط پیشرفته'" class="badge-soft badge-primary" />
                         <x-badge :value="$advancedMode === 'or' ? 'حداقل یک شرط' : 'همه شرط‌ها'" class="badge-ghost" />
@@ -123,7 +139,7 @@
                         @endif
                     </div>
                 @endif
-                @if ($section === 'customers' && $savedFilterMessage !== '')
+                @if (in_array($section, ['customers', 'resellers'], true) && $savedFilterMessage !== '')
                     <p class="mt-3 text-sm text-success" role="status">{{ $savedFilterMessage }}</p>
                 @endif
                 <div wire:loading.delay class="mt-3 text-sm text-base-content/60" role="status">در حال دریافت اطلاعات...</div>
@@ -159,7 +175,7 @@
             @endif
         </main>
     </div>
-    @if ($section === 'customers')
+    @if (in_array($section, ['customers', 'resellers'], true))
         <x-drawer wire:model="advancedFiltersOpen" id="crm-advanced-drawer" title="فیلتر پیشرفته" subtitle="تغییرات بلافاصله اعمال می‌شوند." separator with-close-button close-on-escape class="w-full max-w-xl">
             @include('crm.advanced-filters')
             <x-slot:actions>
