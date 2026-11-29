@@ -330,6 +330,7 @@ it('keeps financial examples isolated to the demo template and reuses network ic
         ->not->toContain('sales:report:30')
         ->not->toContain('wire:init')
         ->not->toContain('wire:click')
-        ->and($real)->toContain('wire:init="loadNetworkStatus"')
+        ->and($real)->toContain('x-intersect.once="load()"')
+        ->and($real)->toContain('$wire.getNetworkStatus()')
         ->and($indicator)->toContain("'healthy' => 'text-[#087F73]'");
 });
