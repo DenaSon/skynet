@@ -198,7 +198,7 @@ final readonly class ReadCrmDirectory
             'reseller' => ['nullable', 'integer', 'min:1'],
             'product' => ['nullable', 'string', 'max:80'],
             'orderStatus' => ['required', Rule::in(['all', 'pending_payment', 'paid', 'fulfilled', 'refunded', 'cancelled'])],
-            'sort' => ['required', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', 'phones', 'name_only', 'order_id', 'performance_rank'])],
+            'sort' => ['required', Rule::in(['id', 'name', 'created_at', 'is_active', 'transactions', 'revenue_rials', 'phones', 'name_only', 'order_id', 'performance_rank', ...($section === 'resellers' ? ['sales_rank'] : [])])],
             'direction' => ['required', Rule::in(['asc', 'desc'])],
             'page' => ['required', 'integer', 'min:1', 'max:100000'],
             'segment' => ['sometimes', 'string', Rule::in(['off', 'all', ...self::CUSTOMER_SEGMENTS])],
@@ -408,7 +408,7 @@ final readonly class ReadCrmDirectory
 
         $sorts = ['id' => 'accounts.id', 'name' => 'accounts.name', 'created_at' => 'accounts.created_at', 'is_active' => 'accounts.is_active', 'transactions' => 'transactions', 'revenue_rials' => 'revenue_rials'];
         if ($resellers) {
-            $sorts += ['phones' => 'phones', 'name_only' => 'name_only'];
+            $sorts += ['phones' => 'phones', 'name_only' => 'name_only', 'sales_rank' => 'accounts.sales_rank'];
         }
 
         // Lists and exports show current rank only; the profile retains the previous period.
