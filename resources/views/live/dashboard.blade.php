@@ -33,7 +33,9 @@
                     </section>
 
                     <h2 class="dg-heading mb-5 mt-8">نمای کلی</h2>
-                    @php($overviewReport = $this->report)
+                    @php
+                        $overviewReport = $this->report;
+                    @endphp
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-5">
                         <section class="dg-card p-5 md:p-7">
                             <p class="text-xs font-semibold text-[#536C76]">اعتبار قابل استفاده</p>

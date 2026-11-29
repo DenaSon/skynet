@@ -21,24 +21,6 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 
-it('temporarily reports compiled dashboard Blade control flow for diagnosis', function (): void {
-    $viewPath = resource_path('views/live/dashboard.blade.php');
-    $compiler = app('blade.compiler');
-    $compiled = $compiler->compileString(file_get_contents($viewPath));
-    $lines = explode(PHP_EOL, $compiled);
-    $controls = [];
-
-    foreach ($lines as $index => $line) {
-        if (preg_match('/\\b(if|elseif|else|endif)\\b/', $line) === 1) {
-            $controls[] = ($index + 1).': '.$line;
-        }
-    }
-
-    fwrite(STDERR, PHP_EOL.'COMPILED DASHBOARD CONTROL FLOW'.PHP_EOL.implode(PHP_EOL, $controls).PHP_EOL);
-
-    expect($controls)->not->toBeEmpty();
-});
-
 it('renders six compact report cards in one grid and updates the selected reporting window without writes', function (): void {
     $owner = User::factory()->create();
     $owner->assignRole('reseller');
@@ -130,7 +112,7 @@ it('keeps all original report fields inside the named Island partial and navigat
         ->not->toContain('x-intersect')
         ->not->toContain('showSection')
         ->toContain("@if (\$this->section === 'reports')")
-        ->toContain('@php($report = $this->report)');
+        ->toContain('$report = $this->report;');
 
     $includePosition = strpos($dashboard, "@include('live.partials.sales-report')");
     $footerPosition = strpos($dashboard, '@if ($salesBotUrl !== null', $includePosition);
