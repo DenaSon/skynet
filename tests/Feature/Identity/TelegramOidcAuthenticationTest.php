@@ -222,7 +222,7 @@ it('offers a recoverable CRM challenge without granting access before Telegram v
         ->assertSee('formtarget="_blank"', false)
         ->assertSee('ادامه با تلگرام')
         ->assertSee('باز کردن در زبانه جدید')
-        ->assertSee('setInterval(checkStatus, 2500)', false)
+        ->assertSee('setInterval(checkStatus, 3000)', false)
         ->assertDontSee('بررسی وضعیت ورود')
         ->assertDontSee('برای ورود به پنل مدیریت');
 
