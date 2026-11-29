@@ -134,6 +134,30 @@ it('shows only the owned service detail and local plan data without provider net
     Http::assertNothingSent();
 });
 
+it('avoids a redundant detail read after validating the visible owner-scoped service page', function (): void {
+    $owner = live4aReseller(964111);
+    $this->actingAs($owner)->withSession(['denagate_live.user_id' => $owner->id]);
+    $order = live4aService($owner);
+
+    $ownedOrderReads = 0;
+    DB::listen(static function ($query) use (&$ownedOrderReads): void {
+        $sql = strtolower(str_replace(['`', '"'], '', $query->sql));
+        if (preg_match('/from\s+sales_orders\s+where\s+buyer_user_id\s*=\s*\?\s+and\s+id\s*=\s*\?/i', $sql) === 1) {
+            $ownedOrderReads++;
+        }
+    });
+
+    Livewire::test(Dashboard::class)
+        ->call('showSection', 'services')
+        ->call('openService', $order)
+        ->assertSet('selectedServiceOrderId', $order)
+        ->assertSee('جزئیات سرویس');
+
+    // Two owner-scoped page summaries, the selected detail, and renewal eligibility.
+    expect($ownedOrderReads)->toBe(4);
+    Http::assertNothingSent();
+});
+
 it('prioritizes service status ahead of connection details without changing controls or making automatic provider requests', function (): void {
     $owner = live4aReseller(964110);
     $this->actingAs($owner)->withSession(['denagate_live.user_id' => $owner->id]);

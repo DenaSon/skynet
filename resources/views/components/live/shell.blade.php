@@ -30,13 +30,13 @@
                     x-on:click="demoSection = '{{ $key }}'"
                     x-bind:aria-current="demoSection === '{{ $key }}' ? 'page' : null"
                 @else
-                    wire:click="showSection('{{ $key }}')" wire:target="showSection" wire:loading.attr="disabled"
+                    wire:click="showSection('{{ $key }}')" wire:target="showSection('{{ $key }}')" wire:loading.attr="disabled"
                 @endif
                         @if ($demo)
                             x-bind:class="demoSection === '{{ $key }}' ? 'bg-[#E7F8F3] text-[#087F73]' : 'text-[#677987] hover:bg-[#F6F8FA] hover:text-[#1B2935]'"
                         @endif
                         @class([
-                            'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6]',
+                            'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6] data-loading:opacity-70',
                             'bg-[#E7F8F3] text-[#087F73]' => ! $demo && $section === $key,
                             'text-[#677987] hover:bg-[#F6F8FA] hover:text-[#1B2935]' => ! $demo && $section !== $key,
                         ])
@@ -91,13 +91,13 @@
                     x-on:click="demoSection = '{{ $key }}'"
                     x-bind:aria-current="demoSection === '{{ $key }}' ? 'page' : null"
                 @else
-                    wire:click="showSection('{{ $key }}')" wire:target="showSection" wire:loading.attr="disabled"
+                    wire:click="showSection('{{ $key }}')" wire:target="showSection('{{ $key }}')" wire:loading.attr="disabled"
                 @endif
                 @if ($demo)
                     x-bind:class="demoSection === '{{ $key }}' ? 'bg-[#EAF8F4] text-[#087F73]' : 'text-[#536C76]'"
                 @endif
                 @class([
-                    'mx-1 flex min-h-14 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#14B8A6]',
+                    'mx-1 flex min-h-14 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#14B8A6] data-loading:opacity-70',
                     'bg-[#EAF8F4] text-[#087F73]' => ! $demo && $section === $key,
                     'text-[#536C76]' => ! $demo && $section !== $key,
                 ])
