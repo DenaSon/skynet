@@ -6,34 +6,79 @@ namespace App\Modules\Identity\Presentation\Controllers;
 
 use App\Modules\Identity\Application\SuperAdminTrust;
 use App\Modules\Identity\Application\TelegramSecondFactor;
+use App\Modules\Identity\Application\VerifyTurnstileChallenge;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Identity\Infrastructure\Telegram\TelegramOidcClient;
 use App\Modules\Identity\Presentation\Requests\LoginRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 final class AuthenticatedSessionController
 {
+    private const CRM_LOGIN_FAILURE_SESSION_KEY = 'identity.crm_login_failure_key';
+
+    private const CRM_LOGIN_FAILURE_THRESHOLD = 3;
+
+    private const CRM_LOGIN_FAILURE_DECAY_SECONDS = 600;
+
+    private const TURNSTILE_ACTION = 'crm_login';
+
     public function __construct(
         private readonly SuperAdminTrust $superAdminTrust,
         private readonly TelegramOidcClient $telegramOidcClient,
         private readonly TelegramSecondFactor $telegramSecondFactor,
+        private readonly VerifyTurnstileChallenge $verifyTurnstileChallenge,
     ) {}
 
-    public function create(): View
+    public function create(Request $request): View
     {
-        return view('identity::login');
+        $showTurnstile = $this->isCrmHost($request) && $this->hasReachedTurnstileThreshold($request);
+
+        if ($showTurnstile && ! $this->verifyTurnstileChallenge->isConfiguredFor($request->getHost())) {
+            abort(503);
+        }
+
+        return view('identity::login', [
+            'showTurnstile' => $showTurnstile,
+            'turnstileSiteKey' => $showTurnstile ? config('services.turnstile.site_key') : null,
+        ]);
     }
 
     public function store(LoginRequest $request): RedirectResponse
     {
-        $isCrmHost = strcasecmp($request->getHost(), (string) config('denagate_crm.host')) === 0;
+        $isCrmHost = $this->isCrmHost($request);
 
         if ($isCrmHost && ! $this->telegramOidcClient->isConfigured()) {
             abort(503);
+        }
+
+        $failureKey = $isCrmHost
+            ? $this->crmLoginFailureKey($request, (string) $request->validated('email'))
+            : null;
+
+        $requiresTurnstile = $failureKey !== null
+            && RateLimiter::attempts($failureKey) >= self::CRM_LOGIN_FAILURE_THRESHOLD;
+
+        if ($requiresTurnstile) {
+            $request->session()->put(self::CRM_LOGIN_FAILURE_SESSION_KEY, $failureKey);
+
+            if (! $this->verifyTurnstileChallenge->isConfiguredFor($request->getHost())) {
+                abort(503);
+            }
+
+            if (! $this->verifyTurnstileChallenge->handle(
+                $request->validated('cf-turnstile-response'),
+                self::TURNSTILE_ACTION,
+                $request->getHost(),
+            )) {
+                throw ValidationException::withMessages([
+                    'cf-turnstile-response' => 'تأیید امنیتی ناموفق بود. دوباره تلاش کنید.',
+                ]);
+            }
         }
 
         if (Auth::guard('web')->attempt([
@@ -41,9 +86,19 @@ final class AuthenticatedSessionController
             'password' => $request->validated('password'),
             'is_active' => true,
         ]) === false) {
+            if ($failureKey !== null) {
+                RateLimiter::hit($failureKey, self::CRM_LOGIN_FAILURE_DECAY_SECONDS);
+                $request->session()->put(self::CRM_LOGIN_FAILURE_SESSION_KEY, $failureKey);
+            }
+
             throw ValidationException::withMessages([
                 'email' => 'These credentials do not match an active account.',
             ]);
+        }
+
+        if ($failureKey !== null) {
+            RateLimiter::clear($failureKey);
+            $request->session()->forget(self::CRM_LOGIN_FAILURE_SESSION_KEY);
         }
 
         if ($isCrmHost) {
@@ -84,6 +139,27 @@ final class AuthenticatedSessionController
         $request->session()->regenerateToken();
 
         return redirect()->route('login');
+    }
+
+    private function isCrmHost(Request $request): bool
+    {
+        return strcasecmp($request->getHost(), (string) config('denagate_crm.host')) === 0;
+    }
+
+    private function hasReachedTurnstileThreshold(Request $request): bool
+    {
+        $failureKey = $request->session()->get(self::CRM_LOGIN_FAILURE_SESSION_KEY);
+
+        return is_string($failureKey)
+            && RateLimiter::attempts($failureKey) >= self::CRM_LOGIN_FAILURE_THRESHOLD;
+    }
+
+    private function crmLoginFailureKey(Request $request, string $email): string
+    {
+        return 'identity:crm-login-failed:'.hash(
+            'sha256',
+            mb_strtolower(trim($email)).'|'.(string) $request->ip(),
+        );
     }
 
     private function invalidateLogin(Request $request): void

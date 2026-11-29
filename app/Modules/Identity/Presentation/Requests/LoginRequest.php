@@ -20,6 +20,7 @@ final class LoginRequest extends FormRequest
         return [
             'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string'],
+            'cf-turnstile-response' => ['nullable', 'string', 'max:2048'],
         ];
     }
 

@@ -20,6 +20,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias(['identity.active' => EnsureActiveUser::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash('cf-turnstile-response');
+
         $exceptions->respond(function (Response $response): Response {
             $request = request();
             $status = $response->getStatusCode();
