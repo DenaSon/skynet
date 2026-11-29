@@ -53,8 +53,8 @@ final readonly class PreviewAdminArianetIpv4Change
     }
 
     /**
-     * Prefer a unique live endpoint match. A previous local mapping is only a
-     * tie-breaker when multiple live matches exist, never a prerequisite.
+     * Prefer a unique live endpoint match. A previous local mapping may
+     * break a tie or remain visible for diagnostics, but never authorizes a write.
      *
      * @return array{
      *   nodeUuid:string|null,
