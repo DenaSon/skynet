@@ -31,7 +31,6 @@ it('provides specific progress feedback for expensive and sensitive actions', fu
     $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
         .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
 
-
     foreach ([
         'selectPlan' => 'در حال انتخاب…',
         'previewQuote' => 'در حال محاسبه…',
@@ -59,9 +58,7 @@ it('provides specific progress feedback for expensive and sensitive actions', fu
 });
 
 it('shows exact order and service context before risky confirmations and preserves field help', function (): void {
-    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
-        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
-
+    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'));
 
     expect($blade)
         ->toContain('برای سفارش #{{ \\App\\Support\\PersianCalendar::number')
@@ -77,9 +74,7 @@ it('shows exact order and service context before risky confirmations and preserv
 });
 
 it('reports failed connection copying without disclosing credentials outside the existing reveal gate', function (): void {
-    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'))
-        .file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
-
+    $blade = file_get_contents(resource_path('views/live/dashboard.blade.php'));
 
     expect($blade)
         ->toContain('x-data="{ copied: false, copyError: false, copying: false }"')
