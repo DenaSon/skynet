@@ -79,7 +79,8 @@ final readonly class LiveAuthController
         $request->session()->put('denagate_live.user_id', $actor->userId);
         Log::info('denagate_live.login_accepted');
 
-        return redirect()->route('denagate-live.dashboard');
+        // Use an explicit POST/Redirect/GET response for embedded Android WebViews.
+        return redirect()->route('denagate-live.dashboard', [], 303);
     }
 
     public function dashboard(): View

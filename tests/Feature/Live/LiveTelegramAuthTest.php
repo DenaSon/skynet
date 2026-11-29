@@ -69,7 +69,8 @@ it('accepts a signed Sales Mini App identity and creates a reseller-only session
     $this->get('https://live.denagate.ir/dashboard')->assertRedirect();
 
     $this->post('https://live.denagate.ir/auth/telegram', ['init_data' => liveSignedData(445566)])
-        ->assertRedirect();
+        ->assertStatus(303)
+        ->assertRedirect('https://live.denagate.ir/dashboard');
     $this->assertAuthenticatedAs($user, 'web');
 
     $this->get('https://live.denagate.ir/dashboard')->assertOk()->assertSee($user->name);
@@ -164,6 +165,7 @@ it('keeps HTTPS login and server logout while hiding the logout form from the da
     $user = liveReseller(787878);
 
     $this->post('http://live.denagate.ir/auth/telegram', ['init_data' => liveSignedData(787878)])
+        ->assertStatus(303)
         ->assertRedirect('https://live.denagate.ir/dashboard');
 
     $this->get('http://live.denagate.ir/dashboard')
