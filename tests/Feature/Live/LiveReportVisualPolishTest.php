@@ -21,6 +21,26 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 
+it('temporarily reports compiled dashboard Blade control flow for diagnosis', function (): void {
+    $viewPath = resource_path('views/live/dashboard.blade.php');
+    $compiler = app('blade.compiler');
+    $compiler->compile($viewPath);
+
+    $compiledPath = $compiler->getCompiledPath($viewPath);
+    $lines = file($compiledPath, FILE_IGNORE_NEW_LINES);
+    $controls = [];
+
+    foreach ($lines as $index => $line) {
+        if (preg_match('/<\\?php\\s*(if|elseif|else|endif)\\b/', $line) === 1) {
+            $controls[] = ($index + 1).': '.$line;
+        }
+    }
+
+    fwrite(STDERR, "\\nCOMPILED DASHBOARD CONTROL FLOW\\n".implode("\\n", $controls)."\\n");
+
+    expect($controls)->not->toBeEmpty();
+});
+
 it('renders six compact report cards in one grid and updates the selected reporting window without writes', function (): void {
     $owner = User::factory()->create();
     $owner->assignRole('reseller');
