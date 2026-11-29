@@ -2,6 +2,7 @@
 
 use App\Interfaces\Telegram\Processing\ClaimState;
 use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
+use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
 use App\Interfaces\Telegram\Processing\TelegramUpdateReceipts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -159,4 +160,47 @@ it('classifies bank-list callback errors without logging raw Telegram API text',
             && $context['callback_area'] === 'bank_list'
             && ! array_key_exists('message', $context)),
     );
+});
+
+
+it('keeps Admin and Sales webhooks available on the technical host when its login page is hidden', function (): void {
+    $admin = new class implements ProcessTelegramUpdate
+    {
+        public int $handled = 0;
+
+        public function handle(): void
+        {
+            $this->handled++;
+        }
+    };
+    $sales = new class implements ProcessSalesTelegramUpdate
+    {
+        public int $handled = 0;
+
+        public function handle(): void
+        {
+            $this->handled++;
+        }
+    };
+
+    $this->app->instance(ProcessTelegramUpdate::class, $admin);
+    $this->app->instance(ProcessSalesTelegramUpdate::class, $sales);
+
+    config()->set('nutgram.token', '123:admin-bot');
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.token', '321:sales-bot');
+    config()->set('telegram.sales.webhook_secret', 'sales_secret-telegram');
+
+    $this->get('https://xdeploy.ir/login')->assertNotFound();
+
+    $this->postJson('https://xdeploy.ir/api/telegram/webhook', ['update_id' => 201], [
+        'X-Telegram-Bot-Api-Secret-Token' => 'test_secret-telegram',
+    ])->assertNoContent();
+
+    $this->postJson('https://xdeploy.ir/api/telegram/sales/webhook', ['update_id' => 202], [
+        'X-Telegram-Bot-Api-Secret-Token' => 'sales_secret-telegram',
+    ])->assertNoContent();
+
+    expect($admin->handled)->toBe(1)
+        ->and($sales->handled)->toBe(1);
 });
