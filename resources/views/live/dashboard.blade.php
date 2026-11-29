@@ -948,7 +948,7 @@
                                         <button
                                             x-show="failed"
                                             style="display: none"
-                                            type="button
+                                            type="button"
                                             x-on:click="load()"
                                             class="mt-3 min-h-10 rounded-xl border border-[#D6E1E5] px-3 text-xs font-semibold text-[#087F73]"
                                         >تلاش مجدد</button>

@@ -102,7 +102,10 @@ it('returns the Radar summary as a non-rendering JSON action after the report se
         ->assertSee('وضعیت اینترنت ایران')
         ->assertSee('x-intersect.once')
         ->assertSee('$wire.getNetworkStatus()')
-        ->assertSee('گزارش فروش')
+        ->assertSee('گزارش فروش');
+    expect($component->html())->toMatch('/<button\\b(?=[^>]*x-show="failed")(?=[^>]*type="button")(?=[^>]*x-on:click="load\\(\\)")/s');
+
+    $component
         ->assertSee('خریدهای جدید');
     Http::assertNothingSent();
 
