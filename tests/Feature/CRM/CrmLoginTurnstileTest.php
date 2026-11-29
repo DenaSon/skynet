@@ -149,6 +149,38 @@ it('fails closed when Turnstile is not configured after the CRM failure threshol
     $this->get('https://crm.denagate.ir/login')->assertStatus(503);
 });
 
+it('never flashes the Turnstile response into old input', function (): void {
+    $this->post('https://crm.denagate.ir/login', [
+        'email' => 'invalid-email',
+        'password' => 'wrong-password',
+        'cf-turnstile-response' => 'unvalidated-token',
+    ])->assertSessionHasErrors('email')
+        ->assertSessionMissing('_old_input.cf-turnstile-response');
+
+    $email = 'turnstile-no-flash@example.test';
+    crmTurnstileFailedLogins($this, $email);
+
+    Http::fake([
+        'https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::sequence()
+            ->push(['success' => true, 'action' => 'crm_login', 'hostname' => 'crm.denagate.ir'])
+            ->push(['success' => false]),
+    ]);
+
+    $this->post('https://crm.denagate.ir/login', [
+        'email' => $email,
+        'password' => 'wrong-password',
+        'cf-turnstile-response' => 'verified-but-password-wrong',
+    ])->assertSessionHasErrors('email')
+        ->assertSessionMissing('_old_input.cf-turnstile-response');
+
+    $this->post('https://crm.denagate.ir/login', [
+        'email' => $email,
+        'password' => 'wrong-password',
+        'cf-turnstile-response' => 'invalid-turnstile-token',
+    ])->assertSessionHasErrors('cf-turnstile-response')
+        ->assertSessionMissing('_old_input.cf-turnstile-response');
+});
+
 it('keeps the shared non-CRM password login independent from Turnstile', function (): void {
     $user = User::factory()->create([
         'email' => 'ordinary-login@example.test',
