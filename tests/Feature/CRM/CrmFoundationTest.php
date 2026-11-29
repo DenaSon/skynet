@@ -275,3 +275,33 @@ it('rejects a forged CRM Livewire snapshot', function (): void {
         'components' => [['snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR), 'updates' => [], 'calls' => []]],
     ], ['X-Livewire' => 'true'])->assertStatus(419);
 });
+
+it('prevents indexing of every CRM response without affecting other hosts', function (): void {
+    $robotsHeader = 'noindex, nofollow, noarchive, nosnippet';
+
+    $this->get('https://crm.denagate.ir/login')
+        ->assertOk()
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://crm.denagate.ir/auth/telegram')
+        ->assertRedirect('https://crm.denagate.ir/login')
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://crm.denagate.ir/route-that-does-not-exist')
+        ->assertNotFound()
+        ->assertHeader('X-Robots-Tag', $robotsHeader);
+
+    $this->get('https://example.test/')
+        ->assertOk()
+        ->assertHeaderMissing('X-Robots-Tag');
+
+    config()->set('denagate_live.enabled', true);
+
+    $this->get('https://live.denagate.ir/')
+        ->assertOk()
+        ->assertHeaderMissing('X-Robots-Tag');
+
+    $layout = file_get_contents(resource_path('views/layouts/crm.blade.php')) ?: '';
+
+    expect($layout)->toContain('<meta name="robots" content="noindex, nofollow">');
+});
