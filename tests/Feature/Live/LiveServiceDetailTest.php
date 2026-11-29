@@ -153,7 +153,8 @@ it('avoids a redundant detail read after validating the visible owner-scoped ser
         ->assertSet('selectedServiceOrderId', $order)
         ->assertSee('جزئیات سرویس');
 
-    expect($ownedOrderReads)->toBe(3);
+    // Two owner-scoped page summaries, the selected detail, and renewal eligibility.
+    expect($ownedOrderReads)->toBe(4);
     Http::assertNothingSent();
 });
 
