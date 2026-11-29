@@ -6,6 +6,7 @@ namespace App\Interfaces\Web\Live;
 
 use App\Interfaces\Telegram\Support\SubscriptionQrPng;
 use App\Modules\Billing\Application\ViewWallet;
+use App\Modules\Billing\Application\WalletSnapshot;
 use App\Modules\Identity\Application\ResolveSalesBuyer;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Provisioning\Application\GetMySubscription;
@@ -1436,21 +1437,59 @@ final class Dashboard extends Component
         }
     }
 
-    public function render(): View
+    /**
+     * Read the current reseller's wallet only when the credit Island renders.
+     *
+     * @return array{wallet:WalletSnapshot,topupBotUrl:?string}|null
+     */
+    #[Computed]
+    public function credit(): ?array
     {
-        $userId = $this->resellerId();
+        $buyerId = $this->resellerId();
+        if ($this->section !== 'credit') {
+            return null;
+        }
 
+        try {
+            return [
+                'wallet' => app(ViewWallet::class)->handle($buyerId),
+                'topupBotUrl' => $this->topupBotUrl($this->salesBotUrl()),
+            ];
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            self::logSafeFailure('credit_read', $exception);
+
+            return null;
+        }
+    }
+
+    private function salesBotUrl(): ?string
+    {
         // Resolve the existing Sales Bot's configured public username only.
         // A malformed/missing value must never become a dynamic external link.
         $configuredBot = config('telegram.sales.bot_username');
         $botUsername = is_string($configuredBot) ? ltrim(trim($configuredBot), '@') : '';
-        $salesBotUrl = config('telegram.sales.enabled') === true
+
+        return config('telegram.sales.enabled') === true
             && preg_match('/\\A[A-Za-z][A-Za-z0-9_]{4,31}\\z/D', $botUsername) === 1
                 ? 'https://t.me/'.$botUsername
                 : null;
-        $topupBotUrl = $salesBotUrl !== null && config('billing.topups_enabled') === true
+    }
+
+    private function topupBotUrl(?string $salesBotUrl): ?string
+    {
+        return $salesBotUrl !== null && config('billing.topups_enabled') === true
             ? $salesBotUrl.'?start=live_topup'
             : null;
+    }
+
+    public function render(): View
+    {
+        $userId = $this->resellerId();
+
+        $salesBotUrl = $this->salesBotUrl();
+        $topupBotUrl = $this->topupBotUrl($salesBotUrl);
 
         $data = [
             'name' => Auth::user()->name,
@@ -1548,7 +1587,7 @@ final class Dashboard extends Component
                 }
             }
 
-            if ($this->section === 'overview' || $this->section === 'credit') {
+            if ($this->section === 'overview') {
                 $data['wallet'] = app(ViewWallet::class)->handle($userId);
             }
 
