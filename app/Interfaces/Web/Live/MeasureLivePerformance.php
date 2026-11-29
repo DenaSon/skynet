@@ -105,7 +105,7 @@ final class MeasureLivePerformance
                 'server_ms' => $duration,
                 'db_queries' => $counter['count'],
                 'db_ms' => round($counter['ms'], 2),
-                'request_bytes' => is_string($incoming) ? strlen($incoming) : null,
+                'request_bytes' => strlen($incoming),
                 'response_bytes' => is_string($outgoing) ? strlen($outgoing) : null,
             ]);
 
@@ -125,7 +125,7 @@ final class MeasureLivePerformance
         }
 
         $request = app('request');
-        if (! $request instanceof Request || ! $request->attributes->has(self::COUNTER)) {
+        if (! $request->attributes->has(self::COUNTER)) {
             return;
         }
 
