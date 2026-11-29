@@ -1,6 +1,6 @@
 ## Node management IPv4 — phases 1–3 and ARI automatic discovery (2026-11-30)
 
-Operator-approved target: new Remnawave Node management addresses must be direct public unicast IPv4; user-facing Host domains remain independent. **All three Node registration phases are approved:** enforce the address at manual and installer-backed registration; reject duplicate literal management IPv4 across ports; preserve legacy domain-based Nodes in reads and existing actions. Registration and NW-05 replacement do not resolve legacy aliases or automatically convert them. Preserve identities, existing gates and GET-only recovery.
+Operator-approved target: new Remnawave Node management addresses must be direct public unicast IPv4; user-facing Host domains remain independent. **All three Node registration phases are approved:** enforce the address at manual and installer-backed registration; reject duplicate literal management IPv4 across ports; preserve legacy domain-based Nodes in reads and existing actions. Registration and NW-05 replacement do not resolve legacy aliases or automatically convert them. Preserve identities, existing gates and GET-only recovery. Invalidate pre-release confirmations; already-started legacy checkpoints retain their original approved policy without any new write.
 
 ARI-03 new operations discover the target Node from fresh provider data; a prior local Cloud↔Node link is optional. Match a unique direct Node IPv4 to the Cloud server IPv4, or a Node hostname to exactly one editable, allowlisted Cloudflare A record pointing to that IPv4. A previous local mapping may break a tie only when it is one of multiple live matches. Zero matches may be considered standalone only after direct-IP inventory and every managed Cloudflare zone prove no old-IP reference. Multiple matches, incomplete inventory, ambiguous DNS, shared ownership and unverified managed references block. Do not resolve every unrelated external hostname individually; inspect exact selected-Node Host membership/endpoints and use the bounded managed-DNS reverse lookup to detect shared old/new IP references.
 
@@ -9,13 +9,10 @@ Phase 3: ARI-03 accepts a verified direct IPv4 or legacy managed hostname, requi
 ## Historical ARI-03 v1 behavior — domain-first (2026-11-23; superseded by approved phases 1–3 above)
 
 The original ARI-03 v1 flow treated Remnawave Node and Host endpoints as predefined Cloudflare-managed hostnames and did not update Node management addresses. This historical rule no longer governs new ARI-03 v2 plans. Follow the approved phase-3 contract above and [docs/050](docs/050-ARIANET-CLOUD-ROADMAP.md#ari-03--management-ipv4-phase-3-2026-11-27). The original v1 journals remain DNS-only and must never be expanded or replayed as Node writes. Cloud VPS purchasing and NW-05 replacement remain separate scopes. Source CI, merge/deploy, live provider writes and client traffic acceptance are separate evidence gates.
+
 ## CRM-02A — behavior evidence (2026-11-27)
 
 Approved scope: [docs/053-CRM-02A-BEHAVIOR.md](docs/053-CRM-02A-BEHAVIOR.md). Count only distinct successfully processed, linked active commercial private Sales Bot message/callback updates after instrumentation; never store message bodies, callback payloads, chat IDs or phone numbers in analytics. Historical lifetime counts remain unknown. Keep existing webhook and contact behavior, canonical settlements and trial activation evidence; no campaign, export, filter builder, Provider calls or new dependency. Code-first deploy must work before the single additive migration; do not roll back recorded evidence destructively. CRM remains root-only, Mary UI first and Livewire 4 native. Future phases require separate approval.
-
-## Historical ARI-03 v1 behavior — domain-first (2026-11-23; superseded by approved phases 1–3 above)
-
-The original ARI-03 v1 flow treated Remnawave Node and Host endpoints as predefined Cloudflare-managed hostnames and did not update Node management addresses. This historical rule no longer governs new ARI-03 v2 plans. Follow the approved phase-3 contract at the top of this file and [docs/050](docs/050-ARIANET-CLOUD-ROADMAP.md#ari-03--management-ipv4-phase-3-2026-11-27). The original v1 journals remain DNS-only and must never be expanded or replayed as Node writes. Cloud VPS purchasing and NW-05 replacement remain separate scopes. Source CI, merge/deploy, live provider writes and client traffic acceptance are separate evidence gates.
 
 ## CRM-01 — root-only read-only Admin CRM (2026-11-27)
 
