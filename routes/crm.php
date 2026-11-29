@@ -17,6 +17,8 @@ Route::domain((string) config('denagate_crm.host'))
         Route::middleware(['auth', 'identity.active'])->group(function (): void {
             Route::get('/auth/telegram', [TelegramAuthenticationController::class, 'challenge'])
                 ->name('telegram.challenge');
+            Route::get('/auth/telegram/status', [TelegramAuthenticationController::class, 'status'])
+                ->name('telegram.status');
             Route::post('/auth/telegram', [TelegramAuthenticationController::class, 'start'])
                 ->middleware('throttle:identity-telegram-oidc')
                 ->name('telegram.start');
