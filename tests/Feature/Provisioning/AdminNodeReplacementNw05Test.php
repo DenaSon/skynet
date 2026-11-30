@@ -10,6 +10,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
+use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
@@ -440,6 +442,80 @@ it('moves associated A records and converts the legacy Node address to IPv4 with
     Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET'
         && str_contains($request->url(), 'rw.nw05.test/api/hosts'));
 });
+
+it('ignores live connection changes but preserves every confirmed replacement target', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi();
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+
+    $api->node['isConnected'] = false;
+    $action->apply($ready['actor']->id, $ready['id'], $review);
+
+    expect($api->node['address'])->toBe(NW05_NEW_IP)
+        ->and($action->progress($ready['actor']->id, $ready['id'])['connected'])->toBeFalse()
+        ->and(nw05MutationCount())->toBe(3);
+    expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
+        ->toThrow(RuntimeException::class);
+});
+
+it('rejects a changed DNS revision before reserving or writing the transfer', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi();
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+    $api->records[NW05_RECORD_NODE]['modified_on'] = '2026-11-18T08:00:00.000Z';
+
+    expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
+        ->toThrow(NodeReplacementPreflightFailed::class, 'inventory changed');
+    expect(Cache::get('nw05:state:'.$ready['id']))->toBeNull()
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('distinguishes a rejected preflight from an uncertain write and exposes only safe recovery actions', function (bool $uncertain): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi(failDnsWrite: $uncertain);
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+    if (! $uncertain) {
+        $api->records[NW05_RECORD_NODE]['modified_on'] = '2026-11-18T08:00:00.000Z';
+    }
+    $token = str_repeat('f', 32);
+    $key = 'nw05:confirm:'.$ready['actor']->id;
+    Cache::put($key, ['id' => $ready['id'], 'token' => $token, 'expected' => $review], now()->addMinutes(10));
+
+    Log::spy();
+    $bot = Mockery::mock(Nutgram::class);
+    $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
+    $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
+    $bot->shouldReceive('isCallbackQuery')->andReturn(false);
+    $bot->shouldReceive('sendMessage')->once()->andReturnUsing(function (...$arguments) use ($ready, $uncertain): null {
+        expect($arguments[0])->toContain($uncertain ? 'نتیجه انتقال مشخص نیست' : 'انتقال شروع نشد');
+        $keyboard = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InlineKeyboardMarkup);
+        expect($keyboard)->toBeInstanceOf(InlineKeyboardMarkup::class);
+        expect(json_encode($keyboard, JSON_THROW_ON_ERROR))
+            ->toContain(($uncertain ? 'nw5:reconcile:' : 'nw5:resume:').$ready['id'])
+            ->not->toContain('nw5:apply:');
+
+        return null;
+    });
+
+    app(AdminNodeSetupUi::class)->applyReplacement($bot, $token);
+
+    Log::shouldHaveReceived('warning')->withArgs(static function (string $event, array $context) use ($uncertain): bool {
+        return $event === 'NW-05 replacement application failed'
+            && $context['phase'] === ($uncertain ? 'checkpoint_or_transfer' : 'preflight')
+            && $context['reason'] === ($uncertain ? 'provider_or_internal_error' : 'confirmation_inventory_changed')
+            && ! array_key_exists('message', $context);
+    })->once();
+    expect(Cache::get($key))->toBeNull()
+        ->and(nw05MutationCount())->toBe($uncertain ? 1 : 0);
+    if ($uncertain) {
+        expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('applying');
+    } else {
+        expect(Cache::get('nw05:state:'.$ready['id']))->toBeNull();
+    }
+})->with([false, true]);
 
 it('requires a new confirmation after the registration-only release', function (): void {
     $ready = nw05ReplacementReady();
