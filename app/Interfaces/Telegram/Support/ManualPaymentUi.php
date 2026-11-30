@@ -690,6 +690,7 @@ final readonly class ManualPaymentUi
         }
 
         $this->completeReference($bot, $actor, $reference);
+
         return true;
     }
 
@@ -703,6 +704,7 @@ final readonly class ManualPaymentUi
         if (! $this->automaticActivationReady()) {
             Cache::forget($this->referenceKey($actor->userId));
             $this->notice($bot, 'بررسی پرداخت فعلاً آماده نیست. رسید در صف محفوظ است.');
+
             return;
         }
         $this->completeReference($bot, $actor, null);
@@ -721,12 +723,14 @@ final readonly class ManualPaymentUi
                 }
                 if (! $this->automaticActivationReady()) {
                     Cache::forget($key);
+
                     return null;
                 }
                 $row = $this->payments->detail($actor->userId, $draft['claim']);
                 $amount = $draft['verified_amount_rials'];
                 if ($amount !== $row->amountRials) {
                     Cache::forget($key);
+
                     return null;
                 }
                 $value = $reference ?? $this->references->handle();
@@ -738,19 +742,23 @@ final readonly class ManualPaymentUi
                     $actor->userId, $row->id, true, $value, null, $amount,
                 );
                 Cache::forget($key);
+
                 return ['row' => $row, 'amount' => $amount, 'reference' => $value, 'token' => $token];
             });
         } catch (AuthorizationException|ValidationException) {
             Cache::forget($key);
             $this->notice($bot, 'رسید دیگر در صف بررسی نیست.');
+
             return;
         } catch (Throwable $exception) {
             report($exception);
             $this->notice($bot, 'شماره رسید تولید نشد؛ دوباره تلاش کنید.');
+
             return;
         }
         if (! is_array($prepared)) {
             $this->notice($bot, 'مرحله ورود شماره رسید منقضی شده یا شرایط بررسی پرداخت تغییر کرده است.');
+
             return;
         }
         $row = $prepared['row'];

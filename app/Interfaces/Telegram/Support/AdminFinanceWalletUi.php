@@ -9,11 +9,11 @@ use App\Interfaces\Telegram\Notifications\WalletTopupNotificationOutbox;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Modules\Billing\Application\BrowseCustomerWallets;
 use App\Modules\Billing\Application\BrowsePhotoTopups;
-use App\Modules\Billing\Application\GeneratePaymentReference;
-use App\Modules\Billing\Application\ViewWallet;
 use App\Modules\Billing\Application\CreditVerifiedAdminBankTopup;
+use App\Modules\Billing\Application\GeneratePaymentReference;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Billing\Application\ReviewTopup;
+use App\Modules\Billing\Application\ViewWallet;
 use App\Modules\Identity\Application\AssertBillingAccess;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Application\TelegramActor;
@@ -804,6 +804,7 @@ final readonly class AdminFinanceWalletUi
         }
         if (! $this->enabled()) {
             $this->notice($bot, 'بررسی شارژ فعلاً در دسترس نیست.');
+
             return;
         }
         $this->completeReference($bot, $actor, null);
@@ -824,6 +825,7 @@ final readonly class AdminFinanceWalletUi
                 $amount = $state['verified_amount_rials'];
                 if ($row === null || $amount !== $row['amount_rials']) {
                     Cache::forget($key);
+
                     return null;
                 }
                 $value = $reference ?? $this->references->handle();
@@ -832,15 +834,18 @@ final readonly class AdminFinanceWalletUi
                 }
                 $token = $this->tokens->issue($actor->userId, $row['id'], true, $value, $amount);
                 Cache::forget($key);
+
                 return ['row' => $row, 'amount' => $amount, 'reference' => $value, 'token' => $token];
             });
         } catch (Throwable $exception) {
             report($exception);
             $this->notice($bot, 'شماره رسید تولید نشد؛ دوباره تلاش کنید.');
+
             return;
         }
         if (! is_array($prepared)) {
             $this->notice($bot, 'مرحله ورود شماره رسید منقضی شده یا رسید دیگر در صف بررسی نیست.');
+
             return;
         }
         $row = $prepared['row'];

@@ -8,7 +8,6 @@ use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Jobs\FulfillPaidPlanOrderJob;
-use GuzzleHttp\Psr7\Request as PsrRequest;
 use App\Modules\Sales\Application\CalculatePlanQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\CreatePendingPlanOrder;
@@ -17,6 +16,7 @@ use App\Modules\Sales\Application\ManagePlans;
 use App\Modules\Sales\Application\ManualBankPayments;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
+use GuzzleHttp\Psr7\Request as PsrRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Route;
@@ -88,7 +88,6 @@ function sb04AdminBot(): Nutgram
 
     return $bot;
 }
-
 
 /** @return array{buyer: User, root: User, order: int} */
 function sb04Order(bool $time = false): array
