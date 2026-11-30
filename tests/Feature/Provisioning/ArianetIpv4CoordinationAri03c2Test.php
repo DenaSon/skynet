@@ -835,6 +835,74 @@ function ari8Automatic(): array
         'job' => new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id), 'id' => $id];
 }
 
+it('verifies manually applied v3 Node and DNS changes through GET-only checks', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+
+    $plan = $coordination->status($actor, ARI8_SERVER);
+    expect($plan['stage'])->toBe('ready')
+        ->and(array_column($plan['steps'], 'state'))->toBe(['ready', 'ready']);
+
+    $api->node['address'] = ARI8_NEW;
+    $api->record['content'] = ARI8_NEW;
+    config()->set('services.arianet_cloud.writes_enabled', false);
+    config()->set('services.remnawave.writes_enabled', false);
+    config()->set('services.cloudflare.dns_writes_enabled', false);
+
+    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
+            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return str_contains($buttons, 'ari7:verify-manual:'.ARI8_SERVER.':1:'.$id.':3');
+        }, index: 1);
+
+    ari8Bot()->hearCallbackQueryData(
+        'ari7:verify-manual:'.ARI8_SERVER.':1:'.$id.':3',
+    )->reply();
+
+    $verified = $coordination->status($actor, ARI8_SERVER);
+    $journal = json_decode((string) DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'),
+        true, flags: JSON_THROW_ON_ERROR);
+    expect($verified['stage'])->toBe('awaiting_client_test')
+        ->and(array_column($verified['steps'], 'state'))->toBe(['verified', 'verified'])
+        ->and($journal['manualVerification']['actorId'])->toBe($actor)
+        ->and($api->mutations)->toBe([])
+        ->and($api->cloudPosts)->toBe(1);
+
+    ari8Bot()->hearCallbackQueryData(
+        'ari7:accept:'.ARI8_SERVER.':1:'.$id.':3',
+    )->reply();
+
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull()
+        ->and($api->mutations)->toBe([])
+        ->and($api->cloudPosts)->toBe(1);
+});
+
+it('keeps the active IPv4 lock when any manually applied Node or DNS target is not exact', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->node['address'] = ARI8_NEW;
+    // DNS intentionally remains on the old IP.
+
+    expect(fn () => $coordination->verifyManuallyApplied($actor, ARI8_SERVER, $id, 3))
+        ->toThrow(RuntimeException::class);
+
+    $state = $coordination->status($actor, ARI8_SERVER);
+    expect($state['stage'])->toBe('ready')
+        ->and(array_column($state['steps'], 'state'))->toBe(['ready', 'ready'])
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBe(ARI8_SERVER)
+        ->and($api->mutations)->toBe([])
+        ->and($api->cloudPosts)->toBe(1);
+});
+
 it('uses a single confirmation to wait for Cloud then update the Node before DNS', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job, 'id' => $id] = ari8Automatic();
