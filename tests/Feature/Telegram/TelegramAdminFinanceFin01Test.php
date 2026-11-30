@@ -138,7 +138,7 @@ it('requires the real bank reference and one-use confirmation for a Sales photo 
     $bot->hearText('BANKVERIFIED9876')->reply()->assertRaw(static function (Request $request): bool {
         $data = fin01Data($request);
 
-        return str_contains($data['text'], 'BANKVERIFIED9876')
+        return str_contains(fin01Rich($data), 'BANKVERIFIED9876')
             && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'finance:topup:apply:');
     });
     expect(DB::table('billing_journals')->count())->toBe(0);

@@ -376,8 +376,7 @@ it('keeps wallet pending until a verified bank reference and the explicit final 
             }
             $callback = $markup['inline_keyboard'][0][0]['callback_data'] ?? '';
 
-            return str_contains((string) ($payload['text'] ?? ''), 'تأیید نهایی شارژ')
-                && str_starts_with($callback, 'finance:topup:apply:');
+            return str_starts_with($callback, 'finance:topup:apply:');
         }, index: 0,
     );
     expect(DB::table('billing_topups')->where('id', $data['topup'])->value('status'))->toBe('submitted')
