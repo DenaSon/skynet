@@ -1,3 +1,7 @@
+## Admin bank-review amount shortcuts (2026-11-30)
+
+On the existing private Admin Bot receipt-review amount step, keep free-text Toman entry and add fixed shortcuts. Purchase receipts show **125,000**, **275,000**, **65,000**, **175,000** and **525,000 toman**, in that order; wallet top-up receipts show **1,000,000** then **750,000 toman**. Button captions contain only the amount. A selection is accepted only from the active matching Admin review stage and is passed through the same amount parsing and exact order/top-up comparison as manual text. Mismatches remain blocked and retain the shortcuts for correction. No automatic approval, price/checkout change, ledger write or change to the existing final reference and one-use approval is introduced.
+
 ## NW-05 — final replacement UX (2026-11-30)
 
 One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. Preserve status/recovery actions for legacy checkpoints. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
