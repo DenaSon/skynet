@@ -422,8 +422,7 @@ final readonly class CoordinateAdminArianetIpv4
         array $state,
         bool $reconciling = false,
         bool $manuallyApplied = false,
-    ): void
-    {
+    ): void {
         $this->assertCloud($actorId, $serverId, $state);
         $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
         if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state, $reconciling, $manuallyApplied))) {
