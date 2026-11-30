@@ -90,7 +90,7 @@ function sb04AdminBot(): Nutgram
 }
 
 /** @return array{buyer: User, root: User, order: int} */
-function sb04Order(bool $time = false): array
+function sb04Order(bool $time = false, int $fixedPriceRials = 1_000_000, int $discountPercent = 10): array
 {
     app(ConfigureProduct::class)->handle('vpn-access', 'اشتراک');
     $root = User::factory()->create();
@@ -108,7 +108,7 @@ function sb04Order(bool $time = false): array
     $plans->confirmChange($root->id, $plans->requestChange($root->id, $plan->id, 1, 'activate'));
     $pricing = app(ManagePlanPricing::class);
     $rev = $pricing->configure($root->id, $plan->id, 2, 0,
-        new PlanPricingDefinition('fixed', 1_000_000, 0, 0, 0, 10, 100_000));
+        new PlanPricingDefinition('fixed', $fixedPriceRials, 0, 0, 0, $discountPercent, 100_000));
     $pricing->confirmChange($root->id, $pricing->requestChange($root->id, $plan->id, 2, $rev, 'activate'));
 
     DB::table('sales_plan_internal_squad_bindings')->insert([
@@ -486,6 +486,76 @@ it('generates a numeric review reference for purchase receipts and commits it on
         ->and(DB::table('billing_journals')->count())->toBe(1);
     Queue::assertPushed(FulfillPaidPlanOrderJob::class);
     Http::assertNothingSent();
+});
+
+it('offers ordered purchase bank-amount shortcuts and keeps manual entry available', function (): void {
+    $data = sb04Order(fixedPriceRials: 1_250_000, discountPercent: 0);
+    config()->set('sales.manual_bank_review_enabled', true);
+    config()->set('sales.one_click_bank_review_enabled', true);
+    config()->set('sales.auto_fulfillment_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    config()->set('services.remnawave.squad_bindings_live_verified', true);
+    config()->set('telegram_notifications.enabled', true);
+    config()->set('telegram.sales.enabled', true);
+
+    $claim = app(ManualBankPayments::class)->submit(
+        SubscriptionViewer::telegram(974099), $data['order'],
+        'purchase-amount-shortcuts', 'purchase-amount-shortcuts-unique', 705, 'sales',
+    );
+    $admin = sb04AdminBot();
+    $amounts = static function (PsrRequest $request): bool {
+        $payload = FakeNutgram::getActualData($request);
+        $markup = $payload['reply_markup'] ?? [];
+        if (is_string($markup)) {
+            $markup = json_decode($markup, true, flags: JSON_THROW_ON_ERROR);
+        }
+        $buttons = [];
+        foreach ($markup['inline_keyboard'] ?? [] as $row) {
+            array_push($buttons, ...$row);
+        }
+        $labels = array_map(static fn (array $button): string => (string) ($button['text'] ?? ''), $buttons);
+        $callbacks = array_map(static fn (array $button): string => (string) ($button['callback_data'] ?? ''), $buttons);
+
+        return array_slice($labels, 0, 5) === [
+            '۱۲۵٬۰۰۰ تومان', '۲۷۵٬۰۰۰ تومان', '۶۵٬۰۰۰ تومان', '۱۷۵٬۰۰۰ تومان', '۵۲۵٬۰۰۰ تومان',
+        ] && array_slice($callbacks, 0, 5) === [
+            'bank:amount:125000', 'bank:amount:275000', 'bank:amount:65000',
+            'bank:amount:175000', 'bank:amount:525000',
+        ];
+    };
+
+    $admin->hearCallbackQueryData('bank:decide:'.$claim.':a')->reply()
+        ->assertRaw($amounts, index: 1);
+    $admin->hearCallbackQueryData('bank:amount:999999')->reply()->assertCalled('answerCallbackQuery');
+    $admin->hearCallbackQueryData('bank:amount:275000')->reply()->assertRaw(
+        static function (PsrRequest $request) use ($amounts): bool {
+            $payload = FakeNutgram::getActualData($request);
+            $rich = $payload['rich_message'] ?? [];
+            if (is_string($rich)) {
+                $rich = json_decode($rich, true, flags: JSON_THROW_ON_ERROR);
+            }
+
+            return $amounts($request) && str_contains((string) ($rich['html'] ?? ''), 'مبلغ‌ها مطابقت ندارند');
+        },
+    );
+    $admin->hearCallbackQueryData('bank:amount:125000')->reply()->assertRaw(
+        static function (PsrRequest $request): bool {
+            $payload = FakeNutgram::getActualData($request);
+            $markup = $payload['reply_markup'] ?? [];
+            if (is_string($markup)) {
+                $markup = json_decode($markup, true, flags: JSON_THROW_ON_ERROR);
+            }
+
+            return str_contains(json_encode($markup, JSON_THROW_ON_ERROR), 'bank:reference:generate');
+        },
+    );
+    expect(DB::table('sales_bank_settlements')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('submitted');
+
+    $admin->hearCallbackQueryData('bank:amount:125000')->reply()->assertCalled('answerCallbackQuery');
+    expect(DB::table('sales_bank_settlements')->count())->toBe(0)
+        ->and(DB::table('sales_orders')->where('id', $data['order'])->value('status'))->toBe('pending_payment');
 });
 
 it('finishes receipt rejection with one button and never enqueues provider creation', function (): void {

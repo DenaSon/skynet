@@ -34,6 +34,9 @@ use Throwable;
 /** Root-only finance read/review screens; Billing Actions retain financial authority. */
 final readonly class AdminFinanceWalletUi
 {
+    /** @var list<string> */
+    private const BANK_AMOUNT_PRESETS_TOMAN = ['1000000', '750000'];
+
     public function __construct(
         private PrivateTelegramUser $private,
         private ResolveTelegramActor $actors,
@@ -418,9 +421,9 @@ final readonly class AdminFinanceWalletUi
             $this->render($bot,
                 '<b>🔎 بررسی شارژ · مرحله ۱ از ۳</b>'."\n\nدرخواست #{$row['id']} · کاربر #{$row['user_id']}"
                 ."\nمبلغ: <b>".TelegramUi::toman($row['amount_rials']).' تومان</b>'
-                 ."\n\nمبلغ <b>واقعی مشاهده‌شده در گردش بانک</b> را به تومان وارد کنید.\nمثال: <code>900000</code>\nهنوز شارژی ثبت نشده است."
+                ."\n\nمبلغ <b>واقعی مشاهده‌شده در گردش بانک</b> را از دکمه‌ها انتخاب کنید یا مبلغ دلخواه را به تومان دستی وارد کنید."
                 ."\n<blockquote>تصویر رسید به‌تنهایی دلیل واریز نیست. مبلغ و دریافت وجه باید جداگانه بررسی شوند.</blockquote>",
-                $this->backTopups());
+                $this->bankAmountKeyboard());
 
             return;
         }
@@ -680,6 +683,34 @@ final readonly class AdminFinanceWalletUi
                 callback_data: 'finance:wallet:'.$userId));
     }
 
+    /** Select one of the fixed bank-amount shortcuts for the active top-up review. */
+    public function selectBankAmount(Nutgram $bot, string $amount): void
+    {
+        if (! in_array($amount, self::BANK_AMOUNT_PRESETS_TOMAN, true)) {
+            TelegramUi::answerCallback($bot, 'مبلغ انتخابی معتبر نیست.');
+
+            return;
+        }
+
+        $chat = $this->private->id($bot);
+        if ($chat === null || TelegramBotContext::current()->key !== TelegramBotContext::ADMIN) {
+            TelegramUi::answerCallback($bot);
+
+            return;
+        }
+
+        $linked = $this->actors->handle($chat);
+        $state = $linked === null ? null : Cache::get($this->key($linked->userId));
+        if (! is_array($state) || ($state['kind'] ?? null) !== 'bank_amount'
+            || ! is_int($state['topup'] ?? null)) {
+            TelegramUi::answerCallback($bot, 'مرحله ورود مبلغ منقضی شده است؛ رسید را دوباره از صف باز کنید.');
+
+            return;
+        }
+
+        $this->text($bot, $amount);
+    }
+
     public function text(Nutgram $bot, string $value): bool
     {
         $chat = $this->private->id($bot);
@@ -742,7 +773,9 @@ final readonly class AdminFinanceWalletUi
             $digits = str_replace([',', '٬', ' '], '', $digits);
             if (preg_match('/\A[1-9][0-9]{0,7}\z/D', $digits) !== 1
                 || (int) $digits > 10_000_000) {
-                $this->notice($bot, 'مبلغ واقعی بانک را به تومان وارد کنید؛ مانند 900000.');
+                $hint = 'مبلغ واقعی بانک را به تومان وارد کنید یا از دکمه‌ها انتخاب کنید.';
+                $this->render($bot, '<b>مبلغ واریزی بانک</b>'."\n\n".$hint,
+                    $this->bankAmountKeyboard(), '<h2>مبلغ واریزی بانک</h2><p>'.TelegramUi::escape($hint).'</p>');
 
                 return true;
             }
@@ -754,10 +787,7 @@ final readonly class AdminFinanceWalletUi
                     ."\nمبلغ درخواست: ".TelegramUi::toman($row['amount_rials']).' تومان'
                     ."\nمبلغ بانک: ".TelegramUi::toman($bankAmountRials).' تومان'
                     ."\n\nتأیید مسدود است. مبلغ را دوباره بررسی کنید یا رسید را رد کنید.",
-                    InlineKeyboardMarkup::make()
-                        ->addRow(InlineKeyboardButton::make('❌ رد رسید',
-                            callback_data: 'finance:topup:decision:'.$row['id'].':r', style: ButtonStyle::DANGER))
-                        ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'finance:topups:1')));
+                    $this->bankAmountKeyboard($row['id']));
 
                 return true;
             }
@@ -1011,6 +1041,23 @@ final readonly class AdminFinanceWalletUi
     private function clear(int $operatorId): void
     {
         Cache::forget($this->key($operatorId));
+    }
+
+    private function bankAmountKeyboard(?int $rejectTopupId = null): InlineKeyboardMarkup
+    {
+        $keyboard = InlineKeyboardMarkup::make()->addRow(
+            InlineKeyboardButton::make(TelegramUi::tomanPersian(10_000_000).' تومان', callback_data: 'finance:topup:amount:1000000'),
+            InlineKeyboardButton::make(TelegramUi::tomanPersian(7_500_000).' تومان', callback_data: 'finance:topup:amount:750000'),
+        );
+
+        if ($rejectTopupId !== null) {
+            $keyboard->addRow(InlineKeyboardButton::make('❌ رد رسید',
+                callback_data: 'finance:topup:decision:'.$rejectTopupId.':r', style: ButtonStyle::DANGER));
+        }
+
+        return $keyboard
+            ->addRow(InlineKeyboardButton::make('◀️ صف رسیدهای شارژ', callback_data: 'finance:topups:1'))
+            ->addRow(InlineKeyboardButton::make('🏠 امور مالی', callback_data: 'menu:admin:finance'));
     }
 
     private function referenceKeyboard(): InlineKeyboardMarkup

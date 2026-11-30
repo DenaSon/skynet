@@ -151,6 +151,49 @@ it('requires the real bank reference and one-use confirmation for a Sales photo 
     expect(DB::table('billing_journals')->count())->toBe(1);
 });
 
+it('offers the two wallet top-up bank amount shortcuts and keeps manual entry available', function (): void {
+    $root = fin01Admin();
+    $customer = User::factory()->create();
+    $bot = fin01Bot(987601, $root);
+    $id = app(RequestTopup::class)->handle($customer->id, 7_500_000, 'fin01:quick:topup');
+    app(SubmitTopupPhoto::class)->handle($customer->id, $id, 991098, 'quick-file-id', 'quick-unique-id', 198);
+
+    $bot->hearCallbackQueryData('finance:topup:decision:'.$id.':a')->reply()->assertRaw(
+        static function (Request $request): bool {
+            $data = fin01Data($request);
+            $buttons = [];
+            foreach ($data['reply_markup']['inline_keyboard'] ?? [] as $row) {
+                array_push($buttons, ...$row);
+            }
+            $labels = array_map(static fn (array $button): string => (string) ($button['text'] ?? ''), $buttons);
+            $callbacks = array_map(static fn (array $button): string => (string) ($button['callback_data'] ?? ''), $buttons);
+
+            return array_slice($labels, 0, 2) === ['۱٬۰۰۰٬۰۰۰ تومان', '۷۵۰٬۰۰۰ تومان']
+                && array_slice($callbacks, 0, 2) === [
+                    'finance:topup:amount:1000000',
+                    'finance:topup:amount:750000',
+                ];
+        }, index: 1,
+    );
+
+    $bot->hearCallbackQueryData('finance:topup:amount:500000')->reply()->assertCalled('answerCallbackQuery');
+    $bot->hearCallbackQueryData('finance:topup:amount:750000')->reply()->assertRaw(
+        static function (Request $request): bool {
+            $data = fin01Data($request);
+
+            return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'finance:topup:reference:generate');
+        },
+    );
+    expect(DB::table('billing_topups')->where('id', $id)->value('status'))->toBe('submitted')
+        ->and(DB::table('billing_topups')->where('id', $id)->value('payment_reference'))->toBeNull()
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(app(ViewWallet::class)->handle($customer->id)->balanceRials)->toBe(0);
+
+    $bot->hearCallbackQueryData('finance:topup:amount:1000000')->reply()->assertCalled('answerCallbackQuery');
+    expect(DB::table('billing_journals')->count())->toBe(0)
+        ->and(app(ViewWallet::class)->handle($customer->id)->balanceRials)->toBe(0);
+});
+
 it('generates a numeric reference for photo topups and previews the current and resulting wallet balances', function (): void {
     $root = fin01Admin();
     $customer = User::factory()->create();

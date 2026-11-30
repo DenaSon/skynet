@@ -174,6 +174,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:full:prepare:{id}:{mode}';
     $expected['ADMIN'][] = 'callback:full:apply:{token}';
     $expected['ADMIN'][] = 'callback:bank:decide:{claim}:{decision}';
+    $expected['ADMIN'][] = 'callback:bank:amount:{amount}';
     $expected['ADMIN'][] = 'callback:bank:reference:generate';
     $expected['ADMIN'][] = 'callback:bank:history:{page}';
     $expected['ADMIN'][] = 'callback:bank:inspect:{claim}';
@@ -192,6 +193,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:finance:topups:{page}';
     $expected['ADMIN'][] = 'callback:finance:topup:photo:{id}';
     $expected['ADMIN'][] = 'callback:finance:topup:decision:{id}:{decision}';
+    $expected['ADMIN'][] = 'callback:finance:topup:amount:{amount}';
     $expected['ADMIN'][] = 'callback:finance:topup:reference:generate';
     $expected['ADMIN'][] = 'callback:finance:topup:apply:{token}';
     // ACC-01 adds private root-only accounting, no Sales routes.
@@ -465,8 +467,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(420)
-        ->and(count(array_unique($legacy)))->toBe(420);
+        ->and(count($legacy))->toBe(422)
+        ->and(count(array_unique($legacy)))->toBe(422);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

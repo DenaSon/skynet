@@ -981,6 +981,9 @@ $bot->onCallbackQueryData('bank:show:{claim}', function (Nutgram $bot, string $c
 $bot->onCallbackQueryData('bank:decide:{claim}:{decision}', function (Nutgram $bot, string $claim, string $decision): void {
     app(ManualPaymentUi::class)->decide($bot, $claim, $decision);
 });
+$bot->onCallbackQueryData('bank:amount:{amount}', function (Nutgram $bot, string $amount): void {
+    app(ManualPaymentUi::class)->selectAmount($bot, $amount);
+});
 $bot->onCallbackQueryData('bank:reference:generate', function (Nutgram $bot): void {
     app(ManualPaymentUi::class)->generateReference($bot);
 });
@@ -1062,6 +1065,9 @@ $bot->onCallbackQueryData('finance:topup:photo:{id}', function (Nutgram $bot, st
 });
 $bot->onCallbackQueryData('finance:topup:decision:{id}:{decision}', function (Nutgram $bot, string $id, string $decision): void {
     app(AdminFinanceWalletUi::class)->decision($bot, $id, $decision);
+});
+$bot->onCallbackQueryData('finance:topup:amount:{amount}', function (Nutgram $bot, string $amount): void {
+    app(AdminFinanceWalletUi::class)->selectBankAmount($bot, $amount);
 });
 $bot->onCallbackQueryData('finance:topup:reference:generate', function (Nutgram $bot): void {
     app(AdminFinanceWalletUi::class)->generateReference($bot);
