@@ -398,6 +398,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
         'continue:{id}:{page}:{operationId}:{version}', 'continue:{id}:{page}',
         'step:{id}:{page}:{index}:{operationId}:{version}', 'step:{id}:{page}:{index}',
         'reconcile:{id}:{page}:{operationId}:{version}', 'reconcile:{id}:{page}',
+        'verify-manual:{id}:{page}:{operationId}:{version}',
         'accept:{id}:{page}:{operationId}:{version}', 'accept:{id}:{page}',
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari7:'.$name;
