@@ -184,6 +184,8 @@ it('keeps Demo UI close to the real dashboard while exposing no operational call
         ->toContain('data-surface="wallet"')
         ->toContain('data-layout="overview-bento"')
         ->toContain('grid grid-cols-3 gap-2.5 sm:gap-3')
+        ->toContain('data-surface="report-summary"')
+        ->toContain('data-layout="report-metrics"')
         ->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="false" />')
         ->toContain('dg-card dg-plan-card flex flex-col p-4 sm:p-5')
         ->toContain('پلن‌های آماده')
