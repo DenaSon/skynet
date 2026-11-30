@@ -129,3 +129,31 @@ it('keeps the premium overview layout and all contextual destinations aligned wi
         ->and($css)->toContain('.denagate-live .dg-card[data-surface="wallet"]')
         ->toContain('background: var(--color-dg-ink);');
 });
+
+it('shares the compact service and wallet surfaces with demo while preserving operational boundaries', function (): void {
+    $directory = file_get_contents(resource_path('views/live/partials/service-directory.blade.php'));
+    $credit = file_get_contents(resource_path('views/live/partials/credit-wallet.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+
+    expect($directory)->toContain('data-layout="service-list"')
+        ->toContain('data-surface="service-row"')
+        ->toContain("@island(name: 'service-directory', always: true)")
+        ->toContain('wire:submit="searchServices"')
+        ->toContain('wire:click="checkServiceExpiries"')
+        ->toContain('x-on:click="$wire.openService(')
+        ->and($credit)->toContain('data-surface="wallet"')
+        ->toContain('data-surface="topup-row"')
+        ->toContain("@island(name: 'credit-wallet', always: true)")
+        ->toContain('wire:click="$refresh"')
+        ->toContain('$topupBotUrl')
+        ->and($dashboard)->toContain('data-surface="service-detail"')
+        ->toContain('wire:click="refreshServiceUsage"')
+        ->toContain('wire:click="confirmRenewalPayment"')
+        ->toContain('wire:click="confirmServiceStatus"')
+        ->toContain('wire:click="revealServiceConnection"')
+        ->and($demo)->toContain('data-surface="service-row"')
+        ->toContain('data-surface="topup-row"')
+        ->toContain('data-surface="wallet"')
+        ->not->toContain('wire:click');
+});

@@ -5,7 +5,7 @@
         @endphp
         @if ($directory === null)
             <section class="rounded-[28px] border border-[#F0E0C9] bg-white p-7 shadow-sm" role="alert">
-                <h2 class="text-xl font-extrabold text-[#1B2935]">دریافت اطلاعات امکان‌پذیر نیست</h2>
+                <h2 class="text-xl font-extrabold text-[#0B1220]">دریافت اطلاعات امکان‌پذیر نیست</h2>
                 <p class="mt-3 text-sm leading-8 text-[#687987]">لطفاً کمی بعد دوباره تلاش کنید.</p>
                 <button type="button" wire:click="$refresh" wire:target="$refresh" wire:loading.attr="disabled" class="dg-btn-primary mt-5">تلاش دوباره</button>
             </section>
@@ -20,14 +20,14 @@
             @if ($this->serviceDetailError)
                 <p role="alert" class="mb-5 rounded-xl bg-[#FFF9F1] p-4 text-sm leading-7 text-[#845C23]">{{ $this->serviceDetailError }}</p>
             @endif
-            <form wire:submit="searchServices" class="dg-card mb-5 p-4" aria-label="جست‌وجوی سرویس‌ها">
+            <form wire:submit="searchServices" class="dg-card mb-4 p-3 sm:p-4" aria-label="جست‌وجوی سرویس‌ها">
                 <label for="service-search" class="mb-2 block text-sm font-semibold">جست‌وجو با نام مشتری</label>
-                <div class="flex flex-wrap gap-2">
+                <div class="grid grid-cols-1 gap-2 min-[360px]:grid-cols-[minmax(0,1fr)_auto]">
                     <input id="service-search" type="search" wire:model="serviceSearchInput" maxlength="60" dir="auto" autocomplete="off"
                         placeholder="نام یا نام کاربری مشتری" class="dg-field min-w-0 flex-1" aria-describedby="service-search-hint">
                     <button type="submit" wire:loading.attr="disabled" wire:target="searchServices" class="dg-btn-primary">جست‌وجو</button>
                     @if ($this->serviceSearchTerm !== '')
-                        <button type="button" wire:click="clearServiceSearch" wire:loading.attr="disabled" wire:target="clearServiceSearch,searchServices" class="dg-btn-secondary">نمایش همه</button>
+                        <button type="button" wire:click="clearServiceSearch" wire:loading.attr="disabled" wire:target="clearServiceSearch,searchServices" class="dg-btn-secondary min-[360px]:col-span-2">نمایش همه</button>
                     @endif
                 </div>
                 <p id="service-search-hint" class="mt-2 text-xs text-[#536C76]">جست‌وجو در نام‌های ثبت‌شده مشتریان شما</p>
@@ -39,22 +39,22 @@
                     <p class="mt-2 text-xs text-[#536C76]">نتایج برای «{{ $this->serviceSearchTerm }}»</p>
             @endif
             </form>
-            <div class="mb-5 grid grid-cols-2 gap-3">
-                <section class="dg-card flex min-h-32 flex-col items-center justify-between gap-3 p-4 text-center">
+            <div class="mb-4 grid grid-cols-2 gap-3">
+                <section class="dg-card flex min-h-24 min-w-0 flex-col items-center justify-between gap-2 p-3 text-center sm:p-4">
                     <p class="text-xs font-semibold leading-5 text-[#536C76]">کل سرویس‌ها</p>
                     <p class="dg-stat block w-full text-center text-2xl sm:text-3xl">{{ \App\Support\PersianCalendar::number((string) ( number_format($counts['total']) )) }}</p>
                 </section>
-                <section class="dg-card flex min-h-32 flex-col items-center justify-between gap-3 p-4 text-center">
+                <section class="dg-card flex min-h-24 min-w-0 flex-col items-center justify-between gap-2 p-3 text-center sm:p-4">
                     <p class="text-xs font-semibold leading-5 text-[#536C76]">فعال در سوابق داخلی</p>
                     <p class="dg-stat block w-full text-center text-2xl sm:text-3xl">{{ \App\Support\PersianCalendar::number((string) ( number_format($counts['activeRecorded']) )) }}</p>
                 </section>
             </div>
-            <div class="mb-4 flex flex-wrap items-center gap-3">
+            <div class="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[#E2E5E9] bg-white p-3">
                 <button type="button" wire:click="checkServiceExpiries" wire:target="checkServiceExpiries" wire:loading.attr="disabled" class="dg-btn-secondary">📡 بررسی وضعیت</button>
                 <span class="text-xs text-[#536C76]">فقط سرویس‌های همین صفحه بررسی می‌شوند.</span>
                 @if ($checkedExpiry !== null)
                     <span class="text-xs text-[#536C76]">آخرین بررسی: {{ \App\Support\PersianCalendar::utcDateTime($checkedExpiry['checkedAt']) }}</span>
-                    <span class="text-sm font-semibold text-[#1B2935]">⏳ انقضا تا ۳ روز: {{ \App\Support\PersianCalendar::number((string) ( number_format($checkedExpiry['count']) )) }}</span>
+                    <span class="text-sm font-semibold text-[#0B1220]">⏳ انقضا تا ۳ روز: {{ \App\Support\PersianCalendar::number((string) ( number_format($checkedExpiry['count']) )) }}</span>
                     @if ($checkedExpiry['unknown'] > 0)
                         <span class="text-xs text-[#536C76]">⚪ نامشخص: {{ \App\Support\PersianCalendar::number((string) ( number_format($checkedExpiry['unknown']) )) }}</span>
                     @endif
@@ -64,7 +64,7 @@
                     <span role="alert" class="text-xs text-[#8e2929]">{{ $this->serviceExpiryError }}</span>
             @endif
             </div>
-            <div class="space-y-3">
+            <div class="space-y-2.5" data-layout="service-list">
                 @forelse ($services as $service)
                     @php
                         $serviceStatus = match ($service->status) {
@@ -75,17 +75,18 @@
                             default => 'نامشخص',
                         };
                     @endphp
-                    <article wire:key="live-service-{{ $service->orderId }}" class="dg-card p-4 sm:p-5">
-                        <div class="flex flex-wrap items-start justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="break-words text-base font-extrabold text-[#1B2935]">{{ $labels[$service->orderId] ?? 'نام مشتری ثبت نشده' }}</h2>
+                    <article wire:key="live-service-{{ $service->orderId }}" class="dg-card p-3 sm:p-4" data-surface="service-row">
+                        <div class="flex flex-wrap items-start gap-2.5">
+                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F5F7] text-[#405C82]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></span>
+                            <div class="min-w-0 flex-1">
+                                <h2 class="break-words text-base font-extrabold text-[#0B1220]">{{ $labels[$service->orderId] ?? 'نام مشتری ثبت نشده' }}</h2>
                                 <p class="mt-1 break-words text-xs leading-6 text-[#536C76]">{{ $service->productName }} · {{ \App\Support\PersianCalendar::number((string) ( $service->durationDays )) }} روز{{ \App\Support\PersianCalendar::number((string) ( $service->trafficGb === null ? '' : ' · '.number_format($service->trafficGb).' گیگابایت' )) }}</p>
                             </div>
                             <span class="dg-status" data-tone="{{ match ($service->status) { 'failed' => 'danger', 'needs_review', 'provisioning' => 'warning', default => 'neutral' } }}">{{ $serviceStatus }}</span>
                         </div>
-                        <p class="mt-2 break-words text-xs leading-6 text-[#536C76]">شماره سفارش: <span dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( $service->orderId )) }}</span> · تاریخ ثبت: {{ \App\Support\PersianCalendar::utcDateTime($service->orderedAt) }}</p>
+                        <p class="mt-3 break-words border-t border-[#E2E5E9] pt-2.5 text-xs leading-6 text-[#536C76]">شماره سفارش: <span dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( $service->orderId )) }}</span> · تاریخ ثبت: {{ \App\Support\PersianCalendar::utcDateTime($service->orderedAt) }}</p>
                         @if (isset($checkedExpiry['statuses'][$service->orderId]))
-                        <p class="mt-2 text-sm font-semibold text-[#1B2935]">{{ $checkedExpiry['statuses'][$service->orderId] }}</p>
+                        <p class="mt-2 text-sm font-semibold text-[#0B1220]">{{ $checkedExpiry['statuses'][$service->orderId] }}</p>
                     @endif
                     @if (($checkedExpiry['remaining'][$service->orderId] ?? null) !== null)
                             <p class="mt-2 text-xs font-semibold text-[#845C23]">⏳ {{ \App\Support\PersianCalendar::number((string) ( $checkedExpiry['remaining'][$service->orderId] )) }} تا انقضا</p>

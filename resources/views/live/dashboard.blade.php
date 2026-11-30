@@ -138,7 +138,7 @@
                         </section>
                     @endif
                 @elseif ($section === 'services')
-                    <div class="mb-6">
+                    <div class="mb-4">
                         <h1 class="dg-heading">سرویس‌های من</h1>
                         <p class="mt-2 text-sm text-[#536C76]">اشتراک‌های ثبت‌شده برای مشتریان شما</p>
                     </div>
@@ -153,34 +153,35 @@
                                 default => 'وضعیت نامشخص',
                             };
                         @endphp
-                        <button type="button" wire:click="backToServices" wire:target="backToServices,confirmServiceStatus,confirmRenewalPayment" wire:loading.attr="disabled" class="dg-btn-secondary mb-5">→ بازگشت به سرویس‌ها</button>
-                        <section class="dg-card p-5 sm:p-7">
-                            <div class="flex flex-wrap items-start justify-between gap-4">
-                                <div class="min-w-0">
+                        <button type="button" wire:click="backToServices" wire:target="backToServices,confirmServiceStatus,confirmRenewalPayment" wire:loading.attr="disabled" class="dg-btn-secondary mb-3">→ بازگشت به سرویس‌ها</button>
+                        <section class="dg-card p-4 sm:p-6" data-surface="service-detail">
+                            <div class="flex flex-wrap items-start gap-3">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F5F7] text-[#405C82]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></span>
+                                <div class="min-w-0 flex-1">
                                     <p class="text-xs font-semibold text-[#087F73]">جزئیات سرویس</p>
                                     <h2 class="dg-heading mt-2 break-words">{{ $labels[$item->orderId] ?? $item->productName }}</h2>
                                     <p class="mt-2 text-sm text-[#536C76]">{{ $item->productName }}</p>
                                 </div>
                                 <span class="dg-status" data-tone="{{ match ($item->status) { 'failed' => 'danger', 'needs_review', 'provisioning' => 'warning', default => 'neutral' } }}">{{ $localStatus }}</span>
                             </div>
-                            <div class="mt-6 grid grid-cols-2 gap-3">
-                                <div class="rounded-2xl bg-[#F6F8FA] p-4">
+                            <div class="mt-4 grid grid-cols-2 gap-2.5">
+                                <div class="min-w-0 rounded-2xl bg-[#F5F5F7] p-3">
                                     <p class="text-xs text-[#536C76]">مدت خریداری‌شده</p>
-                                    <p class="mt-2 text-lg font-extrabold text-[#1B2935]">{{ \App\Support\PersianCalendar::number((string) ( number_format($item->durationDays) )) }} روز</p>
+                                    <p class="mt-2 break-words text-lg font-extrabold tabular-nums text-[#0B1220]">{{ \App\Support\PersianCalendar::number((string) ( number_format($item->durationDays) )) }} روز</p>
                                 </div>
-                                <div class="rounded-2xl bg-[#F6F8FA] p-4">
+                                <div class="min-w-0 rounded-2xl bg-[#F5F5F7] p-3">
                                     <p class="text-xs text-[#536C76]">حجم خریداری‌شده</p>
-                                    <p class="mt-2 text-lg font-extrabold text-[#1B2935]">{{ \App\Support\PersianCalendar::number((string) ( $item->trafficGb === null ? 'نامحدود' : number_format($item->trafficGb).' گیگابایت' )) }}</p>
+                                    <p class="mt-2 break-words text-lg font-extrabold tabular-nums text-[#0B1220]">{{ \App\Support\PersianCalendar::number((string) ( $item->trafficGb === null ? 'نامحدود' : number_format($item->trafficGb).' گیگابایت' )) }}</p>
                                 </div>
                             </div>
-                            <dl class="mt-5 space-y-3 border-t border-[#EFF2F4] pt-5 text-sm">
-                                <div class="flex flex-wrap justify-between gap-2"><dt class="text-[#536C76]">شماره سفارش</dt><dd dir="ltr" class="font-bold text-[#1B2935]">#{{ \App\Support\PersianCalendar::number((string) ( $item->orderId )) }}</dd></div>
-                                <div class="flex flex-wrap justify-between gap-2"><dt class="text-[#536C76]">تاریخ ثبت</dt><dd class="font-semibold text-[#1B2935]">{{ \App\Support\PersianCalendar::utcDateTime($item->orderedAt) }}</dd></div>
+                            <dl class="mt-5 space-y-3 border-t border-[#E2E5E9] pt-5 text-sm">
+                                <div class="flex flex-wrap justify-between gap-2"><dt class="text-[#536C76]">شماره سفارش</dt><dd dir="ltr" class="font-bold text-[#0B1220]">#{{ \App\Support\PersianCalendar::number((string) ( $item->orderId )) }}</dd></div>
+                                <div class="flex flex-wrap justify-between gap-2"><dt class="text-[#536C76]">تاریخ ثبت</dt><dd class="font-semibold text-[#0B1220]">{{ \App\Support\PersianCalendar::utcDateTime($item->orderedAt) }}</dd></div>
                             </dl>
                             <p class="mt-5 text-xs leading-7 text-[#536C76]">وضعیت بالا بر اساس اطلاعات ثبت‌شده است و الزاماً به معنی اتصال فعلی نیست.</p>
                         </section>
 
-                        <section class="dg-card mt-5 p-5 sm:p-7" aria-label="وضعیت و مصرف سرویس">
+                        <section class="dg-card mt-3 p-4 sm:p-5" aria-label="وضعیت و مصرف سرویس">
                             <div class="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                     <h3 class="dg-heading">وضعیت و مصرف سرویس</h3>
@@ -194,7 +195,7 @@
                             @if ($serviceUsageError)
                                 <p role="alert" class="mt-5 rounded-xl bg-[#FFF9F1] p-4 text-sm leading-7 text-[#845C23]">{{ $serviceUsageError }}</p>
                             @elseif ($serviceLiveUsage !== null && $serviceUsageCheckedAt !== null)
-                                <div class="mt-5 border-t border-[#EFF2F4] pt-5">
+                                <div class="mt-5 border-t border-[#E2E5E9] pt-5">
                                     <div class="flex flex-wrap items-center justify-between gap-3">
                                         <span class="text-sm text-[#536C76]">وضعیت بررسی‌شده</span>
                                         <span class="dg-status" data-tone="{{ match ($serviceLiveUsage['status']) { 'active' => 'success', 'expired', 'disabled', 'exhausted' => 'danger', 'limited' => 'warning', default => 'neutral' } }}">{{ match ($serviceLiveUsage['status']) {
@@ -206,21 +207,21 @@
                                             default => 'نامشخص',
                                         } }}</span>
                                     </div>
-                                    <div class="mt-5 grid grid-cols-2 gap-3">
-                                        <div class="rounded-2xl bg-[#F6F8FA] p-4">
+                                    <div class="mt-4 grid grid-cols-2 gap-2.5">
+                                        <div class="min-w-0 rounded-2xl bg-[#F5F5F7] p-3">
                                             <p class="text-xs text-[#536C76]">حجم مصرف‌شده</p>
-                                            <p class="mt-2 break-words text-lg font-extrabold text-[#1B2935]"><bdi class="dg-stat text-lg">{{ \App\Support\PersianCalendar::number((string) ( number_format($serviceLiveUsage['usedBytes'] / 1073741824, 2) )) }}</bdi> گیگابایت</p>
+                                            <p class="mt-2 break-words text-lg font-extrabold tabular-nums text-[#0B1220]"><bdi class="dg-stat text-lg">{{ \App\Support\PersianCalendar::number((string) ( number_format($serviceLiveUsage['usedBytes'] / 1073741824, 2) )) }}</bdi> گیگابایت</p>
                                         </div>
-                                        <div class="rounded-2xl bg-[#F6F8FA] p-4">
+                                        <div class="min-w-0 rounded-2xl bg-[#F5F5F7] p-3">
                                             <p class="text-xs text-[#536C76]">حجم باقی‌مانده</p>
-                                            <p class="mt-2 break-words text-lg font-extrabold text-[#1B2935]">{{ \App\Support\PersianCalendar::number((string) ( $serviceLiveUsage['limitBytes'] === 0 ? 'بدون سقف' : number_format(max(0, $serviceLiveUsage['limitBytes'] - $serviceLiveUsage['usedBytes']) / 1073741824, 2).' گیگابایت' )) }}</p>
+                                            <p class="mt-2 break-words text-lg font-extrabold tabular-nums text-[#0B1220]">{{ \App\Support\PersianCalendar::number((string) ( $serviceLiveUsage['limitBytes'] === 0 ? 'بدون سقف' : number_format(max(0, $serviceLiveUsage['limitBytes'] - $serviceLiveUsage['usedBytes']) / 1073741824, 2).' گیگابایت' )) }}</p>
                                         </div>
                                     </div>
-                                    <div class="mt-5 flex flex-wrap justify-between gap-2 text-sm"><span class="text-[#536C76]">تاریخ انقضا</span><span class="font-bold text-[#1B2935]">{{ \App\Support\PersianCalendar::utcDateTime($serviceLiveUsage['expireAt']) }}</span></div>
+                                    <div class="mt-5 flex flex-wrap justify-between gap-2 text-sm"><span class="text-[#536C76]">تاریخ انقضا</span><span class="font-bold text-[#0B1220]">{{ \App\Support\PersianCalendar::utcDateTime($serviceLiveUsage['expireAt']) }}</span></div>
                                     <p class="mt-4 text-xs leading-7 text-[#536C76]">آخرین بررسی: {{ \App\Support\PersianCalendar::utcDateTime($serviceUsageCheckedAt) }} · این اطلاعات لحظه‌ای به‌روز نمی‌شوند.</p>
                                 </div>
                             @else
-                                <p class="mt-5 rounded-2xl bg-[#F6F8FA] p-4 text-sm leading-7 text-[#536C76]">
+                                <p class="mt-5 rounded-2xl bg-[#F5F5F7] p-4 text-sm leading-7 text-[#536C76]">
                                     {{ $selectedService->canRequestLink ? 'برای دریافت وضعیت، مصرف و تاریخ انقضا، «بررسی وضعیت» را بزنید.' : 'اطلاعات به‌روز این سرویس فعلاً قابل دریافت نیست.' }}
                                 </p>
                             @endif
@@ -230,7 +231,7 @@
                             <p role="alert" class="mt-3 text-sm text-[#8e2929]">{{ $serviceDetailError }}</p>
                         @endif
                         <button type="button" wire:click="buySimilarService" wire:loading.attr="disabled" wire:target="buySimilarService" class="dg-btn-secondary mt-4 w-full">خرید مشابه برای مشتری جدید</button>
-                        <details class="dg-card mt-5 p-5" aria-label="یادآوری تمدید">
+                        <details class="dg-card mt-3 p-4 sm:p-5" aria-label="یادآوری تمدید">
                             <summary class="cursor-pointer text-sm font-bold">یادآوری تمدید</summary>
                             <p class="mt-2 text-xs leading-7 text-[#536C76]">متن را کپی کنید و برای مشتری بفرستید.</p>
                             @if ($serviceReminderText !== null)
@@ -249,7 +250,7 @@
                         </details>
 
                         @if ($renewalAvailable || $renewalOrder !== null)
-                            <section class="dg-card mt-5 p-5 sm:p-7" aria-label="تمدید سرویس">
+                            <section class="dg-card mt-3 p-4 sm:p-5" aria-label="تمدید سرویس">
                                 <h3 class="dg-heading">تمدید سرویس</h3>
                                 <p class="mt-2 text-xs leading-7 text-[#536C76]">تمدید روی همین اشتراک انجام می‌شود؛ لینک و تنظیمات اتصال مشتری تغییر نمی‌کند.</p>
 
@@ -271,10 +272,10 @@
                                             default => 'وضعیت سفارش را بررسی کنید',
                                         };
                                     @endphp
-                                    <div class="mt-5 rounded-2xl bg-[#F6F8FA] p-4 text-sm">
-                                        <p class="font-bold text-[#1B2935]">آخرین سفارش تمدید #{{ \App\Support\PersianCalendar::number((string) ( $renewalOrder->id )) }}</p>
+                                    <div class="mt-5 rounded-2xl bg-[#F5F5F7] p-4 text-sm">
+                                        <p class="font-bold text-[#0B1220]">آخرین سفارش تمدید #{{ \App\Support\PersianCalendar::number((string) ( $renewalOrder->id )) }}</p>
                                         <p class="dg-status mt-2" data-tone="{{ match ($renewalOrder->status) { 'needs_review', 'pending_payment', 'paid' => 'warning', 'failed' => 'danger', default => 'neutral' } }}">{{ $renewalStatus }}</p>
-                                        <div class="mt-3 flex flex-wrap justify-between gap-2 border-t border-[#E7ECEF] pt-3">
+                                        <div class="mt-3 flex flex-wrap justify-between gap-2 border-t border-[#E2E5E9] pt-3">
                                             <span class="text-[#536C76]">مبلغ سفارش</span>
                                             <span class="font-bold text-[#087F73]">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($renewalOrder->totalPriceRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( $renewalOrder->totalPriceRials % 10 === 0 ? '' : '.'.($renewalOrder->totalPriceRials % 10) )) }} تومان</span>
                                         </div>
@@ -285,7 +286,7 @@
                                         <p class="mt-3 text-xs leading-7 text-[#536C76]">تا زمان تأیید پرداخت، مبلغی از اعتبار شما کسر نمی‌شود.</p>
                                         @if ($renewalConfirmToken !== null && $renewalConfirmAmountRials !== null && $renewalConfirmBalanceRials !== null)
                                             <div class="dg-card-accent mt-5 p-4 text-sm">
-                                                <h4 class="font-extrabold text-[#1B2935]">تأیید پرداخت تمدید</h4>
+                                                <h4 class="font-extrabold text-[#0B1220]">تأیید پرداخت تمدید</h4>
                                                  <p class="mt-2 break-words text-xs leading-6 text-[#536C76]">تمدید سرویس «{{ $labels[$item->orderId] ?? $item->productName }}» · سفارش #{{ \App\Support\PersianCalendar::number((string) ( $renewalOrder->id )) }}</p>
                                                 <div class="mt-4 flex justify-between gap-2"><span>مبلغ برداشت</span><span class="font-bold">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($renewalConfirmAmountRials, 10)) )) }} تومان</span></div>
                                                 <div class="mt-3 flex justify-between gap-2"><span>اعتبار فعلی</span><span class="font-bold">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($renewalConfirmBalanceRials, 10)) )) }} تومان</span></div>
@@ -304,7 +305,7 @@
 
                                 @if ($renewalPreview !== null)
                                     <div class="dg-card-accent mt-5 p-5">
-                                        <h4 class="text-sm font-extrabold text-[#1B2935]">پیشنهاد تمدید</h4>
+                                        <h4 class="text-sm font-extrabold text-[#0B1220]">پیشنهاد تمدید</h4>
                                         <p class="mt-3 text-sm text-[#536C76]">{{ $renewalPreview['name'] }} · {{ \App\Support\PersianCalendar::number((string) ( number_format($renewalPreview['days']) )) }} روز{{ \App\Support\PersianCalendar::number((string) ( $renewalPreview['gb'] === null ? ' · حجم نامحدود' : ' · '.number_format($renewalPreview['gb']).' گیگابایت' )) }}</p>
                                         <p class="dg-stat mt-4">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($renewalPreview['amount'], 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( $renewalPreview['amount'] % 10 === 0 ? '' : '.'.($renewalPreview['amount'] % 10) )) }} <span class="text-xs font-medium">تومان</span></p>
                                         <p class="mt-3 text-xs leading-7 text-[#536C76]">مبلغ با نرخ فعلی محاسبه شده است. ثبت سفارش به‌معنای پرداخت نیست.</p>
@@ -320,7 +321,7 @@
                                 @endif
                             </section>
                         @endif
-                    <section class="dg-card mt-5 p-5 sm:p-7" aria-label="اطلاعات اتصال">
+                    <section class="dg-card mt-3 p-4 sm:p-5" aria-label="اطلاعات اتصال">
                             <h3 class="dg-heading">اطلاعات اتصال</h3>
                             <p class="mt-2 text-xs leading-7 text-[#536C76]">لینک اتصال مخصوص این سرویس است. آن را فقط برای مشتری خود ارسال کنید.</p>
                             @if ($serviceConnectionError)
@@ -334,7 +335,7 @@
                                     <label for="live-subscription-url" class="mt-4 block text-xs font-semibold text-[#536C76]">لینک اشتراک</label>
                                     <input id="live-subscription-url" type="text" x-ref="connectionLink" readonly dir="ltr"
                                         value="{{ $serviceSubscriptionUrl }}"
-                                        class="dg-field mt-2 bg-[#F6F8FA] text-left text-xs"
+                                        class="dg-field mt-2 bg-[#F5F5F7] text-left text-xs"
                                         x-on:focus="$el.select()">
                                     <div class="mt-4 grid grid-cols-2 gap-3">
                                         <button type="button"
@@ -350,7 +351,7 @@
                                 <button type="button" wire:click="revealServiceConnection" wire:loading.attr="disabled" wire:target="revealServiceConnection"
                                     class="dg-btn-secondary mt-5 min-h-12 w-full">مشاهده اطلاعات اتصال<span wire:loading.delay wire:target="revealServiceConnection" role="status" class="text-xs font-semibold">در حال دریافت…</span></button>
                             @else
-                                <p class="mt-4 rounded-xl bg-[#F6F8FA] p-4 text-sm leading-7 text-[#536C76]">لینک اتصال این سرویس فعلاً در دسترس نیست.</p>
+                                <p class="mt-4 rounded-xl bg-[#F5F5F7] p-4 text-sm leading-7 text-[#536C76]">لینک اتصال این سرویس فعلاً در دسترس نیست.</p>
                             @endif
                         </section>
 
@@ -358,7 +359,7 @@
                             && (($serviceLiveUsage['status'] ?? null) === 'active'
                                 || ($serviceLiveUsage['status'] ?? null) === 'disabled'
                                 || $serviceStatusConfirmToken !== null || $serviceStatusNotice !== null || $serviceStatusError !== null))
-                            <section class="dg-card mt-5 p-5 sm:p-7" aria-label="مدیریت سرویس">
+                            <section class="dg-card mt-3 p-4 sm:p-5" aria-label="مدیریت سرویس">
                                 <h3 class="dg-heading">مدیریت سرویس</h3>
                                 <p class="mt-2 text-xs leading-7 text-[#536C76]">توقف موقت اتصال، زمان انقضا و حجم سرویس را تغییر نمی‌دهد.</p>
                                 @if ($serviceStatusError)
@@ -368,8 +369,8 @@
                                     <p role="status" class="mt-4 rounded-xl bg-[#EAF8F4] p-4 text-sm leading-7 text-[#087F73]">{{ $serviceStatusNotice }}</p>
                                 @endif
                                 @if ($serviceStatusConfirmToken !== null)
-                                    <div class="mt-5 rounded-2xl border border-[#E7ECEF] bg-[#F6F8FA] p-4">
-                                        <p class="text-sm font-bold text-[#1B2935]">تأیید {{ $serviceStatusConfirmMode === 'disable' ? 'غیرفعال‌سازی' : 'فعال‌سازی مجدد' }}</p>
+                                    <div class="mt-5 rounded-2xl border border-[#E2E5E9] bg-[#F5F5F7] p-4">
+                                        <p class="text-sm font-bold text-[#0B1220]">تأیید {{ $serviceStatusConfirmMode === 'disable' ? 'غیرفعال‌سازی' : 'فعال‌سازی مجدد' }}</p>
                                         <p class="mt-2 break-words text-xs leading-7 text-[#536C76]">{{ $serviceStatusConfirmMode === 'disable' ? 'غیرفعال‌سازی' : 'فعال‌سازی مجدد' }} فقط برای سرویس «{{ $labels[$item->orderId] ?? $item->productName }}» (سفارش #{{ \App\Support\PersianCalendar::number((string) ( $item->orderId )) }}) درخواست می‌شود. نتیجه را با «بررسی وضعیت» دنبال کنید.</p>
                                         <div class="mt-4 flex flex-wrap gap-3">
                                             <button type="button" wire:click="confirmServiceStatus" wire:loading.attr="disabled" wire:target="confirmServiceStatus"
@@ -385,13 +386,13 @@
                                         <button type="button" wire:click="prepareServiceStatus('enable')" wire:loading.attr="disabled" wire:target="prepareServiceStatus"
                                             class="dg-btn-primary mt-5">✅ فعال‌سازی مجدد<span wire:loading.delay wire:target="prepareServiceStatus" role="status" class="text-xs font-semibold">در حال بررسی…</span></button>
                                     @else
-                                        <p class="mt-4 rounded-xl bg-[#F6F8FA] p-4 text-xs leading-7 text-[#536C76]">فعال‌سازی این سرویس نیازمند بررسی پشتیبانی است.</p>
+                                        <p class="mt-4 rounded-xl bg-[#F5F5F7] p-4 text-xs leading-7 text-[#536C76]">فعال‌سازی این سرویس نیازمند بررسی پشتیبانی است.</p>
                                     @endif
                                 @endif
                             </section>
                         @endif
 
-                        <section class="dg-card mt-5 p-5 sm:p-7" aria-label="نام مشتری">
+                        <section class="dg-card mt-3 p-4 sm:p-5" aria-label="نام مشتری">
                             <div class="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                     <h3 class="dg-heading">نام مشتری</h3>
@@ -410,7 +411,7 @@
                             @endif
                             @if ($editingServiceLabel)
                                 <form wire:submit="saveServiceLabel" class="mt-5 space-y-3">
-                                    <label for="live-customer-label" class="block text-sm font-semibold text-[#1B2935]">نام مشتری</label>
+                                    <label for="live-customer-label" class="block text-sm font-semibold text-[#0B1220]">نام مشتری</label>
                                     <input id="live-customer-label" aria-describedby="live-customer-label-hint" type="text" wire:model="serviceLabelInput" maxlength="60" autocomplete="off"
                                         placeholder="مثلاً: مشتری شماره ۱"
                                         class="dg-field min-h-12 px-4">

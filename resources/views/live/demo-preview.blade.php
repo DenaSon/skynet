@@ -59,30 +59,31 @@
         </section>
 
         <section x-cloak x-show="demoSection === 'services'" aria-label="سرویس‌های نمونه">
-            <div class="mb-6">
+            <div class="mb-4">
                 <h1 class="dg-heading">سرویس‌های من</h1>
                 <p class="mt-2 text-sm text-[#536C76]">فهرست سرویس‌ها</p>
             </div>
-            <div class="mb-5 grid grid-cols-2 gap-3">
-                <section class="dg-card flex min-h-32 flex-col items-center justify-between gap-3 p-4 text-center">
+            <div class="mb-4 grid grid-cols-2 gap-3">
+                <section class="dg-card flex min-h-24 min-w-0 flex-col items-center justify-between gap-2 p-3 text-center sm:p-4">
                     <p class="text-xs font-semibold leading-5 text-[#536C76]">کل سرویس‌ها</p>
                     <p class="dg-stat block w-full text-center text-2xl sm:text-3xl">۱۸</p>
                 </section>
-                <section class="dg-card flex min-h-32 flex-col items-center justify-between gap-3 p-4 text-center">
+                <section class="dg-card flex min-h-24 min-w-0 flex-col items-center justify-between gap-2 p-3 text-center sm:p-4">
                     <p class="text-xs font-semibold leading-5 text-[#536C76]">فعال در سوابق داخلی</p>
                     <p class="dg-stat block w-full text-center text-2xl sm:text-3xl">۱۵</p>
                 </section>
             </div>
-            <div class="space-y-3">
+            <div class="space-y-2.5" data-layout="service-list">
                 @foreach ([
                     ['مشتری نمونه ۱', '۲۰ گیگابایت', '۳۰ روز', 'فعال در سوابق', 'neutral'],
                     ['مشتری نمونه ۲', '۵۰ گیگابایت', '۳۰ روز', 'فعال در سوابق', 'neutral'],
                     ['مشتری نمونه ۳', '۱۰ گیگابایت', '۱۵ روز', 'نیازمند پیگیری', 'warning'],
                 ] as [$customer, $traffic, $duration, $status, $tone])
-                    <article class="dg-card p-4 sm:p-5">
-                        <div class="flex flex-wrap items-start justify-between gap-3">
-                            <div class="min-w-0">
-                                <h2 class="break-words text-base font-extrabold text-[#1B2935]">{{ $customer }}</h2>
+                    <article class="dg-card p-3 sm:p-4" data-surface="service-row">
+                        <div class="flex flex-wrap items-start gap-2.5">
+                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F5F7] text-[#405C82]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></span>
+                            <div class="min-w-0 flex-1">
+                                <h2 class="break-words text-base font-extrabold text-[#0B1220]">{{ $customer }}</h2>
                                 <p class="mt-1 break-words text-xs leading-6 text-[#536C76]">سرویس اشتراک · {{ $duration }} · {{ $traffic }}</p>
                             </div>
                             <span class="dg-status" data-tone="{{ $tone }}">{{ $status }}</span>
@@ -93,22 +94,26 @@
         </section>
 
         <section x-cloak x-show="demoSection === 'credit'" aria-label="اعتبار نمونه">
-            <div class="mb-6">
+            <div class="mb-4">
                 <h1 class="dg-heading">اعتبار من</h1>
                 <p class="mt-2 text-sm text-[#536C76]">موجودی و آخرین درخواست‌های شارژ</p>
             </div>
-            <section class="dg-card-accent bg-gradient-to-bl from-[#E7F8F3] to-white p-7 md:p-9">
-                <p class="text-sm font-semibold text-[#087F73]">اعتبار قابل استفاده</p>
-                <p class="dg-stat mt-4 text-3xl" dir="ltr">۲٬۵۰۰٬۰۰۰ <span class="text-sm font-medium text-[#687987]">تومان</span></p>
+            <section class="dg-card dg-card-accent p-5 sm:p-7" data-surface="wallet">
+                <div class="flex items-center justify-between gap-3">
+                    <p class="text-sm font-semibold text-[#CBD5E1]">اعتبار قابل استفاده</p>
+                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#5EEAD4]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 10h18M16 15h2"/></svg></span>
+                </div>
+                <p class="dg-stat dg-wallet-balance mt-3" dir="ltr">۲٬۵۰۰٬۰۰۰ <span class="text-sm font-medium text-[#CBD5E1]">تومان</span></p>
             </section>
-            <section class="dg-card mt-5 p-5 md:p-7">
+            <section class="dg-card mt-3 p-4 sm:p-5">
                 <h2 class="mb-3 text-base font-extrabold">درخواست‌های اخیر شارژ</h2>
                 @foreach ([
                     ['۱٬۰۰۰٬۰۰۰', 'تأییدشده', 'success'],
                     ['۵۰۰٬۰۰۰', 'در انتظار بررسی واریز', 'warning'],
                 ] as [$amount, $status, $tone])
-                    <div class="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-[#F0F2F4] py-2.5 last:border-b-0">
-                        <p class="text-sm font-bold text-[#1B2935]">{{ $amount }} تومان</p>
+                    <div class="flex min-h-14 flex-wrap items-center gap-2.5 border-b border-[#E2E5E9] py-3 last:border-b-0" data-surface="topup-row">
+                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F5F7] text-[#405C82]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-5 5 5-5 5 5"/><path d="M5 16v4h14v-4"/></svg></span>
+                        <p class="min-w-0 flex-1 text-sm font-bold text-[#0B1220]">{{ $amount }} تومان</p>
                         <span class="dg-status" data-tone="{{ $tone }}">{{ $status }}</span>
                     </div>
                 @endforeach
