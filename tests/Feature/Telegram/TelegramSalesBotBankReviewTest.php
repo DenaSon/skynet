@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Jobs\FulfillPaidPlanOrderJob;
+use GuzzleHttp\Psr7\Request as PsrRequest;
 use App\Modules\Sales\Application\CalculatePlanQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\CreatePendingPlanOrder;
@@ -28,6 +29,7 @@ use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
+use SergiX44\Nutgram\Testing\FakeNutgram;
 
 function sb04VerifiedRials(int $claimId): int
 {
@@ -70,6 +72,23 @@ function sb04Bot(int $tg): Nutgram
 
     return $bot;
 }
+
+function sb04AdminBot(): Nutgram
+{
+    $route = new Route('POST', 'api/telegram/admin/webhook', static fn (): null => null);
+    $route->defaults('bot_key', TelegramBotContext::ADMIN);
+    $route->bind(request());
+    request()->setRouteResolver(static fn (): Route => $route);
+
+    $bot = Nutgram::fake();
+    require base_path('app/Interfaces/Telegram/routes/admin.php');
+    require base_path('app/Interfaces/Telegram/routes/legacy_text.php');
+    $bot->setCommonUser(TelegramUser::make(974001, false, 'Root'));
+    $bot->setCommonChat(Chat::make(974001, ChatType::PRIVATE));
+
+    return $bot;
+}
+
 
 /** @return array{buyer: User, root: User, order: int} */
 function sb04Order(bool $time = false): array
@@ -399,6 +418,74 @@ it('requires all gates before final approval and then queues one automatic RW ac
     expect(DB::table('billing_journals')->count())->toBe(1)
         ->and(DB::table('sales_payment_review_audits')->count())->toBe(1)
         ->and(DB::table('sales_bank_settlements')->count())->toBe(1);
+    Http::assertNothingSent();
+});
+
+it('generates a numeric review reference for purchase receipts and commits it only after final approval', function (): void {
+    $data = sb04Order();
+    config()->set('sales.manual_bank_review_enabled', true);
+    config()->set('sales.one_click_bank_review_enabled', true);
+    config()->set('sales.auto_fulfillment_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    config()->set('services.remnawave.squad_bindings_live_verified', true);
+    config()->set('telegram_notifications.enabled', true);
+    config()->set('telegram.sales.enabled', true);
+    Queue::fake();
+
+    $claim = app(ManualBankPayments::class)->submit(
+        SubscriptionViewer::telegram(974099), $data['order'],
+        'generated-purchase-photo', 'generated-purchase-unique', 704, 'sales',
+    );
+    $admin = sb04AdminBot();
+    $admin->hearCallbackQueryData('bank:decide:'.$claim.':a')->reply()->assertCalled('editMessageText');
+    $admin->hearText((string) intdiv(sb04VerifiedRials($claim), 10))->reply()->assertCalled('sendRichMessage');
+
+    $reference = null;
+    $token = null;
+    $admin->hearCallbackQueryData('bank:reference:generate')->reply()->assertRaw(
+        static function (PsrRequest $request) use (&$reference, &$token): bool {
+            $payload = FakeNutgram::getActualData($request);
+            $keyboard = $payload['reply_markup'] ?? [];
+            if (is_string($keyboard)) {
+                $keyboard = json_decode($keyboard, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $rich = $payload['rich_message'] ?? [];
+            if (is_string($rich)) {
+                $rich = json_decode($rich, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $html = is_array($rich) ? (string) ($rich['html'] ?? '') : '';
+            if (preg_match('/<tr><td>شماره رسید \/ شناسه پیگیری<\/td><td><b>([1-9][0-9]{19})<\/b><\/td><\/tr>/u', $html, $matches) !== 1) {
+                return false;
+            }
+            $reference = $matches[1];
+            $callback = $keyboard['inline_keyboard'][0][0]['callback_data'] ?? null;
+            if (! is_string($callback) || ! str_starts_with($callback, 'bank:apply:')) {
+                return false;
+            }
+            $token = substr($callback, strlen('bank:apply:'));
+
+            return preg_match('/\A[a-f0-9]{32}\z/D', $token) === 1
+                && str_contains($html, 'مبلغ سفارش');
+        }, index: 1,
+    );
+
+    expect($reference)->toBeString()
+        ->and(DB::table('sales_bank_settlements')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('sales_orders')->where('id', $data['order'])->value('status'))->toBe('pending_payment');
+
+    $admin->hearCallbackQueryData('bank:apply:'.$token)->reply()->assertCalled('editMessageText');
+
+    expect(DB::table('sales_bank_settlements')->where('payment_reference', $reference)->count())->toBe(1)
+        ->and(DB::table('billing_bank_reference_claims')->where('payment_reference', $reference)->count())->toBe(1)
+        ->and(DB::table('sales_orders')->where('id', $data['order'])->value('status'))->toBe('paid')
+        ->and(DB::table('billing_journals')->where('kind', 'direct_bank_sale')->count())->toBe(1)
+        ->and(DB::table('sales_fulfillment_outbox')->where('sales_order_id', $data['order'])->count())->toBe(1);
+
+    $admin->hearCallbackQueryData('bank:apply:'.$token)->reply()->assertCalled('editMessageText');
+    expect(DB::table('sales_bank_settlements')->count())->toBe(1)
+        ->and(DB::table('billing_journals')->count())->toBe(1);
+    Queue::assertPushed(FulfillPaidPlanOrderJob::class);
     Http::assertNothingSent();
 });
 

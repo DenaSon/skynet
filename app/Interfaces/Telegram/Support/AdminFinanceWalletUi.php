@@ -9,6 +9,8 @@ use App\Interfaces\Telegram\Notifications\WalletTopupNotificationOutbox;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Modules\Billing\Application\BrowseCustomerWallets;
 use App\Modules\Billing\Application\BrowsePhotoTopups;
+use App\Modules\Billing\Application\GeneratePaymentReference;
+use App\Modules\Billing\Application\ViewWallet;
 use App\Modules\Billing\Application\CreditVerifiedAdminBankTopup;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Billing\Application\ReviewTopup;
@@ -39,6 +41,8 @@ final readonly class AdminFinanceWalletUi
         private BrowseCustomerWallets $wallets,
         private ReadAdminWalletSummary $summary,
         private BrowsePhotoTopups $photos,
+        private ViewWallet $viewWallet,
+        private GeneratePaymentReference $references,
         private BillingReviewTokens $tokens,
         private ReviewTopup $review,
         private CreditVerifiedAdminBankTopup $adminCredits,
@@ -767,8 +771,8 @@ final readonly class AdminFinanceWalletUi
                 '<b>🔎 بررسی شارژ · مرحله ۲ از ۳</b>'
                 ."\n\nدرخواست #{$row['id']} · مبلغ بانک: <b>"
                 .TelegramUi::toman($bankAmountRials).' تومان</b>'
-                ."\n\nمبلغ مطابقت دارد. حالا شناسه <b>واقعی و یکتای تراکنش بانکی</b> را وارد کنید.",
-                $this->backTopups());
+                ."\n\nشماره رسید را وارد کنید یا برای تولید خودکار شماره پیگیری، دکمه زیر را بزنید.",
+                $this->referenceKeyboard());
 
             return true;
         }
@@ -787,21 +791,86 @@ final readonly class AdminFinanceWalletUi
 
             return true;
         }
-        $this->clear($actor->userId);
-
-        $token = $this->tokens->issue($actor->userId, $row['id'], true, $reference, $bankAmountRials);
-        $this->render($bot,
-            '<b>✅ تأیید نهایی شارژ · مرحله ۳ از ۳</b>'."\n\nکاربر #{$row['user_id']} · درخواست #{$row['id']}"
-            ."\nمبلغ درخواست: <b>".TelegramUi::toman($row['amount_rials']).' تومان</b>'
-            ."\nمبلغ تأییدشده بانک: <b>".TelegramUi::toman($bankAmountRials).' تومان</b>'
-            ."\nشناسه بانک: ".TelegramUi::code($reference)
-            ."\n\n<b>تا زدن دکمه «تأیید و افزایش موجودی»، شارژ در صف باقی می‌ماند.</b>"
-            ."\nآیا دریافت واقعی وجه را در گردش بانک بررسی کرده‌اید؟",
-            InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('✅ تأیید و افزایش موجودی', callback_data: 'finance:topup:apply:'.$token, style: ButtonStyle::SUCCESS))
-                ->addRow(InlineKeyboardButton::make('◀️ انصراف', callback_data: 'finance:topups:1')));
+        $this->completeReference($bot, $actor, $reference);
 
         return true;
+    }
+
+    public function generateReference(Nutgram $bot): void
+    {
+        $actor = $this->topupReviewer($bot);
+        if ($actor === null) {
+            return;
+        }
+        if (! $this->enabled()) {
+            $this->notice($bot, 'بررسی شارژ فعلاً در دسترس نیست.');
+            return;
+        }
+        $this->completeReference($bot, $actor, null);
+    }
+
+    /** @param string|null $reference A manually entered value; null requests a generated numeric value. */
+    private function completeReference(Nutgram $bot, TelegramActor $actor, ?string $reference): void
+    {
+        $key = $this->key($actor->userId);
+        try {
+            $prepared = Cache::lock($key.':reference-lock', 10)->block(2, function () use ($key, $actor, $reference): ?array {
+                $state = Cache::get($key);
+                if (! is_array($state) || ($state['kind'] ?? null) !== 'reference'
+                    || ! is_int($state['topup'] ?? null) || ! is_int($state['verified_amount_rials'] ?? null)) {
+                    return null;
+                }
+                $row = $this->photo($actor->userId, (string) $state['topup']);
+                $amount = $state['verified_amount_rials'];
+                if ($row === null || $amount !== $row['amount_rials']) {
+                    Cache::forget($key);
+                    return null;
+                }
+                $value = $reference ?? $this->references->handle();
+                if (preg_match('/\A[A-Z0-9_-]{6,64}\z/D', $value) !== 1) {
+                    return null;
+                }
+                $token = $this->tokens->issue($actor->userId, $row['id'], true, $value, $amount);
+                Cache::forget($key);
+                return ['row' => $row, 'amount' => $amount, 'reference' => $value, 'token' => $token];
+            });
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->notice($bot, 'شماره رسید تولید نشد؛ دوباره تلاش کنید.');
+            return;
+        }
+        if (! is_array($prepared)) {
+            $this->notice($bot, 'مرحله ورود شماره رسید منقضی شده یا رسید دیگر در صف بررسی نیست.');
+            return;
+        }
+        $row = $prepared['row'];
+        $amount = $prepared['amount'];
+        $reference = $prepared['reference'];
+        $currentBalance = $this->viewWallet->handle($row['user_id'])->balanceRials;
+        $projectedBalance = $currentBalance + $row['amount_rials'];
+        $text = '<b>✅ تأیید نهایی شارژ · مرحله ۳ از ۳</b>'
+            ."\n\nکاربر #{$row['user_id']} · درخواست #{$row['id']}"
+            ."\nمبلغ درخواست: <b>".TelegramUi::toman($row['amount_rials']).' تومان</b>'
+            ."\nمبلغ تأییدشده بانک: <b>".TelegramUi::toman($amount).' تومان</b>'
+            ."\nموجودی فعلی: ".TelegramUi::toman($currentBalance).' تومان'
+            ."\nموجودی پس از شارژ: <b>".TelegramUi::toman($projectedBalance).' تومان</b>'
+            ."\nشماره رسید / شناسه پیگیری: ".TelegramUi::code($reference)
+            ."\n\n<b>تا زدن دکمه «تأیید و افزایش موجودی»، شارژ در صف باقی می‌ماند.</b>"
+            ."\nآیا دریافت وجه و مبلغ را در گردش واقعی بانک بررسی کرده‌اید؟";
+        $t = static fn (string $label, string $value): string => '<tr><td>'.TelegramUi::escape($label)
+            .'</td><td><b>'.TelegramUi::escape($value).'</b></td></tr>';
+        $html = '<h3>تأیید نهایی شارژ کیف پول</h3><table bordered striped compact>'
+            .$t('کاربر', '#'.$row['user_id'])
+            .$t('مبلغ شارژ', TelegramUi::toman($row['amount_rials']).' تومان')
+            .$t('مبلغ بررسی‌شده بانک', TelegramUi::toman($amount).' تومان')
+            .$t('موجودی فعلی', TelegramUi::toman($currentBalance).' تومان')
+            .$t('موجودی پس از شارژ', TelegramUi::toman($projectedBalance).' تومان')
+            .$t('شماره رسید / شناسه پیگیری', $reference)
+            .'</table><footer>تأیید نهایی فقط پس از بررسی دریافت وجه و تطبیق مبلغ در گردش واقعی بانک.</footer>';
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('✅ تأیید و افزایش موجودی', callback_data: 'finance:topup:apply:'.$prepared['token'], style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('◀️ انصراف', callback_data: 'finance:topups:1'));
+        $this->render($bot, $text, $keyboard, $html);
     }
 
     public function apply(Nutgram $bot, string $token): void
@@ -937,6 +1006,13 @@ final readonly class AdminFinanceWalletUi
     private function clear(int $operatorId): void
     {
         Cache::forget($this->key($operatorId));
+    }
+
+    private function referenceKeyboard(): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('🎲 تولید شماره رسید', callback_data: 'finance:topup:reference:generate'))
+            ->addRow(InlineKeyboardButton::make('◀️ صف رسیدهای شارژ', callback_data: 'finance:topups:1'));
     }
 
     private function backTopups(): InlineKeyboardMarkup

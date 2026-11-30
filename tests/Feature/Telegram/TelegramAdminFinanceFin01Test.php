@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Interfaces\Telegram\Support\BillingReviewTokens;
 use App\Modules\Billing\Application\BrowseCustomerWallets;
+use App\Modules\Billing\Application\GeneratePaymentReference;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Billing\Application\RequestTopup;
 use App\Modules\Billing\Application\SubmitTopupPhoto;
@@ -148,6 +149,74 @@ it('requires the real bank reference and one-use confirmation for a Sales photo 
         ->and(DB::table('billing_postings')->count())->toBe(2);
     $bot->hearCallbackQueryData('finance:topup:apply:'.$token)->reply()->assertCalled('editMessageText');
     expect(DB::table('billing_journals')->count())->toBe(1);
+});
+
+it('generates a numeric reference for photo topups and previews the current and resulting wallet balances', function (): void {
+    $root = fin01Admin();
+    $customer = User::factory()->create();
+    PanelWalletFunding::credit($customer->id, 1_200_000);
+    $bot = fin01Bot(987601, $root);
+    $id = app(RequestTopup::class)->handle($customer->id, 800000, 'fin01:generated:topup');
+    app(SubmitTopupPhoto::class)->handle($customer->id, $id, 991099, 'generated-file-id', 'generated-unique-id', 199);
+
+    $bot->hearCallbackQueryData('finance:topup:decision:'.$id.':a')->reply()->assertCalled('editMessageText');
+    $bot->hearText('80000')->reply()->assertCalled('sendMessage');
+
+    $reference = null;
+    $token = null;
+    $bot->hearCallbackQueryData('finance:topup:reference:generate')->reply()->assertRaw(
+        static function (Request $request) use (&$reference, &$token): bool {
+            $data = fin01Data($request);
+            $html = fin01Rich($data);
+            if (preg_match('/<tr><td>شماره رسید \/ شناسه پیگیری<\/td><td><b>([1-9][0-9]{19})<\/b><\/td><\/tr>/u', $html, $matches) !== 1
+                || ! str_contains($html, '120,000 تومان')
+                || ! str_contains($html, '200,000 تومان')) {
+                return false;
+            }
+            $reference = $matches[1];
+            $callback = $data['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null;
+            if (! is_string($callback) || ! str_starts_with($callback, 'finance:topup:apply:')) {
+                return false;
+            }
+            $token = substr($callback, strlen('finance:topup:apply:'));
+
+            return preg_match('/\A[a-f0-9]{24}\z/D', $token) === 1;
+        }, index: 1,
+    );
+
+    expect($reference)->toBeString()
+        ->and(DB::table('billing_topups')->where('id', $id)->value('payment_reference'))->toBeNull()
+        ->and(DB::table('billing_journals')->where('kind', 'topup')->count())->toBe(0)
+        ->and(DB::table('billing_verified_receipts')->count())->toBe(0);
+
+    $bot->hearCallbackQueryData('finance:topup:apply:'.$token)->reply()->assertCalled('editMessageText');
+
+    expect(DB::table('billing_topups')->where('id', $id)->value('payment_reference'))->toBe($reference)
+        ->and(DB::table('billing_verified_receipts')->where('payment_reference', $reference)->count())->toBe(1)
+        ->and(DB::table('billing_bank_reference_claims')->where('payment_reference', $reference)->count())->toBe(1)
+        ->and(DB::table('billing_journals')->where('kind', 'topup')->count())->toBe(1)
+        ->and(app(ViewWallet::class)->handle($customer->id)->balanceRials)->toBe(2_000_000);
+
+    $bot->hearCallbackQueryData('finance:topup:apply:'.$token)->reply()->assertCalled('editMessageText');
+    expect(DB::table('billing_journals')->where('kind', 'topup')->count())->toBe(1);
+});
+
+it('generates 20-digit numeric references and skips references already claimed globally', function (): void {
+    $generator = app(GeneratePaymentReference::class);
+    $first = $generator->handle();
+
+    expect(preg_match('/\A[1-9][0-9]{19}\z/D', $first))->toBe(1);
+
+    DB::table('billing_bank_reference_claims')->insert([
+        'payment_reference' => $first,
+        'source_type' => 'sales_order',
+        'source_id' => 991100,
+        'verified_at' => now(),
+    ]);
+
+    $second = $generator->handle();
+    expect(preg_match('/\A[1-9][0-9]{19}\z/D', $second))->toBe(1)
+        ->and($second)->not->toBe($first);
 });
 
 it('rejects a topup without credit and denies revoked, non-root or nonprivate actors', function (): void {

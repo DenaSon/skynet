@@ -156,7 +156,7 @@ final class TelegramUi
             'مبلغ سفارش: '.number_format(intdiv((int) $receipt->amountRials + 9, 10)).' تومان',
             'مبلغ واریزی بانک: بررسی نشده',
             '',
-            '⚠️ قبل از تأیید، مبلغ و شناسه واریز را در بانک بررسی کنید.',
+            '⚠️ قبل از تأیید، دریافت وجه و مبلغ را در گردش واقعی بانک بررسی کنید.',
         ]);
     }
 
@@ -192,11 +192,11 @@ final class TelegramUi
             $rows .= self::receiptRichRow('نام کاربری مشتری', $customer);
         }
         if ($bankReference !== null) {
-            $rows .= self::receiptRichRow('شناسه بانک', $bankReference);
+            $rows .= self::receiptRichRow('شماره رسید / شناسه پیگیری', $bankReference);
         }
 
         return '<h2>🔎 بررسی واریز سفارش</h2><table bordered striped compact>'.$rows.'</table>'
-            .'<footer>⚠️ تأیید فقط پس از تطبیق مبلغ واقعی و شناسه تراکنش در بانک مجاز است.</footer>';
+            .'<footer>⚠️ تأیید فقط پس از بررسی دریافت وجه و تطبیق مبلغ در گردش واقعی بانک مجاز است.</footer>';
     }
 
     private static function receiptRichRow(string $label, string $value): string
