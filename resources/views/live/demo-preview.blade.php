@@ -198,7 +198,7 @@
         </section>
 
         <section x-cloak x-show="demoSection === 'shop'" aria-label="پلن‌های منتشرشده نمایندگی">
-            <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 class="dg-heading">پلن‌های نمایندگی</h1>
                     <p class="mt-2 text-sm leading-7 text-[#536C76]">تعرفه‌های به‌روز نمایندگی</p>
@@ -210,18 +210,18 @@
             @if (count($plans) === 0)
                 <section class="dg-empty">در حال حاضر پلنی برای نمایش موجود نیست.</section>
             @else
-                <h2 class="text-lg font-extrabold text-[#1B2935]">📦 پلن‌های آماده</h2>
+                <h2 class="flex items-center gap-2 text-lg font-extrabold text-[#0B1220]"><span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E7F8F3] text-[#087F73]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M4 10h16M9 4v6m6-6v6"/></svg></span> پلن‌های آماده</h2>
                 <p class="mt-1 mb-4 text-xs leading-6 text-[#536C76]">تعرفه‌های منتشرشده نمایندگی</p>
                 <div class="grid grid-cols-1 justify-items-center gap-3 sm:grid-cols-2 sm:gap-4">
                     @foreach ($plans as $plan)
-                        <article class="dg-card dg-plan-card flex flex-col p-4 sm:p-5" data-tone="{{ ['teal', 'blue', 'sand'][$loop->index % 3] }}">
-                            <h2 class="break-words text-base font-extrabold text-[#1B2935]">{{ $plan['name'] }}</h2>
-                            <p class="mt-2 text-sm font-extrabold leading-7 text-[#354C58]">{{ \App\Support\PersianCalendar::number((string) ( number_format($plan['durationDays']) )) }} روز · {{ \App\Support\PersianCalendar::number((string) ( $plan['trafficGb'] === null ? 'حجم نامحدود' : number_format($plan['trafficGb']).' گیگابایت' )) }}</p>
-                            <p class="dg-stat mt-4 text-[#087F73]" dir="ltr">{{ $toman($plan['resellerRials']) }} <span class="text-xs font-medium text-[#536C76]">تومان</span></p>
-                            <p class="mt-1 text-xs text-[#536C76]">با تخفیف نمایندگی {{ \App\Support\PersianCalendar::number((string) ( $plan['discountPercent'] )) }}٪</p>
+                        <article class="dg-card dg-plan-card flex flex-col p-4 sm:p-5" data-surface="plan" data-tone="{{ ['teal', 'blue', 'sand'][$loop->index % 3] }}">
+                            <h2 class="break-words text-base font-extrabold text-[#0B1220]">{{ $plan['name'] }}</h2>
+                            <p class="mt-3 rounded-xl bg-[#F5F5F7] px-3 py-2 text-sm font-extrabold leading-7 text-[#354C58]">{{ \App\Support\PersianCalendar::number((string) ( number_format($plan['durationDays']) )) }} روز · {{ \App\Support\PersianCalendar::number((string) ( $plan['trafficGb'] === null ? 'حجم نامحدود' : number_format($plan['trafficGb']).' گیگابایت' )) }}</p>
+                            <p class="dg-stat mt-4 text-[#087F73]" data-value="plan-price" dir="ltr">{{ $toman($plan['resellerRials']) }} <span class="text-xs font-medium text-[#536C76]">تومان</span></p>
+                            <p class="mt-2 self-start rounded-lg bg-[#E7F8F3] px-2.5 py-1 text-xs font-semibold text-[#087F73]">با تخفیف نمایندگی {{ \App\Support\PersianCalendar::number((string) ( $plan['discountPercent'] )) }}٪</p>
                             <div class="mt-4 flex items-center justify-between gap-3 border-t border-[#E7ECEF] pt-3 text-xs text-[#536C76]">
                                 <span>قیمت عمومی</span>
-                                <span dir="ltr" class="font-semibold text-[#1B2935]">{{ $toman($plan['publicRials']) }} تومان</span>
+                                <span dir="ltr" class="font-semibold text-[#0B1220]">{{ $toman($plan['publicRials']) }} تومان</span>
                             </div>
                         </article>
                     @endforeach
@@ -229,34 +229,34 @@
             @endif
 
             {{-- This is an illustrative UI sample, never a reseller quote or an order form. --}}
-            <section class="dg-card mt-6 p-5 sm:p-7" aria-label="پلن‌ساز آزمایشی"
+            <section class="dg-card mt-5 p-4 sm:p-6" data-surface="plan-selection" aria-label="پلن‌ساز آزمایشی"
                 x-data="{ demoBuilderStep: 'volume', demoGb: 75, demoDays: 30 }">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-extrabold text-[#1B2935]">🧩 پلن‌ساز نمایندگی</h2>
+                    <h2 class="flex items-center gap-2 text-lg font-extrabold text-[#0B1220]"><span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E7F8F3] text-[#087F73]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="#F0F9F6"/><circle cx="15" cy="17" r="2.5" fill="#F0F9F6"/></svg></span> پلن‌ساز نمایندگی</h2>
                     <span class="dg-status" data-tone="neutral">نمونه تعاملی</span>
                 </div>
                 <p class="mt-2 text-xs leading-7 text-[#617380]">مراحل انتخاب را امتحان کنید. قیمت و سفارش واقعی فقط در حساب نماینده قابل مشاهده‌اند.</p>
 
                 <div x-show="demoBuilderStep === 'volume'">
                     <p class="mt-6 text-xs font-bold text-[#087F73]">مرحله ۱ از ۲ · حجم سرویس</p>
-                    <div class="mt-4 flex items-center justify-between gap-3">
-                        <label for="demo-builder-gb" class="text-sm font-bold text-[#1B2935]">حجم موردنیاز را انتخاب کنید</label>
-                        <span class="shrink-0 text-lg font-extrabold tabular-nums text-[#087F73]"
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F5F7] p-3">
+                        <label for="demo-builder-gb" class="text-sm font-bold text-[#0B1220]">حجم موردنیاز را انتخاب کنید</label>
+                        <span class="max-w-full break-words text-xl font-extrabold tabular-nums text-[#087F73] sm:text-2xl"
                             x-text="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoGb)) + ' گیگابایت'">۷۵ گیگابایت</span>
                     </div>
                     <input id="demo-builder-gb" type="range" name="demo_volume_gb" min="1" max="500" step="1"
                         x-model.number="demoGb" x-bind:aria-valuetext="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoGb)) + ' گیگابایت'"
                         aria-describedby="demo-builder-gb-hint"
-                        class="mt-4 h-11 w-full cursor-pointer accent-[#14B8A6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]" />
+                        class="dg-builder-range mt-4 h-11 w-full cursor-pointer accent-[#087F73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]" />
                     <p id="demo-builder-gb-hint" class="mt-1 flex justify-between gap-3 text-xs text-[#536C76]">
                         <span>۱ گیگ</span><span>۵۰۰ گیگ</span>
                     </p>
-                    <div class="mt-5 flex flex-wrap gap-2" role="group" aria-label="حجم‌های آماده نمونه">
+                    <div class="mt-4 grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 sm:grid-cols-4" role="group" aria-label="حجم‌های آماده نمونه">
                         @foreach ([1, 10, 20, 30, 50, 75, 100, 150, 250, 500] as $gb)
                             <button type="button" x-on:click="demoGb = {{ $gb }}"
                                 x-bind:aria-pressed="demoGb === {{ $gb }} ? 'true' : 'false'"
                                 x-bind:class="demoGb === {{ $gb }} ? 'border-[#14B8A6] bg-[#E7F8F3] text-[#087F73]' : 'border-[#E7ECEF] bg-white text-[#354C58]'"
-                                class="min-h-11 rounded-xl border px-3 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]">{{ \App\Support\PersianCalendar::number((string) ( $gb )) }} گیگ</button>
+                                class="min-h-11 min-w-0 break-words rounded-xl border px-2 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]">{{ \App\Support\PersianCalendar::number((string) ( $gb )) }} گیگ</button>
                         @endforeach
                     </div>
                     <div class="mt-5 flex items-center justify-between gap-3">
@@ -275,24 +275,24 @@
                 <div x-cloak x-show="demoBuilderStep === 'days'">
                     <p class="mt-6 text-xs font-bold text-[#087F73]">مرحله ۲ از ۲ · مدت سرویس</p>
                     <p class="mt-2 text-sm font-semibold text-[#536C76]">حجم: <span x-text="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoGb)) + ' گیگابایت'"></span></p>
-                    <div class="mt-4 flex items-center justify-between gap-3">
-                        <label for="demo-builder-days" class="text-sm font-bold text-[#1B2935]">مدت سرویس را به روز مشخص کنید</label>
-                        <span class="shrink-0 text-lg font-extrabold tabular-nums text-[#087F73]"
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F5F7] p-3">
+                        <label for="demo-builder-days" class="text-sm font-bold text-[#0B1220]">مدت سرویس را به روز مشخص کنید</label>
+                        <span class="max-w-full break-words text-xl font-extrabold tabular-nums text-[#087F73] sm:text-2xl"
                             x-text="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoDays)) + ' روز'">۳۰ روز</span>
                     </div>
                     <input id="demo-builder-days" type="range" name="demo_duration_days" min="7" max="180" step="1"
                         x-model.number="demoDays" x-bind:aria-valuetext="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoDays)) + ' روز'"
                         aria-describedby="demo-builder-days-hint"
-                        class="mt-4 h-11 w-full cursor-pointer accent-[#14B8A6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]" />
+                        class="dg-builder-range mt-4 h-11 w-full cursor-pointer accent-[#087F73] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]" />
                     <p id="demo-builder-days-hint" class="mt-1 flex justify-between gap-3 text-xs text-[#536C76]">
                         <span>۷ روز</span><span>۱۸۰ روز</span>
                     </p>
-                    <div class="mt-5 flex flex-wrap gap-2" role="group" aria-label="مدت‌های آماده نمونه">
+                    <div class="mt-4 grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 sm:grid-cols-4" role="group" aria-label="مدت‌های آماده نمونه">
                         @foreach ([7, 15, 30, 60, 90, 180] as $days)
                             <button type="button" x-on:click="demoDays = {{ $days }}"
                                 x-bind:aria-pressed="demoDays === {{ $days }} ? 'true' : 'false'"
                                 x-bind:class="demoDays === {{ $days }} ? 'border-[#14B8A6] bg-[#E7F8F3] text-[#087F73]' : 'border-[#E7ECEF] bg-white text-[#354C58]'"
-                                class="min-h-11 rounded-xl border px-3 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]">{{ \App\Support\PersianCalendar::number((string) ( $days )) }} روز</button>
+                                class="min-h-11 min-w-0 break-words rounded-xl border px-2 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#087F73]">{{ \App\Support\PersianCalendar::number((string) ( $days )) }} روز</button>
                         @endforeach
                     </div>
                     <div class="mt-5 flex items-center justify-between gap-3">
@@ -313,9 +313,9 @@
                 </div>
 
                 <div x-cloak x-show="demoBuilderStep === 'review'">
-                    <div class="mt-6 rounded-2xl bg-[#F6F8FA] p-4">
+                    <div class="mt-5 rounded-2xl border border-[#E2E5E9] bg-[#F5F5F7] p-4" data-surface="selection-summary">
                         <p class="text-xs font-semibold text-[#536C76]">مشخصات انتخاب‌شده · نمونه</p>
-                        <p class="mt-2 text-base font-extrabold text-[#1B2935]">
+                        <p class="mt-2 text-base font-extrabold text-[#0B1220]">
                             <span x-text="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoGb)) + ' گیگابایت'"></span> · <span x-text="new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(Number(demoDays)) + ' روز'"></span>
                         </p>
                         <p class="mt-3 text-xs leading-7 text-[#617380]">در این پیش‌نمایش قیمت محاسبه نمی‌شود و سفارشی ثبت نخواهد شد.</p>
