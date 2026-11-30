@@ -293,10 +293,17 @@ final readonly class ChangeAdminArianetIpv4
                 }
 
                 $standalone = self::isStandalone($freshRow->coordination_state);
+                $automatic = self::pendingAutomatic($freshRow->coordination_state);
+                $coordinationState = $automatic === null ? $freshRow->coordination_state
+                    : json_encode([
+                        ...$automatic,
+                        'verifiedActionId' => (int) $freshRow->action_id,
+                        'verifiedIp' => $newIp,
+                    ], JSON_THROW_ON_ERROR);
                 DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
                     'status' => $standalone ? 'completed' : 'awaiting_coordination',
                     'active_server_id' => $standalone ? null : $serverId,
-                    'new_ipv4' => $newIp, 'updated_at' => now(),
+                    'new_ipv4' => $newIp, 'coordination_state' => $coordinationState, 'updated_at' => now(),
                 ]);
             } elseif (in_array($action['status'] ?? null, ['error', 'failed'], true)) {
                 DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
@@ -353,6 +360,10 @@ final readonly class ChangeAdminArianetIpv4
                 'status' => $coordinate ? 'awaiting_coordination' : 'reviewed',
                 'active_server_id' => $coordinate ? $serverId : null,
                 'new_ipv4' => $changed ? $current['currentIp'] : null,
+                // A manual review is not an exact successful action receipt.
+                // Keep the existing separately confirmed recovery path.
+                'coordination_state' => self::pendingAutomatic($row->coordination_state) !== null
+                    ? null : $row->coordination_state,
                 'updated_at' => now(),
             ]);
         });
@@ -488,15 +499,15 @@ final readonly class ChangeAdminArianetIpv4
     }
 
     /** @param array<string,mixed> $node
-     * @param array<mixed> $dns
-     * @param array<mixed> $hosts
+     * @param  array<mixed>  $dns
+     * @param  array<mixed>  $hosts
      */
     public static function scopeHash(array $node, array $dns, array $hosts): string
     {
         return hash('sha256', json_encode([array_diff_key($node, ['connected' => true]), $dns, $hosts], JSON_THROW_ON_ERROR));
     }
 
-    /** @return array{mode:string,scopeHash:string}|null */
+    /** @return array{mode:string,scopeHash:string,verifiedActionId:int|null,verifiedIp:string|null}|null */
     public static function pendingAutomatic(?string $json): ?array
     {
         $state = $json === null ? null : json_decode($json, true);
@@ -505,7 +516,12 @@ final readonly class ChangeAdminArianetIpv4
             return null;
         }
 
-        return ['mode' => $state['mode'], 'scopeHash' => $state['scopeHash']];
+        return [
+            'mode' => $state['mode'],
+            'scopeHash' => $state['scopeHash'],
+            'verifiedActionId' => is_int($state['verifiedActionId'] ?? null) ? $state['verifiedActionId'] : null,
+            'verifiedIp' => is_string($state['verifiedIp'] ?? null) ? $state['verifiedIp'] : null,
+        ];
     }
 
     public static function isAutomatic(?string $json): bool

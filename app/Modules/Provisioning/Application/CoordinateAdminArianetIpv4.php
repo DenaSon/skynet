@@ -88,7 +88,11 @@ final readonly class CoordinateAdminArianetIpv4
                 || (int) $row->actor_user_id !== $actorId
                 || $row->status !== 'awaiting_coordination'
                 || ($version === 3
-                    ? ($automatic === null || ! $this->changes->enabled())
+                    ? ($automatic === null || ! $this->changes->enabled()
+                        || $automatic['verifiedActionId'] === null
+                        || $automatic['verifiedActionId'] < 1
+                        || $automatic['verifiedActionId'] !== (int) $row->action_id
+                        || $automatic['verifiedIp'] !== $row->new_ipv4)
                     : ($version !== 2 || $row->coordination_state !== null))) {
                 throw new RuntimeException('IPv4 coordination is unavailable or already registered.');
             }
@@ -184,6 +188,9 @@ final readonly class CoordinateAdminArianetIpv4
                 'node' => $node, 'inventory' => $inventory, 'peers' => $peers,
                 'steps' => $steps,
             ];
+            if ($version === 3) {
+                $state['cloudActionId'] = (int) $row->action_id;
+            }
             $updated = DB::table(self::TABLE)->where('id', $row->id)
                 ->where('status', 'awaiting_coordination')
                 ->where('active_server_id', $serverId)
@@ -614,7 +621,9 @@ final readonly class CoordinateAdminArianetIpv4
         $state = $this->decode($row->coordination_state);
         if ($row->status !== 'awaiting_coordination' || $state === null
             || $state['owner'] !== $actorId || $state['serverId'] !== $serverId
-            || $state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4) {
+            || $state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4
+            || ($state['version'] === 3 && (! is_int($state['cloudActionId'] ?? null)
+                || $state['cloudActionId'] < 1 || $state['cloudActionId'] !== (int) $row->action_id))) {
             throw new RuntimeException('Operation belongs to another actor or has changed.');
         }
 

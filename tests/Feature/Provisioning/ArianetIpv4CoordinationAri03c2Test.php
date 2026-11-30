@@ -809,7 +809,6 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
     Http::assertNothingSent();
 });
 
-
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
 function ari8Automatic(): array
 {
@@ -846,6 +845,7 @@ it('uses a single confirmation to wait for Cloud then update the Node before DNS
 
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
+    $api->hosts[2]['port'] = 5678;
     $job->handle($changes, $coordination);
     $plan = $coordination->status($actor, ARI8_SERVER);
     expect($plan['version'])->toBe(3)
@@ -912,4 +912,46 @@ it('ignores stale queued operations and does not let a legacy plan button author
         ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
     $job->handle($changes, $coordination);
     expect($coordination->status($actor, ARI8_SERVER)['version'])->toBe(3);
+});
+
+it('rejects selected Host endpoint changes while the Cloud action is pending', function (string $field): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    switch ($field) {
+        case 'port':
+            $api->hosts[0]['port'] = 9443;
+            break;
+        case 'disabled':
+            $api->hosts[0]['isDisabled'] = true;
+            break;
+        case 'profile':
+            $api->hosts[0]['inbound']['configProfileUuid'] = ARI8_PEER;
+            break;
+        case 'inbound':
+            $api->hosts[0]['inbound']['configProfileInboundUuid'] = ARI8_PEER;
+            break;
+    }
+
+    $job->handle($changes, $coordination);
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull()
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
+})->with(['port', 'disabled', 'profile', 'inbound']);
+
+it('requires persisted exact action success even when a pending automatic journal has a new IP', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    DB::table('arianet_cloud_ipv4_changes')->where('id', $id)->update([
+        'status' => 'awaiting_coordination', 'new_ipv4' => ARI8_NEW,
+    ]);
+
+    expect(fn () => $coordination->prepare($actor, ARI8_SERVER, $id, 3))->toThrow(RuntimeException::class);
+    $job->handle($changes, $coordination);
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
 });

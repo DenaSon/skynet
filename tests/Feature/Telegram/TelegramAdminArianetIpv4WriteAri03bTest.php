@@ -5,7 +5,9 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
+use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks;
+use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -553,8 +555,39 @@ it('retains the lock for a changed linked IPv4 discovered during review and bloc
     $review = $changes->reviewUnknown($user->id, ARI5_SERVER);
     $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']);
     expect($changes->status($user->id, ARI5_SERVER))->toMatchArray([
-        'status' => 'awaiting_coordination', 'newIpv4' => '62.144.51.206',
+        'status' => 'awaiting_coordination', 'newIpv4' => '62.144.51.206', 'automatic' => false,
     ]);
+    $id = $changes->status($user->id, ARI5_SERVER)['id'];
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    expect(fn () => $coordination->prepare($user->id, ARI5_SERVER, $id, 3))->toThrow(RuntimeException::class);
+    (new ContinueArianetIpv4ChangeJob($user->id, ARI5_SERVER, $id))->handle($changes, $coordination);
+    expect($coordination->status($user->id, ARI5_SERVER))->toBeNull();
     expect(fn () => $links->apply($user->id, $unlink))->toThrow(RuntimeException::class);
+    ari5OnlyCloudPost(1);
+});
+
+it('keeps a manually reviewed failed Cloud action outside automatic coordination', function (): void {
+    $user = ari5Root();
+    ari5Link($user);
+    $state = ari5State();
+    ari5Fake($state);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    $changes->apply($user->id, ARI5_SERVER, $prepared['token']);
+    $state['actionStatus'] = 'failed';
+    $state['ipv4'] = '62.144.51.206';
+    expect($changes->reconcile($user->id, ARI5_SERVER)['status'])->toBe('needs_review');
+    $this->travel(11)->minutes();
+
+    $review = $changes->reviewUnknown($user->id, ARI5_SERVER);
+    $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']);
+    $row = $changes->status($user->id, ARI5_SERVER);
+    expect($row)->toMatchArray([
+        'status' => 'awaiting_coordination', 'automatic' => false, 'actionId' => 87,
+    ]);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    (new ContinueArianetIpv4ChangeJob($user->id, ARI5_SERVER, $row['id']))->handle($changes, $coordination);
+    expect(fn () => $coordination->prepare($user->id, ARI5_SERVER, $row['id'], 3))->toThrow(RuntimeException::class);
+    expect($coordination->status($user->id, ARI5_SERVER))->toBeNull();
     ari5OnlyCloudPost(1);
 });
