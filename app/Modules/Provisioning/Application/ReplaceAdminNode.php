@@ -105,7 +105,7 @@ final readonly class ReplaceAdminNode
         foreach ($peerManagementDnsAddresses as $peerAddress) {
             try {
                 $peerDns = $this->dns->replacementRecord($actorId, $peerAddress);
-            } catch (\Throwable $exception) {
+            } catch (Throwable $exception) {
                 throw new RuntimeException(
                     'A peer Node management hostname cannot be verified; manual review required.',
                     0,
@@ -176,7 +176,7 @@ final readonly class ReplaceAdminNode
                 $resolved = strtolower($host['address']) === strtolower($current['address']) && $nodeDns !== null
                     ? $nodeDns
                     : $this->dns->replacementRecord($actorId, $host['address']);
-            } catch (\Throwable $exception) {
+            } catch (Throwable $exception) {
                 throw new RuntimeException(
                     'A Host with empty Node membership has an ambiguous address; manual review required.',
                     0,
