@@ -1,3 +1,9 @@
+## NW-05 — replacement confirmation and recovery hardening (2026-11-30; source patch)
+
+- Ignore only the live Node connection flag when comparing confirmed and fresh replacement inventories. Keep all other Node/Host/DNS evidence, revisions, ownership, write gates, locks and one-shot checkpoint policy unchanged.
+- Distinguish proven preflight rejection from uncertain or already-started transfer. Offer a fresh review for preflight failure and GET-only reconciliation for ambiguous transfer; never retry a consumed write. Log only allowlisted guard reason categories, exception type/code and failure phase, never raw Provider messages or payloads.
+- Source regression tests are included; CI, deployment and real client acceptance remain separate. No migration, ENV, dependency or live Provider operation in this patch.
+
 ## Technical host login isolation (2026-11-29)
 
 - The public technical host `xdeploy.ir` (and `www.xdeploy.ir`) returns 404 only for the shared human password-login endpoints `GET /login` and `POST /login`.

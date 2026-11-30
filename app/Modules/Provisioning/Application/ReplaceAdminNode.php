@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
+use Throwable;
 
 /**
  * NW-05: replace the VPS behind an existing Remnawave Node.
@@ -310,18 +311,31 @@ final readonly class ReplaceAdminNode
     public function apply(int $actorId, string $identifier, array $expected): void
     {
         $this->key($identifier);
-        if (config('services.remnawave.writes_enabled') !== true
-            || ($expected['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true)) {
-            throw new RuntimeException('Required provider write gates are disabled.');
-        }
-
         Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected): void {
             if (Cache::has($this->key($identifier))) {
                 throw new RuntimeException('Replacement already started; reconcile its status instead of applying again.');
             }
-            $current = $this->preview($actorId, $identifier);
-            if ($current !== $expected) {
-                throw new RuntimeException('Replacement inventory changed after confirmation; review it again.');
+
+            try {
+                if (config('services.remnawave.writes_enabled') !== true
+                    || (($expected['dnsRecords'] ?? null) !== [] && config('services.cloudflare.dns_writes_enabled') !== true)) {
+                    throw new RuntimeException('Required provider write gates are disabled.');
+                }
+
+                $current = $this->preview($actorId, $identifier);
+                // Connection health is live telemetry, not part of the transfer authorization.
+                // Keep all other inventory fields, including DNS revisions, bound to confirmation.
+                $comparison = $current;
+                if (! is_array($expected['node'] ?? null)) {
+                    throw new RuntimeException('Replacement inventory changed after confirmation; review it again.');
+                }
+                unset($comparison['node']['connected'], $expected['node']['connected']);
+                if ($comparison !== $expected) {
+                    throw new RuntimeException('Replacement inventory changed after confirmation; review it again.');
+                }
+            } catch (Throwable $exception) {
+                // No replacement checkpoint or provider mutation has been attempted here.
+                throw new NodeReplacementPreflightFailed($exception->getMessage(), 0, $exception);
             }
 
             $state = [
@@ -679,8 +693,12 @@ final readonly class ReplaceAdminNode
         Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 90)->block(2, function () use ($ips, $identifier, $state): void {
             Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 90)->block(2, function () use ($ips, $identifier, $state): void {
                 foreach ($ips as $ip) {
-                    ManageAdminArianetOperations::assertNoHostOperation($ip);
-                    ManageAdminArianetOperations::assertHostAvailable($ip);
+                    try {
+                        ManageAdminArianetOperations::assertNoHostOperation($ip);
+                        ManageAdminArianetOperations::assertHostAvailable($ip);
+                    } catch (Throwable $exception) {
+                        throw new NodeReplacementPreflightFailed($exception->getMessage(), 0, $exception);
+                    }
                 }
                 $this->save($identifier, $state);
             });

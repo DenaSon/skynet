@@ -11,6 +11,7 @@ use App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks;
 use App\Modules\Provisioning\Application\ManageAdminNodes;
 use App\Modules\Provisioning\Application\ManageCloudflareDns;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
+use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\NodeSetupReadiness;
 use App\Modules\Provisioning\Application\PurchaseAdminArianetCloud;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
@@ -1359,8 +1360,23 @@ final readonly class AdminNodeSetupUi
         try {
             $this->replacement->apply($root, $confirmation['id'], $confirmation['expected']);
         } catch (Throwable $exception) {
-            $this->logSafeFailure('NW-05 replacement application failed', $exception);
-            $this->renderReplacement($bot, 'نتیجه انتقال مشخص نیست. از گزینه بررسی وضعیت استفاده کنید و عملیات را دوباره تأیید نکنید.', $this->back());
+            $preflight = $exception instanceof NodeReplacementPreflightFailed;
+            $cause = $preflight ? ($exception->getPrevious() ?? $exception) : $exception;
+            $this->logSafeFailure('NW-05 replacement application failed', $cause, [
+                'phase' => $preflight ? 'preflight' : 'checkpoint_or_transfer',
+                'reason' => $this->replacementFailureReason($cause),
+            ]);
+
+            $keyboard = InlineKeyboardMarkup::make();
+            if ($preflight) {
+                $message = 'انتقال شروع نشد. اطلاعات یا شرایط انتقال نیازمند بررسی مجدد است.';
+                $keyboard->addRow(InlineKeyboardButton::make('🔎 بازبینی دوباره', callback_data: 'nw5:resume:'.$confirmation['id'], style: ButtonStyle::PRIMARY));
+            } else {
+                $message = 'نتیجه انتقال مشخص نیست. از گزینه بررسی وضعیت استفاده کنید و عملیات را دوباره تأیید نکنید.';
+                $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$confirmation['id'], style: ButtonStyle::PRIMARY));
+            }
+            $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت نودها', callback_data: 'node1:list:1'));
+            $this->renderReplacement($bot, $message, $keyboard);
 
             return;
         }
@@ -2172,11 +2188,46 @@ final readonly class AdminNodeSetupUi
             || str_contains($description, 'message identifier is not specified');
     }
 
-    private function logSafeFailure(string $event, Throwable $exception): void
+    /**
+     * Only fixed, locally authored guard messages may become diagnostic reasons.
+     * Provider/HTTP exceptions can contain credentials or response payloads.
+     */
+    private function replacementFailureReason(Throwable $exception): string
+    {
+        return match ($exception->getMessage()) {
+            'Required provider write gates are disabled.',
+            'Cloudflare DNS writes are disabled.' => 'write_gates_disabled',
+            'Replacement already started; reconcile its status instead of applying again.' => 'already_started',
+            'Replacement inventory changed after confirmation; review it again.' => 'confirmation_inventory_changed',
+            'The existing Node changed during installation; replacement stopped.',
+            'Node identity changed during replacement; stop and review before continuing.',
+            'Node address update could not be verified.' => 'node_identity_or_address_changed',
+            'Enable the existing Node before replacing its server.' => 'node_disabled',
+            'A Node installation is active for this address.',
+            'A Node replacement is active for this address.',
+            'A Cloud server operation is awaiting review.',
+            'A Cloud IPv4 change is awaiting review.' => 'address_operation_conflict',
+            'Host inventory changed during replacement; stop and review before continuing.',
+            'A Host is shared with another Node. Resolve shared Host membership before replacement.',
+            'A Node/Host hostname is also used by another or unassigned Host; manual review required.' => 'host_inventory_or_ownership_changed',
+            'The current Node IP is also assigned to another Node; manual review required.',
+            'The replacement IP is already assigned to another Node; choose an unused public IP.' => 'node_address_conflict',
+            'A Node/Host DNS record does not point to the current server IP.',
+            'DNS record changed since preview.',
+            'Cloudflare DNS replacement could not be verified.',
+            'A transferred DNS record changed before the Node address update.',
+            'The hostname has multiple DNS records; manual review required.' => 'dns_changed_or_unverified',
+            default => 'provider_or_internal_error',
+        };
+    }
+
+    /** @param array<string,string> $context */
+    private function logSafeFailure(string $event, Throwable $exception, array $context = []): void
     {
         Log::warning($event, [
             'exception_type' => $exception::class,
             'exception_code' => $exception->getCode(),
+            ...$context,
         ]);
     }
 }
