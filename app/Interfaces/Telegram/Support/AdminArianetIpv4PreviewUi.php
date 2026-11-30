@@ -48,8 +48,16 @@ final readonly class AdminArianetIpv4PreviewUi
         $buttons = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari4:preview:'.$id.':'.$page))
             ->addRow(InlineKeyboardButton::make('◀️ جزئیات سرور', callback_data: 'ari2:view:'.$id.':'.$page));
+        $operation = null;
         try {
-            $result = $this->preview->handle($root, $id);
+            $operation = $this->changes->status($root, $id);
+        } catch (Throwable) {
+            // The read-only preview remains available when the journal is unavailable.
+        }
+        $matchIp = ($operation['status'] ?? null) === 'awaiting_coordination'
+            && is_string($operation['oldIpv4'] ?? null) ? $operation['oldIpv4'] : null;
+        try {
+            $result = $this->preview->handle($root, $id, $matchIp);
         } catch (Throwable) {
             $this->render($bot, 'دریافت پیش‌نمایش تعویض IP ممکن نیست؛ دوباره تلاش کنید.', $buttons);
 
@@ -82,7 +90,7 @@ final readonly class AdminArianetIpv4PreviewUi
                 $buttons->addRow(InlineKeyboardButton::make('🔴 تعویض واقعی IP',
                     callback_data: 'ari5:begin:'.$id.':'.$page));
             }
-            if ($this->changes->status($root, $id) !== null) {
+            if ($operation !== null) {
                 $buttons->addRow(InlineKeyboardButton::make('📋 وضعیت درخواست تعویض',
                     callback_data: 'ari5:status:'.$id.':'.$page));
             }
@@ -103,8 +111,11 @@ final readonly class AdminArianetIpv4PreviewUi
             ['تعداد تعویض انجام‌شده', self::count($result['changeUsed'])],
             ['هزینه تعویض بعدی', self::fee($result)],
             ['نود مرتبط', $node === null
-                ? ($result['nodeUuid'] === null ? 'ثبت نشده' : 'اطلاعات نود در دسترس نیست')
+                ? ($result['nodeUuid'] === null
+                    ? (($result['nodeResolution']['state'] ?? null) === 'ambiguous' ? 'چند نود تطبیق دارند' : 'شناسایی نشد')
+                    : 'اطلاعات نود در دسترس نیست')
                 : $node['name']],
+            ['روش شناسایی نود', self::nodeResolution($result['nodeResolution']['state'] ?? 'unmatched')],
             ['آدرس مدیریت نود', $node['address'] ?? 'نامشخص'],
             ['تطبیق آدرس نود', self::nodeStatus($result['nodeState'])],
             ['DNS مدیریت نود', self::dnsStatus($dns['state'])],
@@ -136,6 +147,16 @@ final readonly class AdminArianetIpv4PreviewUi
         }
         if ($result['freeLeft'] === null || ($result['freeLeft'] === 0 && $result['feeRials'] === null)) {
             $warnings[] = 'سهمیه یا هزینه نیازمند بررسی مجدد است.';
+        }
+        if (($result['nodeResolution']['state'] ?? null) === 'ambiguous') {
+            $warnings[] = 'چند نود با IP یا دامنه فعلی تطبیق دارند؛ تا رفع ابهام تعویض IP مجاز نیست.';
+        }
+        if (($result['nodeResolution']['state'] ?? null) === 'unavailable'
+            || ($result['nodeResolution']['nodeInventoryAvailable'] ?? true) !== true) {
+            $warnings[] = 'موجودی نودها برای شناسایی خودکار در دسترس نیست.';
+        }
+        if (($result['nodeResolution']['mappingConflict'] ?? false) === true) {
+            $warnings[] = 'نود بر اساس IP و DNS زنده شناسایی شد، اما انتساب ثبت‌شده قبلی با آن متفاوت است.';
         }
         if (! $standalone && $result['nodeState'] !== 'ip_match'
             && ! ($result['nodeState'] === 'hostname' && $dns['state'] === 'match')) {
@@ -263,8 +284,21 @@ final readonly class AdminArianetIpv4PreviewUi
             'ip_match' => '✅ IP یکسان',
             'ip_mismatch' => '⚠️ IP متفاوت',
             'hostname' => '🌐 آدرس دامنه‌ای',
+            'ambiguous' => '⚠️ چند نود تطبیق دارند',
             'unlinked' => 'اتصال ثبت نشده',
             default => 'نیازمند بررسی',
+        };
+    }
+
+    private static function nodeResolution(string $state): string
+    {
+        return match ($state) {
+            'direct_ip' => 'تطبیق خودکار با IP',
+            'cloudflare_dns' => 'تطبیق خودکار با Cloudflare',
+            'saved_mapping' => 'انتساب ثبت‌شده قبلی',
+            'ambiguous' => 'چند تطبیق؛ نیازمند بررسی',
+            'unavailable' => 'موجودی در دسترس نیست',
+            default => 'تطبیق پیدا نشد',
         };
     }
 
@@ -273,7 +307,7 @@ final readonly class AdminArianetIpv4PreviewUi
         return match ($state) {
             'match' => '✅ رکورد A مطابق IP فعلی',
             'mismatch' => '⚠️ رکورد A با IP فعلی متفاوت است',
-            'not_applicable' => 'بررسی رکورد A لازم/ممکن نیست',
+            'not_applicable' => 'آدرس مدیریت نود IP مستقیم است',
             default => '⚠️ رکورد قابل تأیید نیست',
         };
     }

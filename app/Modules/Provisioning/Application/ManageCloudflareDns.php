@@ -105,6 +105,43 @@ final readonly class ManageCloudflareDns
         }
     }
 
+    /**
+     * Return managed A-record hostnames that currently point to an IPv4.
+     * Each selected hostname is revalidated through replacementRecord().
+     *
+     * @return list<string>
+     */
+    public function hostnamesForIp(int $actorId, string $ip): array
+    {
+        $this->access->handle($actorId);
+        $zones = $this->allowedZones();
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false || $zones === []) {
+            throw new RuntimeException('Managed DNS inventory or IPv4 is unavailable.');
+        }
+
+        $hostnames = [];
+        foreach ($zones as $zone) {
+            $remoteZones = $this->api->zonesByName($zone);
+            if (count($remoteZones) !== 1 || ($remoteZones[0]['name'] ?? null) !== $zone
+                || ! self::zoneId($remoteZones[0]['id'] ?? null)) {
+                throw new RuntimeException('Managed DNS zone cannot be verified.');
+            }
+
+            foreach ($this->api->recordsByIp($remoteZones[0]['id'], $ip) as $remote) {
+                $record = $this->safeRecord($zone, $remote);
+                if ($record['type'] !== 'A' || $record['content'] !== $ip) {
+                    throw new RuntimeException('Cloudflare returned an inconsistent IPv4 reference.');
+                }
+                $hostnames[strtolower($record['name'])] = true;
+            }
+        }
+
+        $result = array_keys($hostnames);
+        sort($result, SORT_STRING);
+
+        return $result;
+    }
+
     public function hostname(int $actorId, string $zone, string $input): string
     {
         $this->access->handle($actorId);

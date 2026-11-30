@@ -185,22 +185,38 @@ function ari6Fake(array &$state): void
             ]]]);
         }
         if ($path === '/client/v4/zones/'.ARI6_ZONE_ID.'/dns_records') {
-            $name = $request->data()['name'] ?? null;
-            $found = in_array($name, ['fr.coreflare.ir', 'sub.coreflare.ir', 'other.coreflare.ir'], true);
-            $record = $found ? [[
-                'id' => match ($name) {
-                    'fr.coreflare.ir' => 'ab010101010101010101010101010101',
-                    'sub.coreflare.ir' => 'ab020202020202020202020202020202',
-                    default => 'ab030303030303030303030303030303',
-                },
-                'name' => $name, 'type' => 'A',
-                'content' => $name === 'other.coreflare.ir' ? '130.94.2.7' : $state['recordIp'],
-                'proxied' => $name === 'sub.coreflare.ir',
-                'proxiable' => true,
-                'modified_on' => '2026-11-23T15:00:00Z',
-            ]] : [];
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            $records = [];
+            foreach (['fr.coreflare.ir', 'sub.coreflare.ir', 'other.coreflare.ir'] as $name) {
+                $records[] = [
+                    'id' => match ($name) {
+                        'fr.coreflare.ir' => 'ab010101010101010101010101010101',
+                        'sub.coreflare.ir' => 'ab020202020202020202020202020202',
+                        default => 'ab030303030303030303030303030303',
+                    },
+                    'name' => $name, 'type' => 'A',
+                    'content' => $name === 'other.coreflare.ir'
+                        || ($name === 'sub.coreflare.ir' && ($state['domainOnlyHosts'] ?? false))
+                        ? '130.94.2.7' : $state['recordIp'],
+                    'proxied' => $name === 'sub.coreflare.ir',
+                    'proxiable' => true,
+                    'modified_on' => '2026-11-23T15:00:00Z',
+                ];
+            }
+            if (isset($query['content_exact'])) {
+                $records = array_values(array_filter(
+                    $records,
+                    static fn (array $record): bool => $record['content'] === $query['content_exact'],
+                ));
+            } else {
+                $name = $query['name'] ?? null;
+                $records = array_values(array_filter(
+                    $records,
+                    static fn (array $record): bool => $record['name'] === $name,
+                ));
+            }
 
-            return Http::response(['success' => true, 'result' => $record]);
+            return Http::response(['success' => true, 'result' => $records]);
         }
 
         return Http::response(['error' => 'unknown'], 404);
@@ -436,6 +452,21 @@ it('rejects an unassigned matched-domain Host when another Node uses the same do
     ari6OnlyReads();
 });
 
+it('blocks ambiguous automatic Node discovery instead of treating the Cloud server as standalone', function (): void {
+    $user = ari6Root();
+    $state = ari6State();
+    $state['collision'] = true;
+    ari6Fake($state);
+
+    $report = app(InspectAdminArianetIpv4Dependencies::class)->handle($user->id, ARI6_SERVER);
+
+    expect($report['nodeResolution']['state'])->toBe('ambiguous')
+        ->and($report['ready'])->toBeFalse()
+        ->and($report['standalone'])->toBeFalse()
+        ->and(implode(' ', $report['issues']))->toContain('چند نود');
+    ari6OnlyReads();
+});
+
 it('uses the immutable old IP and verified new IP when Cloud is awaiting coordination', function (): void {
     $user = ari6Root();
     ari6Link($user);
@@ -459,14 +490,16 @@ it('uses the immutable old IP and verified new IP when Cloud is awaiting coordin
     ari6OnlyReads();
 });
 
-it('keeps missing Node mapping visible as blocked instead of assuming no impact', function (): void {
+it('auto-discovers a Node without a saved mapping while keeping unrelated direct Host ownership blocked', function (): void {
     $user = ari6Root();
     $state = ari6State();
     ari6Fake($state);
 
     $report = app(InspectAdminArianetIpv4Dependencies::class)->handle($user->id, ARI6_SERVER);
     expect($report['ready'])->toBeFalse()
-        ->and($report['nodeName'])->toBe('ثبت نشده')
+        ->and($report['nodeResolution']['state'])->toBe('cloudflare_dns')
+        ->and($report['nodeName'])->toBe('<script>GermanyOVH</script>')
+        ->and($report['directHostCount'])->toBeGreaterThan(0)
         ->and($report['issues'])->not->toBeEmpty();
     ari6OnlyReads();
 });
