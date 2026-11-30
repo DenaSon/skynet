@@ -50,6 +50,11 @@ it('renders six compact report cards in one grid and updates the selected report
         ->assertSee('aria-labelledby="report-revenue-title"', false)
         ->assertSee('aria-label="شاخص‌های فروش و حساب"', false)
         ->assertSee('grid grid-cols-3', false)
+        ->assertSee('data-surface="report-summary"', false)
+        ->assertSee('data-surface="report-period"', false)
+        ->assertSee('data-layout="report-metrics"', false)
+        ->assertSee('data-period="range"', false)
+        ->assertSee('data-period="current"', false)
         ->assertSee('min-h-28', false)
         ->assertSee('text-center text-2xl', false)
         ->assertDontSee('report-sales-metrics-title')
@@ -99,6 +104,8 @@ it('keeps all original report fields inside the named Island partial and navigat
         ->toContain('dg-card-accent')
         ->toContain('dg-stat')
         ->toContain('dg-report-revenue')
+        ->toContain('data-value="report-total"')
+        ->not->toContain('bg-gradient-to-bl')
         ->toContain('grid grid-cols-3')
         ->toContain('<x-live.report-metric :label="$label" :value="$value" :historical="$isHistorical" />')
         ->not->toContain('grid-cols-2')
@@ -184,4 +191,24 @@ it('memoizes the report per request and avoids report queries on unrelated secti
 
         expect($settlementQueries)->toHaveCount(1);
     }
+});
+
+it('shares report visual surfaces with the isolated demo while retaining real report bindings', function (): void {
+    $report = file_get_contents(resource_path('views/live/partials/sales-report.blade.php'));
+    $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+    $metric = file_get_contents(resource_path('views/components/live/report-metric.blade.php'));
+    $css = file_get_contents(resource_path('css/app.css'));
+
+    foreach (['data-surface="report-summary"', 'data-surface="report-period"', 'data-layout="report-metrics"', 'data-value="report-total"'] as $surface) {
+        expect($report)->toContain($surface)
+            ->and($demo)->toContain($surface);
+    }
+
+    expect($metric)->toContain('data-surface="report-metric"')
+        ->toContain('data-period="{{ $historical ? \'range\' : \'current\' }}"')
+        ->and($demo)->toContain('data-period="range"')
+        ->not->toContain('wire:click')
+        ->and($css)->toContain('.denagate-live .dg-card[data-surface="report-summary"]')
+        ->toContain('.denagate-live .dg-card[data-surface="report-metric"][data-period="range"]')
+        ->toContain('.denagate-live .dg-card[data-surface="report-metric"][data-period="current"]');
 });

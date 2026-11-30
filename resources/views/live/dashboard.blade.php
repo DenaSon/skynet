@@ -46,7 +46,7 @@
                                 <p class="dg-stat mt-2">{{ \App\Support\PersianCalendar::number((string) ( number_format($counts['total']) )) }}</p>
                                 <p class="mt-1 text-xs leading-5 text-[#536C76]">فعال در سوابق: {{ \App\Support\PersianCalendar::number((string) ( number_format($counts['activeRecorded']) )) }}</p>
                             </div>
-                            <button type="button" wire:click="showSection('services')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full px-2">فهرست سرویس‌ها ←</button>
+                            <button type="button" wire:click="showSection('services')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full px-2">سرویس‌ها ←</button>
                         </section>
                         <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
                             <div class="min-w-0">

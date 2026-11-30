@@ -125,6 +125,43 @@
         text-align: start;
     }
 
+    /* UI-05: flat report summary, unified period control and readable metric rows. */
+    .denagate-live .dg-card[data-surface="report-summary"] {
+        border-color: var(--color-dg-border);
+        background: #fff;
+    }
+
+    .denagate-live .dg-stat[data-value="report-total"] {
+        color: var(--color-dg-action);
+    }
+
+    .denagate-live [data-surface="report-period"] .dg-btn-secondary:not(:disabled):not([aria-disabled="true"]) {
+        border-color: transparent;
+        background: transparent;
+    }
+
+    .denagate-live [data-surface="report-period"] .dg-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
+        background: #fff;
+    }
+
+    .denagate-live .dg-card[data-surface="report-metric"][data-period="range"] {
+        border-block-start: 2px solid #a3d8cd;
+    }
+
+    .denagate-live .dg-card[data-surface="report-metric"][data-period="current"] {
+        border-block-start: 2px solid #cbd5e1;
+    }
+
+    .denagate-live .dg-card[data-surface="report-metric"] p {
+        overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 359px) {
+        .denagate-live .dg-card[data-surface="report-metric"] p[dir="ltr"] {
+            font-size: 1.25rem;
+        }
+    }
+
     /* Only the settled revenue headline gets extra visual prominence. */
     .denagate-live .dg-stat.dg-report-revenue {
         font-size: clamp(2.25rem, 8vw, 2.75rem);

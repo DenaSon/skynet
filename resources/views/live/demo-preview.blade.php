@@ -43,7 +43,7 @@
                         <p class="dg-stat mt-2">۱۸</p>
                         <p class="mt-1 text-xs leading-5 text-[#536C76]">فعال در سوابق: ۱۵</p>
                     </div>
-                    <button type="button" x-on:click="demoSection = 'services'" class="dg-btn-secondary w-full px-2">فهرست سرویس‌ها ←</button>
+                    <button type="button" x-on:click="demoSection = 'services'" class="dg-btn-secondary w-full px-2">سرویس‌ها ←</button>
                 </section>
                 <section class="dg-card flex min-w-0 flex-col justify-between gap-3 p-4 sm:p-5">
                     <div class="min-w-0">
@@ -130,37 +130,39 @@
                 }
             }">
             <section aria-labelledby="demo-report-title">
-                <div class="mb-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+                <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                     <div class="min-w-0">
                         <p class="mb-1 text-xs font-semibold text-[#087F73]">عملکرد نمایندگی · نمونه</p>
                         <h1 id="demo-report-title" class="dg-heading">گزارش فروش</h1>
-                        <p class="mt-2 text-sm leading-7 text-[#617380]">مرور فروش تسویه‌شده و وضعیت فعلی حساب نمونه</p>
+                        <p class="mt-2 text-sm leading-7 text-[#64748B]">مرور فروش تسویه‌شده و وضعیت فعلی حساب نمونه</p>
                     </div>
-                    <div class="shrink-0">
-                        <p class="mb-2 text-xs font-semibold text-[#617380]">بازه گزارش</p>
-                        <div class="inline-flex gap-1 rounded-2xl border border-[#E7ECEF] bg-white p-1" role="group" aria-label="بازه گزارش نمونه">
+                    <div class="min-w-0 sm:shrink-0">
+                        <p class="mb-2 text-xs font-semibold text-[#64748B]">بازه گزارش</p>
+                        <div class="flex w-full gap-1 rounded-2xl bg-[#E9EDF1] p-1 sm:w-auto" data-surface="report-period" role="group" aria-label="بازه گزارش نمونه">
                             @foreach ([7, 30, 0] as $days)
                                 <button type="button"
                                     x-on:click="demoReportDays = {{ $days }}"
                                     x-bind:aria-pressed="demoReportDays === {{ $days }} ? 'true' : 'false'"
                                     x-bind:class="demoReportDays === {{ $days }} ? 'dg-btn-primary' : 'dg-btn-secondary'"
-                                    class="min-w-0 px-3 transition-colors sm:min-w-24 sm:px-4">
+                                    class="min-w-0 flex-1 px-2 transition-colors sm:min-w-24 sm:px-4">
                                     {{ \App\Support\PersianCalendar::number((string) ($days === 0 ? 'از ابتدا' : $days.' روز')) }}
                                 </button>
                             @endforeach
                         </div>
                     </div>
                 </div>
-                <section class="dg-card-accent relative overflow-hidden bg-gradient-to-bl from-[#E4F8F1] via-[#F4FBF8] to-white p-6 sm:p-8" aria-labelledby="demo-revenue-title">
-                    <div class="pointer-events-none absolute -left-14 -top-20 h-52 w-52 rounded-full border-[24px] border-[#C9ECE2]/60" aria-hidden="true"></div>
-                    <div class="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+                <section class="dg-card dg-card-accent p-5 sm:p-7" data-surface="report-summary" aria-labelledby="demo-revenue-title">
+                    <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                         <div class="min-w-0">
-                            <p class="text-xs font-bold text-[#087F73]">خلاصه عملکرد فروش</p>
-                            <h2 id="demo-revenue-title" class="mt-2 text-base font-extrabold text-[#1B2935]">مجموع خرید و تمدید از دناگیت</h2>
-                            <p class="dg-stat dg-report-revenue mt-3 block" dir="ltr" x-text="demoReportSamples[demoReportDays].total">۹٬۲۵۰٬۰۰۰</p>
+                            <div class="flex items-center gap-2.5">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E7F8F3] text-[#087F73]" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg></span>
+                                <p class="text-xs font-bold text-[#087F73]">خلاصه عملکرد فروش</p>
+                            </div>
+                            <h2 id="demo-revenue-title" class="mt-2 text-base font-extrabold text-[#0B1220]">مجموع خرید و تمدید از دناگیت</h2>
+                            <p class="dg-stat dg-report-revenue mt-3 block" data-value="report-total" dir="ltr" x-text="demoReportSamples[demoReportDays].total">۹٬۲۵۰٬۰۰۰</p>
                             <p class="mt-1 text-sm font-semibold text-[#536C76]">تومان</p>
                         </div>
-                        <div class="min-w-0 sm:max-w-56 sm:text-left">
+                        <div class="min-w-0 rounded-xl bg-[#F5F5F7] p-3 sm:max-w-56">
                             <span class="dg-status" data-tone="success"
                                 x-text="demoReportDays === 0 ? 'از ابتدا' : 'بازه ' + new Intl.NumberFormat('fa-IR', { useGrouping: false }).format(demoReportDays) + ' روزه'">بازه ۳۰ روزه</span>
                             <p class="mt-3 text-xs leading-7 text-[#536C76]">ارقام نمایشی‌اند و از تراکنش واقعی محاسبه نشده‌اند.</p>
@@ -168,18 +170,18 @@
                     </div>
                 </section>
                 <section class="mt-5" aria-label="شاخص‌های فروش و حساب نمونه">
-                    <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
+                    <div class="grid grid-cols-3 gap-2.5 sm:gap-3" data-layout="report-metrics">
                         @foreach ([
                             ['خریدهای جدید', 'sales', '۲۴'],
                             ['تمدیدها', 'renewals', '۱۲'],
                             ['تراکنش‌های تأییدشده', 'transactions', '۳۶'],
                         ] as [$label, $key, $fallback])
-                            <section class="dg-card flex min-h-28 min-w-0 flex-col justify-between gap-2 rounded-[18px] p-2.5 sm:min-h-32 sm:p-4">
+                            <section class="dg-card flex min-h-28 min-w-0 flex-col justify-between gap-2 rounded-[18px] p-2.5 sm:min-h-32 sm:p-4" data-surface="report-metric" data-period="range">
                                 <div class="flex min-w-0 items-start gap-1.5">
                                     <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#14B8A6]" aria-hidden="true"></span>
                                     <p class="min-w-0 break-words text-[11px] leading-4 font-semibold text-[#536C76] sm:text-xs">{{ $label }}</p>
                                 </div>
-                                <p class="w-full text-center text-2xl font-extrabold tabular-nums leading-tight text-[#172A36] sm:text-3xl"
+                                <p class="w-full text-center text-2xl font-extrabold tabular-nums leading-tight text-[#0B1220] sm:text-3xl"
                                     dir="ltr" x-text="demoReportSamples[demoReportDays].{{ $key }}">{{ $fallback }}</p>
                             </section>
                         @endforeach
