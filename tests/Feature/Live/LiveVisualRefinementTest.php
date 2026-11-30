@@ -185,3 +185,13 @@ it('shares plan and native slider styling with demo without moving purchase or p
         ->and($css)->toContain('.denagate-live input.dg-builder-range[type="range"]')
         ->toContain('accent-color: var(--color-dg-action);');
 });
+
+it('keeps the overview services shortcut short in Live and Demo', function (): void {
+    $live = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+
+    expect($live)->toContain('wire:click="showSection(\'services\')" wire:target="showSection" wire:loading.attr="disabled" class="dg-btn-secondary w-full px-2">سرویس‌ها ←</button>')
+        ->not->toContain('>فهرست سرویس‌ها ←</button>')
+        ->and($demo)->toContain('x-on:click="demoSection = \'services\'" class="dg-btn-secondary w-full px-2">سرویس‌ها ←</button>')
+        ->not->toContain('>فهرست سرویس‌ها ←</button>');
+});
