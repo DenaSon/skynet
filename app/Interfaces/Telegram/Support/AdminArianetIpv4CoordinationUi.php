@@ -7,6 +7,7 @@ namespace App\Interfaces\Telegram\Support;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
+use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
@@ -48,7 +49,13 @@ final readonly class AdminArianetIpv4CoordinationUi
                 $message .= "\nIPv4 قبلی: ".TelegramUi::escape((string) $operation['oldIpv4'])
                     ."\nIPv4 جدید: ".TelegramUi::escape((string) $operation['newIpv4'])
                     ."\nابتدا وابستگی‌ها را بررسی کنید؛ سپس برنامه را بسازید. این مرحله هیچ تغییری در سرویس‌دهنده‌ها ایجاد نمی‌کند.";
-                if ($this->coordination->enabled()) {
+                if ($operation['automatic']) {
+                    $message = "IP سرور تغییر کرده است.\nهماهنگی نود و دامنه‌ها با تأیید قبلی ادامه می‌یابد.";
+                    if ($operation['owner'] && $this->coordination->enabled()) {
+                        $buttons->addRow(InlineKeyboardButton::make('🔄 ادامه تعویض IP',
+                            callback_data: 'ari7:plan:'.$id.':'.$page.':'.$operation['id'].':3'));
+                    }
+                } elseif ($this->coordination->enabled()) {
                     $buttons = InlineKeyboardMarkup::make()
                         ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
                             callback_data: 'ari6:impact:'.$id.':'.$page))
@@ -99,10 +106,14 @@ final readonly class AdminArianetIpv4CoordinationUi
         if ($actionEnabled && $state['owner']) {
             if ($index !== null && $state['steps'][$index]['state'] === 'ready') {
                 $buttons->addRow(InlineKeyboardButton::make(
-                    $state['version'] === 1 ? '🔄 ادامه هماهنگی DNS' : '🔴 تأیید و اجرای هماهنگی دامنه‌ها و نود',
+                    match ($state['version']) {
+                        1 => '🔄 ادامه هماهنگی DNS',
+                        3 => '🔄 ادامه تعویض IP',
+                        default => '🔴 تأیید و اجرای هماهنگی دامنه‌ها و نود',
+                    },
                     callback_data: 'ari7:continue:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
             } elseif ($index !== null && $state['steps'][$index]['state'] === 'uncertain') {
-                $buttons->addRow(InlineKeyboardButton::make('🔎 بررسی نتیجه با GET (بدون تکرار)',
+                $buttons->addRow(InlineKeyboardButton::make('🔎 بررسی نتیجه (بدون تکرار)',
                     callback_data: 'ari7:reconcile:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
             } elseif ($state['stage'] === 'awaiting_client_test') {
                 $buttons->addRow(InlineKeyboardButton::make('✅ تست واقعی اتصال کاربران انجام شد',
@@ -153,10 +164,14 @@ final readonly class AdminArianetIpv4CoordinationUi
             match ($action) {
                 // Old callbacks deliberately become read-only; they cannot authorize a new journal.
                 'prepare' => null,
-                'plan' => $version === 2
-                    ? $this->coordination->prepare($actor, $id, $operationId)
-                    : throw new \RuntimeException('Invalid plan version.'),
-                'continue' => $this->coordination->continueDns($actor, $id, $operationId, $version),
+                'plan' => match ($version) {
+                    2 => $this->coordination->prepare($actor, $id, $operationId),
+                    3 => $this->resumeAutomatic($actor, $id, $operationId),
+                    default => throw new \RuntimeException('Invalid plan version.'),
+                },
+                'continue' => $version === 3
+                    ? $this->resumeAutomatic($actor, $id, $operationId)
+                    : $this->coordination->continueDns($actor, $id, $operationId, $version),
                 'step' => $version === 1
                     ? $this->coordination->executeNext($actor, $id,
                         self::step($rawStep) ?? throw new \RuntimeException('Invalid step index.'),
@@ -179,6 +194,17 @@ final readonly class AdminArianetIpv4CoordinationUi
         }
 
         $this->show($bot, $rawId, $rawPage);
+    }
+
+    private function resumeAutomatic(int $actor, int $serverId, int $operationId): void
+    {
+        $row = $this->changes->status($actor, $serverId);
+        if ($row === null || $row['id'] !== $operationId || ! $row['owner'] || ! $row['automatic']
+            || ! in_array($row['status'], ['accepted', 'awaiting_coordination'], true)) {
+            throw new \RuntimeException('This operation cannot be resumed.');
+        }
+
+        ContinueArianetIpv4ChangeJob::dispatch($actor, $serverId, $operationId);
     }
 
     /** @return array{0:int,1:int,2:int}|null */
@@ -220,7 +246,7 @@ final readonly class AdminArianetIpv4CoordinationUi
 
     private static function version(?string $raw): ?int
     {
-        return in_array($raw, ['1', '2'], true) ? (int) $raw : null;
+        return in_array($raw, ['1', '2', '3'], true) ? (int) $raw : null;
     }
 
     private static function step(?string $raw): ?int

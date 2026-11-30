@@ -81,7 +81,8 @@ final readonly class AdminArianetIpv4PreviewUi
             $impact = $this->dependencies->handle($root, $id);
             $standalone = $result['nodeUuid'] === null && $impact['standalone'] === true
                 && $impact['oldIp'] === $result['ipv4'];
-            if ($this->changes->enabled($standalone)
+            if (! in_array($operation['status'] ?? null, ['reserved', 'accepted', 'uncertain', 'needs_review', 'awaiting_coordination'], true)
+                && $this->changes->enabled($standalone)
                 && $impact['ready'] === true
                 && ($standalone || ($this->dns->wizardEnabled() && $impact['dns'] !== []))
                 && $result['status'] === 'running' && $result['changeAllowed'] === true
@@ -90,13 +91,14 @@ final readonly class AdminArianetIpv4PreviewUi
                 $buttons->addRow(InlineKeyboardButton::make('🔴 تعویض واقعی IP',
                     callback_data: 'ari5:begin:'.$id.':'.$page));
             }
-            if ($operation !== null) {
-                $buttons->addRow(InlineKeyboardButton::make('📋 وضعیت درخواست تعویض',
-                    callback_data: 'ari5:status:'.$id.':'.$page));
-            }
         } catch (Throwable) {
             // A missing operation journal during deployment does not hide
             // the already-available ARI-03A read-only preview.
+        }
+
+        if ($operation !== null) {
+            $buttons->addRow(InlineKeyboardButton::make('📋 وضعیت درخواست تعویض',
+                callback_data: 'ari5:status:'.$id.':'.$page));
         }
 
         $node = $result['node'];

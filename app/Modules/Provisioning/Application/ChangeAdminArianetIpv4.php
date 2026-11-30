@@ -9,9 +9,11 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
+use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -77,7 +79,10 @@ final readonly class ChangeAdminArianetIpv4
                     'fee_rials' => self::fee($preview),
                     'free_left' => $preview['freeLeft'],
                     'snapshot_hash' => self::fingerprint($preview),
-                    'coordination_state' => $preview['standalone'] ? self::STANDALONE : null,
+                    'coordination_state' => $preview['standalone'] ? self::STANDALONE
+                        : json_encode(['mode' => 'automatic-ipv4-v3', 'scopeHash' => self::scopeHash(
+                            $preview['nodeIdentity'], $preview['dnsTargets'], $preview['affectedHosts'],
+                        )], JSON_THROW_ON_ERROR),
                     'status' => 'prepared',
                     'expires_at' => now()->addMinutes(10),
                     'created_at' => now(),
@@ -104,7 +109,7 @@ final readonly class ChangeAdminArianetIpv4
             throw new RuntimeException('Invalid IPv4 confirmation.');
         }
 
-        return Cache::lock('arianet:ipv4:'.$serverId, 600)->block(2, function () use ($actorId, $serverId, $token): array {
+        $result = Cache::lock('arianet:ipv4:'.$serverId, 600)->block(2, function () use ($actorId, $serverId, $token): array {
             ManageAdminArianetOperations::assertNoActive($serverId);
             $row = DB::table(self::TABLE)->where('cloud_server_id', $serverId)
                 ->where('actor_user_id', $actorId)
@@ -140,6 +145,22 @@ final readonly class ChangeAdminArianetIpv4
                 return $this->dispatchConfirmed($actorId, $serverId, $row);
             });
         });
+
+        if ($result['status'] === 'accepted') {
+            $row = DB::table(self::TABLE)->where('cloud_server_id', $serverId)
+                ->where('actor_user_id', $actorId)->where('token_hash', hash('sha256', $token))->first();
+            if ($row !== null && self::isAutomatic($row->coordination_state)) {
+                try {
+                    ContinueArianetIpv4ChangeJob::dispatch($actorId, $serverId, (int) $row->id);
+                } catch (Throwable) {
+                    // Cloud already accepted the one-shot request. Queue failure
+                    // must not change its result; the same journal can be resumed.
+                    Log::warning('IPv4 continuation could not be queued.', ['operation_id' => (int) $row->id]);
+                }
+            }
+        }
+
+        return $result;
     }
 
     /** @return array{status:string,actionId:int|null} */
@@ -221,7 +242,7 @@ final readonly class ChangeAdminArianetIpv4
             return null;
         }
 
-        return self::safeStatus($row);
+        return self::safeStatus($row) + ['owner' => (int) $row->actor_user_id === $actorId];
     }
 
     /**
@@ -231,12 +252,14 @@ final readonly class ChangeAdminArianetIpv4
      *
      * @return array<string,mixed>
      */
-    public function reconcile(int $actorId, int $serverId): array
+    public function reconcile(int $actorId, int $serverId, ?int $expectedOperationId = null): array
     {
         $this->access->handle($actorId);
         $row = DB::table(self::TABLE)->where('active_server_id', $serverId)->first();
         if ($row === null || $row->status !== 'accepted' || ! is_int($row->action_id)
-            || $row->action_id < 1) {
+            || $row->action_id < 1
+            || ($expectedOperationId !== null && ((int) $row->id !== $expectedOperationId
+                || (int) $row->actor_user_id !== $actorId))) {
             throw new RuntimeException('No accepted Cloud action is available for automatic status refresh.');
         }
 
@@ -417,7 +440,8 @@ final readonly class ChangeAdminArianetIpv4
         // A reusable Profile/Inbound does not establish ownership. Include
         // only verified Node memberships and their managed A records.
         if ($impact['standalone'] || $impact['dns'] === [] || $impact['directHostCount'] !== 0
-            || $impact['nodeAddress'] !== ($preview['node']['address'] ?? null)) {
+            || $impact['nodeAddress'] !== ($preview['node']['address'] ?? null)
+            || $impact['nodeSnapshot']['uuid'] !== $preview['nodeUuid']) {
             throw new RuntimeException('Related DNS records or Host ownership require review.');
         }
         $preview['dnsTargets'] = $impact['dns'];
@@ -444,7 +468,7 @@ final readonly class ChangeAdminArianetIpv4
     private static function fingerprint(array $preview): string
     {
         $snapshot = [
-            $preview['standalone'] ? 'standalone-ipv4-v1' : 'node-ipv4-v2',
+            $preview['standalone'] ? 'standalone-ipv4-v1' : 'node-ipv4-v3',
             $preview['serverId'], $preview['ipv4'], $preview['status'],
             $preview['changeAllowed'], $preview['pending'], $preview['freeLeft'],
             $preview['changeUsed'], $preview['feeRials'], $preview['nodeUuid'],
@@ -463,6 +487,34 @@ final readonly class ChangeAdminArianetIpv4
         return $state !== null && json_decode($state, true) === ['mode' => 'standalone-ipv4-v1'];
     }
 
+    /** @param array<string,mixed> $node
+     * @param array<mixed> $dns
+     * @param array<mixed> $hosts
+     */
+    public static function scopeHash(array $node, array $dns, array $hosts): string
+    {
+        return hash('sha256', json_encode([array_diff_key($node, ['connected' => true]), $dns, $hosts], JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array{mode:string,scopeHash:string}|null */
+    public static function pendingAutomatic(?string $json): ?array
+    {
+        $state = $json === null ? null : json_decode($json, true);
+        if (! is_array($state) || ($state['mode'] ?? null) !== 'automatic-ipv4-v3'
+            || ! is_string($state['scopeHash'] ?? null)) {
+            return null;
+        }
+
+        return ['mode' => $state['mode'], 'scopeHash' => $state['scopeHash']];
+    }
+
+    public static function isAutomatic(?string $json): bool
+    {
+        $state = $json === null ? null : json_decode($json, true);
+
+        return self::pendingAutomatic($json) !== null || (is_array($state) && ($state['version'] ?? null) === 3);
+    }
+
     private function updateStatus(int $id, string $status, ?int $actionId = null): void
     {
         DB::table(self::TABLE)->where('id', $id)->whereIn('status', ['reserved', 'accepted'])->update([
@@ -478,6 +530,7 @@ final readonly class ChangeAdminArianetIpv4
             'serverId' => (int) $row->cloud_server_id,
             'status' => $row->status,
             'standalone' => self::isStandalone($row->coordination_state),
+            'automatic' => self::isAutomatic($row->coordination_state),
             'oldIpv4' => $row->old_ipv4,
             'newIpv4' => $row->new_ipv4,
             'feeRials' => (int) $row->fee_rials,
