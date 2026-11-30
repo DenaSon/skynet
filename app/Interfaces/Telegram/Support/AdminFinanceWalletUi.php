@@ -775,7 +775,7 @@ final readonly class AdminFinanceWalletUi
                 || (int) $digits > 10_000_000) {
                 $hint = 'مبلغ واقعی بانک را به تومان وارد کنید یا از دکمه‌ها انتخاب کنید.';
                 $this->render($bot, '<b>مبلغ واریزی بانک</b>'."\n\n".$hint,
-                    $this->bankAmountKeyboard(), '<h2>مبلغ واریزی بانک</h2><p>'.TelegramUi::escape($hint).'</p>');
+                    $this->bankAmountKeyboard());
 
                 return true;
             }

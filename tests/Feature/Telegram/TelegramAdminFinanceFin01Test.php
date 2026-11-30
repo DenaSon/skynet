@@ -182,7 +182,7 @@ it('offers the two wallet top-up bank amount shortcuts and keeps manual entry av
             $data = fin01Data($request);
 
             return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'finance:topup:reference:generate');
-        },
+        }, index: 1,
     );
     expect(DB::table('billing_topups')->where('id', $id)->value('status'))->toBe('submitted')
         ->and(DB::table('billing_topups')->where('id', $id)->value('payment_reference'))->toBeNull()

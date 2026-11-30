@@ -536,7 +536,7 @@ it('offers ordered purchase bank-amount shortcuts and keeps manual entry availab
             }
 
             return $amounts($request) && str_contains((string) ($rich['html'] ?? ''), 'مبلغ‌ها مطابقت ندارند');
-        },
+        }, index: 1,
     );
     $admin->hearCallbackQueryData('bank:amount:125000')->reply()->assertRaw(
         static function (PsrRequest $request): bool {
@@ -547,7 +547,7 @@ it('offers ordered purchase bank-amount shortcuts and keeps manual entry availab
             }
 
             return str_contains(json_encode($markup, JSON_THROW_ON_ERROR), 'bank:reference:generate');
-        },
+        }, index: 1,
     );
     expect(DB::table('sales_bank_settlements')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)

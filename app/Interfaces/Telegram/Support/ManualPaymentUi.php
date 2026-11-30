@@ -676,8 +676,7 @@ final readonly class ManualPaymentUi
             $digits = str_replace([',', '٬', ' '], '', $digits);
             if (preg_match('/\A[1-9][0-9]{0,11}\z/D', $digits) !== 1) {
                 $hint = 'مبلغ مشاهده‌شده در بانک را به تومان و به‌صورت عدد مثبت وارد کنید یا از دکمه‌ها انتخاب کنید.';
-                $this->render($bot, $hint, $this->amountKeyboard(), false,
-                    '<h2>مبلغ واریزی بانک</h2><p>'.TelegramUi::escape($hint).'</p>');
+                $this->render($bot, $hint, $this->amountKeyboard());
 
                 return true;
             }
