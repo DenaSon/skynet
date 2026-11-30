@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
+use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -122,6 +125,7 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         'failDns' => false, 'failNode' => false, 'nodeWriteApplied' => false,
         'extraDnsRecords' => [], 'peerCollision' => $peerCollision,
         'peerAddress' => 'nl01.coreflare.ir',
+        'cloudIp' => ARI8_NEW, 'cloudActionStatus' => 'running', 'cloudPosts' => 0,
     ];
 
     Http::fake(static function (Request $req) use ($shared) {
@@ -133,11 +137,22 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         if ($method === 'GET' && $url === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI8_SERVER) {
             return Http::response(['data' => [
                 'id' => ARI8_SERVER, 'name' => 'Staging Germany', 'status' => 'running',
-                'datacenter' => 'ovh', 'ipv4' => ARI8_NEW,
+                'datacenter' => 'ovh', 'ipv4' => $shared->cloudIp,
                 'ip_change' => [
                     'allowed' => true, 'pending' => false, 'free_left' => 0,
                     'used' => 1, 'currency' => 'IRR', 'fee' => 2500000,
                 ],
+            ]]);
+        }
+        if ($method === 'POST' && $url === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI8_SERVER.'/actions/change_ipv4') {
+            $shared->cloudPosts++;
+
+            return Http::response(['action_id' => 88], 202);
+        }
+        if ($method === 'GET' && $url === 'https://api.ariaservice.net/cloud/v1/actions/88') {
+            return Http::response(['data' => [
+                'id' => 88, 'command' => 'change_ipv4', 'status' => $shared->cloudActionStatus,
+                'resource' => ['type' => 'server', 'id' => ARI8_SERVER],
             ]]);
         }
         if ($method === 'GET' && $url === $rw.'nodes/'.ARI8_NODE) {
@@ -792,4 +807,109 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
         app()->detectEnvironment(static fn (): string => 'testing');
     }
     Http::assertNothingSent();
+});
+
+
+/** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
+function ari8Automatic(): array
+{
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    DB::table('arianet_cloud_ipv4_changes')->delete();
+    DB::table('arianet_cloud_node_links')->delete();
+    config()->set('services.arianet_cloud.writes_enabled', true);
+    Queue::fake();
+    $api = ari8Provider();
+    $api->cloudIp = ARI8_OLD;
+    $api->node['address'] = ARI8_OLD;
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $prepared = $changes->prepare($actor, ARI8_SERVER);
+    expect($api->cloudPosts)->toBe(0);
+    $changes->apply($actor, ARI8_SERVER, $prepared['token']);
+    $id = $changes->status($actor, ARI8_SERVER)['id'];
+    Queue::assertPushed(ContinueArianetIpv4ChangeJob::class,
+        static fn (ContinueArianetIpv4ChangeJob $job): bool => $job->operationId === $id
+            && $job->actorId === $actor && $job->serverId === ARI8_SERVER);
+
+    return ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id), 'id' => $id];
+}
+
+it('uses a single confirmation to wait for Cloud then update the Node before DNS', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    expect($api->cloudPosts)->toBe(1);
+    $job->handle($changes, $coordination);
+    expect($api->mutations)->toBe([])
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted');
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $plan = $coordination->status($actor, ARI8_SERVER);
+    expect($plan['version'])->toBe(3)
+        ->and(array_column($plan['steps'], 'kind'))->toBe(['node', 'dns'])
+        ->and($api->mutations)->toBe([]);
+
+    $job->handle($changes, $coordination);
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_OLD)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+
+    // An unrelated Host edit must not interrupt this operation.
+    $api->hosts[2]['remark'] = 'Unrelated renamed';
+    $job->handle($changes, $coordination);
+    $job->handle($changes, $coordination);
+    expect($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(1)
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
+    $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
+});
+
+it('does not send an automatic write when the confirmed Node identity changes', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $api->node['name'] = 'Changed Node';
+    $job->handle($changes, $coordination);
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull()
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
+});
+
+it('does not repeat an ambiguous Node write and continues only after GET verifies the result', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->failNode = true;
+    $api->nodeWriteApplied = true;
+    $job->handle($changes, $coordination);
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+    $coordination->reconcile($actor, ARI8_SERVER, $id, 3);
+    $job->handle($changes, $coordination);
+    expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(1);
+});
+
+it('ignores stale queued operations and does not let a legacy plan button authorize version three', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $changes->reconcile($actor, ARI8_SERVER);
+    (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id + 1))->handle($changes, $coordination);
+    expect(fn () => $coordination->prepare($actor, ARI8_SERVER, $id, 2))->toThrow(RuntimeException::class);
+    expect($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['version'])->toBe(3);
 });

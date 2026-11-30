@@ -136,7 +136,8 @@ final readonly class CoordinateAdminArianetIpv4
             foreach ($report['dns'] as $entry) {
                 $snapshot = $this->dns->replacementRecord($actorId, $entry['hostname']);
                 $record = $snapshot['record'];
-                if ($record['content'] !== $old || $record['name'] !== $entry['hostname']
+                if ($record['id'] !== $entry['recordId']
+                    || $record['content'] !== $old || $record['name'] !== $entry['hostname']
                     || $record['proxied'] !== $entry['proxied'] || $record['editable'] !== true
                     || ! $entry['matched']) {
                     throw new RuntimeException('DNS record changed after dependency review.');
@@ -185,7 +186,7 @@ final readonly class CoordinateAdminArianetIpv4
             ];
             $updated = DB::table(self::TABLE)->where('id', $row->id)
                 ->where('status', 'awaiting_coordination')
-                ->where('coordination_state', $row->coordination_state)
+                ->where('active_server_id', $serverId)
                 ->update(['coordination_state' => self::encode($state), 'updated_at' => now()]);
             if ($updated !== 1) {
                 throw new RuntimeException('Coordination plan changed while saving.');
