@@ -471,7 +471,6 @@ it('ignores DNS revisions and harmless Node and Host metadata changes after prev
         ->and(nw05MutationCount())->toBe(3);
 });
 
-
 it('reports a changed confirmed target before any write with a fresh preview action', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
@@ -541,7 +540,6 @@ it('shows per-target partial results without another confirmation or a lasting I
     ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP);
 });
 
-
 it('requires a new confirmation after the registration-only release', function (): void {
     $ready = nw05ReplacementReady();
     nw05ReplacementApi();
@@ -577,7 +575,6 @@ it('reconciles an uncertain Node PATCH with GET only and never retries it', func
     expect($api->node['address'])->toBe($applied ? NW05_NEW_IP : 'fr.coreflare.ir')
         ->and(nw05MutationCount())->toBe(3);
 })->with([true, false]);
-
 
 it('retains the original confirmation policy for already-started domain-only operations without new writes', function (): void {
     $ready = nw05ReplacementReady();
@@ -617,7 +614,6 @@ it('keeps already-completed results independent of later Node status changes', f
     expect(nw05MutationCount())->toBe(3);
 });
 
-
 it('retains the legacy client acceptance check for an older checkpoint with changed DNS', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
@@ -637,7 +633,6 @@ it('retains the legacy client acceptance check for an older checkpoint with chan
         ->toThrow(RuntimeException::class);
     expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test');
 });
-
 
 it('preserves a newer recent setup when an older NW-05 replacement is completed', function (): void {
     $ready = nw05ReplacementReady();
@@ -911,7 +906,6 @@ it('ends the replacement even when Remnawave has not yet reported a connection',
     expect(Cache::get('nw02:last:'.$ready['actor']->id))->toBeNull()
         ->and(nw05MutationCount())->toBe(3);
 });
-
 
 it('renders the replacement confirmation Rich-first and keeps an equivalent escaped HTML fallback', function (): void {
     $ready = nw05ReplacementReady();
