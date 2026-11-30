@@ -287,6 +287,7 @@ final readonly class ManageCloudflareDns
         bool $proxied,
         ?Closure $beforeChange = null,
         bool $requireUniqueHostname = false,
+        bool $compareTargetOnly = false,
     ): void {
         $this->access->handle($actorId);
         if (config('services.cloudflare.dns_writes_enabled') !== true) {
@@ -300,9 +301,13 @@ final readonly class ManageCloudflareDns
         $this->validate($zoneId, $zone, $hostname, $ip);
 
         Cache::lock('cloudflare:dns:'.hash('sha256', $zoneId.':'.$hostname), 90)
-            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname): void {
+            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly): void {
                 $current = $this->one($actorId, $zoneId, $zone, $recordId);
-                if ($current !== $expected || $current['editable'] !== true) {
+                $fields = array_flip(['id', 'name', 'type', 'content', 'proxied']);
+                $changed = $compareTargetOnly
+                    ? array_intersect_key($current, $fields) !== array_intersect_key($expected, $fields)
+                    : $current !== $expected;
+                if ($changed || $current['editable'] !== true) {
                     throw new RuntimeException('DNS record changed since preview.');
                 }
                 if ($requireUniqueHostname) {
