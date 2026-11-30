@@ -69,7 +69,7 @@ final readonly class AdminArianetIpv4WriteUi
         $warning = ($p['standalone']
             ? 'فقط IP واقعی سرور تغییر می‌کند. وابستگی‌های خارج از دامنه مدیریت بر عهده شماست. '
             : 'این تغییر واقعی است و ممکن است هزینه و قطع موقت اتصال داشته باشد. '
-                .'پس از تأیید IP جدید، دامنه‌های مرتبط و IP مدیریتی نود هماهنگ می‌شوند. ')
+                .'با همین تأیید، ابتدا IP سرور، سپس IP نود و در پایان دامنه‌های مرتبط تغییر می‌کنند. ')
             .'درخواست نامشخص هرگز خودکار تکرار نمی‌شود.';
         $buttons = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔴 تأیید تعویض IP و هزینه',
@@ -105,7 +105,7 @@ final readonly class AdminArianetIpv4WriteUi
         }
 
         $message = match ($status['status']) {
-            'accepted' => '🟡 درخواست توسط آریاسرویس پذیرفته شد؛ هنوز نتیجه نهایی مشخص نیست.',
+            'accepted' => '🟡 درخواست پذیرفته شد. پس از تأیید IP جدید، هماهنگی نود و دامنه‌ها در صورت نیاز خودکار ادامه می‌یابد.',
             'failed' => 'درخواست توسط آریاسرویس رد شد. پس از بررسی علت، می‌توانید درخواست جدید ثبت کنید.',
             default => '⚠️ نتیجه درخواست قطعی نیست. از بخش وضعیت، نتیجه را بررسی کنید؛ درخواست را تکرار نکنید.',
         };
@@ -172,20 +172,24 @@ final readonly class AdminArianetIpv4WriteUi
                 ->addRow(InlineKeyboardButton::make('◀️ پیش‌نمایش',
                     callback_data: 'ari4:preview:'.$id.':'.$page));
         }
+        if ($row['status'] === 'accepted' && $row['automatic'] && $row['owner']) {
+            $buttons->addRow(InlineKeyboardButton::make('🔄 ادامه تعویض IP',
+                callback_data: 'ari7:plan:'.$id.':'.$page.':'.$row['id'].':3'));
+        }
         if (in_array($row['status'], ['reserved', 'uncertain', 'needs_review', 'accepted'], true)) {
             $buttons->addRow(InlineKeyboardButton::make('بررسی دستی نتیجه',
                 callback_data: 'ari5:review:'.$id.':'.$page));
         }
         if ($row['status'] === 'awaiting_coordination') {
             $buttons = InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('🌐 هماهنگی دامنه‌ها و نود', callback_data: 'ari7:status:'.$id.':'.$page))
+                ->addRow(InlineKeyboardButton::make($row['automatic'] ? '📋 پیشرفت تعویض IP' : '🌐 هماهنگی دامنه‌ها و نود', callback_data: 'ari7:status:'.$id.':'.$page))
                 ->addRow(InlineKeyboardButton::make('◀️ پیش‌نمایش', callback_data: 'ari4:preview:'.$id.':'.$page));
         }
         $state = match ($row['status']) {
             'prepared' => 'در انتظار تأیید',
             'reserved', 'uncertain' => '⚠️ نتیجه نامشخص؛ نیازمند بررسی دستی',
             'accepted' => '🟡 پذیرفته‌شده؛ در انتظار نتیجه',
-            'awaiting_coordination' => '⚠️ IP تغییر کرده؛ هماهنگی DNS و نود هنوز انجام نشده',
+            'awaiting_coordination' => 'IP سرور تغییر کرده؛ وضعیت هماهنگی را مشاهده کنید',
             'completed' => '✅ تعویض IP تکمیل شد',
             'failed' => 'درخواست رد شد؛ امکان ثبت درخواست جدید وجود دارد',
             'reviewed' => 'بررسی دستی بسته شد؛ نتیجه اولیه قطعی نیست',

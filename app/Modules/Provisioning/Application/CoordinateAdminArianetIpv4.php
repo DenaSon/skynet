@@ -73,19 +73,27 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /** @return array<string,mixed> */
-    public function prepare(int $actorId, int $serverId, ?int $expectedOperationId = null): array
+    public function prepare(int $actorId, int $serverId, ?int $expectedOperationId = null, int $version = 2): array
     {
         $this->access->handle($actorId);
         if (! $this->enabled()) {
             throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
         }
 
-        return $this->lock($serverId, function () use ($actorId, $serverId, $expectedOperationId): array {
+        return $this->lock($serverId, function () use ($actorId, $serverId, $expectedOperationId, $version): array {
             $this->access->handle($actorId);
             $row = $this->active($serverId);
+            $automatic = ChangeAdminArianetIpv4::pendingAutomatic($row->coordination_state);
             if (($expectedOperationId !== null && (int) $row->id !== $expectedOperationId)
                 || (int) $row->actor_user_id !== $actorId
-                || $row->status !== 'awaiting_coordination' || $row->coordination_state !== null) {
+                || $row->status !== 'awaiting_coordination'
+                || ($version === 3
+                    ? ($automatic === null || ! $this->changes->enabled()
+                        || $automatic['verifiedActionId'] === null
+                        || $automatic['verifiedActionId'] < 1
+                        || $automatic['verifiedActionId'] !== (int) $row->action_id
+                        || $automatic['verifiedIp'] !== $row->new_ipv4)
+                    : ($version !== 2 || $row->coordination_state !== null))) {
                 throw new RuntimeException('IPv4 coordination is unavailable or already registered.');
             }
 
@@ -97,6 +105,11 @@ final readonly class CoordinateAdminArianetIpv4
                 || $report['oldIp'] !== $row->old_ipv4 || count($report['hosts']) > 10
                 || count($report['dns']) > 10) {
                 throw new RuntimeException('Host/Node/DNS ownership is not fully verified; review the impact report.');
+            }
+            if ($automatic !== null && ! hash_equals($automatic['scopeHash'], ChangeAdminArianetIpv4::scopeHash(
+                $report['nodeSnapshot'], $report['dns'], $report['hosts'],
+            ))) {
+                throw new RuntimeException('Confirmed Node or DNS targets changed; manual review required.');
             }
             $old = $row->old_ipv4;
             $new = $row->new_ipv4;
@@ -127,7 +140,8 @@ final readonly class CoordinateAdminArianetIpv4
             foreach ($report['dns'] as $entry) {
                 $snapshot = $this->dns->replacementRecord($actorId, $entry['hostname']);
                 $record = $snapshot['record'];
-                if ($record['content'] !== $old || $record['name'] !== $entry['hostname']
+                if ($record['id'] !== $entry['recordId']
+                    || $record['content'] !== $old || $record['name'] !== $entry['hostname']
                     || $record['proxied'] !== $entry['proxied'] || $record['editable'] !== true
                     || ! $entry['matched']) {
                     throw new RuntimeException('DNS record changed after dependency review.');
@@ -161,17 +175,25 @@ final readonly class CoordinateAdminArianetIpv4
             $targetRecordIds = array_column(array_column($steps, 'record'), 'id');
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
-            $steps[] = ['kind' => 'node', 'name' => $node['name'], 'state' => 'ready'];
+            $nodeStep = ['kind' => 'node', 'name' => $node['name'], 'state' => 'ready'];
+            if ($version === 3) {
+                array_unshift($steps, $nodeStep);
+            } else {
+                $steps[] = $nodeStep;
+            }
 
             $state = [
-                'version' => 2, 'stage' => 'ready', 'owner' => $actorId,
+                'version' => $version, 'stage' => 'ready', 'owner' => $actorId,
                 'oldIp' => $old, 'newIp' => $new, 'serverId' => $serverId,
                 'node' => $node, 'inventory' => $inventory, 'peers' => $peers,
                 'steps' => $steps,
             ];
+            if ($version === 3) {
+                $state['cloudActionId'] = (int) $row->action_id;
+            }
             $updated = DB::table(self::TABLE)->where('id', $row->id)
                 ->where('status', 'awaiting_coordination')
-                ->whereNull('coordination_state')
+                ->where('active_server_id', $serverId)
                 ->update(['coordination_state' => self::encode($state), 'updated_at' => now()]);
             if ($updated !== 1) {
                 throw new RuntimeException('Coordination plan changed while saving.');
@@ -202,11 +224,13 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('This coordination confirmation was already used or is not next.');
             }
             $kind = $state['steps'][$index]['kind'];
-            if ($kind !== 'dns' && ! ($state['version'] === 2 && $kind === 'node'
-                && $index === count($state['steps']) - 1)) {
+            if ($kind !== 'dns' && ! ($kind === 'node'
+                && (($state['version'] === 2 && $index === count($state['steps']) - 1)
+                    || ($state['version'] === 3 && $index === 0)))) {
                 throw new RuntimeException('This operation requires manual review; unsupported step.');
             }
-            if ($state['version'] === 2 && ! $this->enabled()) {
+            if (($state['version'] >= 2 && ! $this->enabled())
+                || ($state['version'] === 3 && ! $this->changes->enabled())) {
                 throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
             }
             $this->assertCloudAndInventory($actorId, $serverId, $state);
@@ -288,7 +312,7 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('No ambiguous step is awaiting GET reconciliation.');
             }
 
-            if ($state['version'] === 2) {
+            if ($state['version'] >= 2) {
                 $this->assertCloudAndInventory($actorId, $serverId, $state, reconciling: true);
                 foreach (array_keys($state['steps']) as $previous) {
                     if ($previous >= $index) {
@@ -357,7 +381,7 @@ final readonly class CoordinateAdminArianetIpv4
         if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state, $reconciling))) {
             throw new RuntimeException('Node identity changed during coordination.');
         }
-        if ($state['version'] === 2) {
+        if ($state['version'] >= 2) {
             $dnsSteps = [];
             $verifiedDnsIds = [];
             $next = $this->next($state);
@@ -372,15 +396,32 @@ final readonly class CoordinateAdminArianetIpv4
                 }
                 if ($step['state'] === 'verified') {
                     $this->assertStepAtNewIp($actorId, $state, $index);
+                } elseif ($state['version'] === 3 && $step['state'] === 'ready') {
+                    // In the Node-first path validate the approved DNS targets
+                    // before moving the Node, not only before their own PATCH.
+                    $this->assertCurrentStep($actorId, $state, $index);
                 }
             }
             $this->dns->assertOnlyIpReferences($actorId, $state['oldIp'], $dnsSteps);
             $this->dns->assertOnlyIpReferences($actorId, $state['newIp'], $verifiedDnsIds);
 
-            // Freeze the bounded ownership inventory until the complete new
-            // plan is verified. New or reassigned Hosts require manual review.
-            if ($this->hosts->replacementInventory($actorId) !== $state['inventory']) {
-                throw new RuntimeException('Host inventory changed during coordination.');
+            $inventory = $this->hosts->replacementInventory($actorId);
+            if ($state['version'] === 3) {
+                $endpoints = array_map('strtolower', [
+                    $state['node']['address'], $state['oldIp'], $state['newIp'],
+                    ...array_column(array_filter($state['steps'], static fn (array $step): bool => $step['kind'] === 'dns'), 'name'),
+                ]);
+                $related = static fn (array $items): array => array_values(array_filter(
+                    $items,
+                    static fn (array $host): bool => in_array($state['node']['uuid'], $host['nodes'], true)
+                        || in_array(strtolower($host['address']), $endpoints, true),
+                ));
+                $inventoryChanged = $related($inventory) !== $related($state['inventory']);
+            } else {
+                $inventoryChanged = $inventory !== $state['inventory'];
+            }
+            if ($inventoryChanged) {
+                throw new RuntimeException('Related Host inventory changed during coordination.');
             }
             // The managed DNS checks above already reject every unowned
             // old/new IP record. Compare peers with those exact target names
@@ -425,7 +466,7 @@ final readonly class CoordinateAdminArianetIpv4
     private function expectedNode(array $state, bool $reconciling = false): array
     {
         $node = $state['node'];
-        if ($state['version'] === 2) {
+        if ($state['version'] >= 2) {
             foreach ($state['steps'] as $step) {
                 if ($step['kind'] === 'node' && ($step['state'] === 'verified'
                     || ($reconciling && $step['state'] === 'uncertain'))) {
@@ -456,7 +497,7 @@ final readonly class CoordinateAdminArianetIpv4
     private function assertCurrentStep(int $actorId, array $state, int $index): void
     {
         $step = $state['steps'][$index];
-        if ($state['version'] === 2 && $step['kind'] === 'node') {
+        if ($state['version'] >= 2 && $step['kind'] === 'node') {
             // assertCloudAndInventory already verified the full old identity.
             return;
         }
@@ -473,7 +514,7 @@ final readonly class CoordinateAdminArianetIpv4
     private function assertStepAtNewIp(int $actorId, array $state, int $index): void
     {
         $step = $state['steps'][$index];
-        if ($state['version'] === 2 && $step['kind'] === 'node') {
+        if ($state['version'] >= 2 && $step['kind'] === 'node') {
             $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
             $expected = $state['node'];
             $expected['address'] = $state['newIp'];
@@ -580,7 +621,9 @@ final readonly class CoordinateAdminArianetIpv4
         $state = $this->decode($row->coordination_state);
         if ($row->status !== 'awaiting_coordination' || $state === null
             || $state['owner'] !== $actorId || $state['serverId'] !== $serverId
-            || $state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4) {
+            || $state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4
+            || ($state['version'] === 3 && (! is_int($state['cloudActionId'] ?? null)
+                || $state['cloudActionId'] < 1 || $state['cloudActionId'] !== (int) $row->action_id))) {
             throw new RuntimeException('Operation belongs to another actor or has changed.');
         }
 
@@ -590,21 +633,24 @@ final readonly class CoordinateAdminArianetIpv4
     /** @return array<string,mixed>|null */
     private function decode(?string $json): ?array
     {
-        if ($json === null || ChangeAdminArianetIpv4::isStandalone($json)) {
+        if ($json === null || ChangeAdminArianetIpv4::isStandalone($json)
+            || ChangeAdminArianetIpv4::pendingAutomatic($json) !== null) {
             return null;
         }
         $state = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
-        if (! is_array($state) || ! in_array($state['version'] ?? null, [1, 2], true)
+        if (! is_array($state) || ! in_array($state['version'] ?? null, [1, 2, 3], true)
             || ! is_array($state['steps'] ?? null) || ! is_array($state['node'] ?? null)
             || ! is_array($state['inventory'] ?? null) || ! is_array($state['peers'] ?? null)
             || ! is_string($state['stage'] ?? null)) {
             throw new RuntimeException('Coordination checkpoint is invalid.');
         }
 
-        if ($state['version'] === 2) {
+        if ($state['version'] >= 2) {
             $kinds = array_column($state['steps'], 'kind');
             if (count($kinds) < 2 || count($kinds) > 11
-                || $kinds !== [...array_fill(0, count($kinds) - 1, 'dns'), 'node']) {
+                || $kinds !== ($state['version'] === 3
+                    ? ['node', ...array_fill(0, count($kinds) - 1, 'dns')]
+                    : [...array_fill(0, count($kinds) - 1, 'dns'), 'node'])) {
                 throw new RuntimeException('Coordination checkpoint has invalid Node/DNS steps.');
             }
         }

@@ -1,3 +1,7 @@
+## ARI-03 — simplified IPv4 change (2026-11-30)
+
+New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation in the normal path. Keep independent client-test acceptance, explicit recovery for uncertain results and legacy plan controls. No internal phase names or GET terminology in new operator copy.
+
 ## ARI-06 — Cloud operations UX (2026-11-24)
 
 Keep the compact operations submenu. Add «آخرین عملیات سرور» when a journal exists and a private two-step «بررسی دستی نتیجه» for unresolved outcomes. Show reviewed separately from completed; retain explicit back navigation. No new action executes during status review.
