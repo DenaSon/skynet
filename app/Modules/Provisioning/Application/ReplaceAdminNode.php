@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Application;
 
+use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -18,6 +19,7 @@ use Throwable;
 final readonly class ReplaceAdminNode
 {
     public function __construct(
+        private AssertCatalogManagementAccess $access,
         private ManageNodeInstallation $installations,
         private ManageAdminNodes $nodes,
         private ManageAdminHosts $hosts,
@@ -304,6 +306,7 @@ final readonly class ReplaceAdminNode
      */
     public function apply(int $actorId, string $identifier, array $expected): void
     {
+        $this->access->handle($actorId);
         $this->key($identifier);
         Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected): void {
             if (Cache::has($this->key($identifier))) {
@@ -408,7 +411,8 @@ final readonly class ReplaceAdminNode
         $this->closeCompleted($actorId, $identifier, $state);
     }
 
-    /** @param array<string,mixed> $preview
+    /**
+     * @param  array<string,mixed>  $preview
      * @return array<string,mixed>
      */
     private function transferTargets(array $preview): array
@@ -432,13 +436,18 @@ final readonly class ReplaceAdminNode
     private function closeCompleted(int $actorId, string $identifier, array $state): void
     {
         if ($state['stage'] === 'completed' && Cache::get('nw02:last:'.$actorId) === $identifier) {
-            $this->installations->closeRecent($actorId, $identifier);
+            try {
+                $this->installations->closeRecent($actorId, $identifier);
+            } catch (Throwable $exception) {
+                Log::warning('NW-05 completed result bookmark cleanup failed', ['exception_type' => $exception::class]);
+            }
         }
     }
 
     /** @return array<string,mixed> */
     public function progress(int $actorId, string $identifier): array
     {
+        $this->access->handle($actorId);
         $stored = Cache::get($this->key($identifier));
         if ($stored === null) {
             return ['stage' => 'ready'];
@@ -470,7 +479,9 @@ final readonly class ReplaceAdminNode
         return $this->progressResult($state, $node);
     }
 
-    /** @param array<string,mixed> $state @param array<string,mixed> $node
+    /**
+     * @param  array<string,mixed>  $state
+     * @param  array<string,mixed>  $node
      * @return array<string,mixed>
      */
     private function progressResult(array $state, array $node): array
@@ -498,6 +509,7 @@ final readonly class ReplaceAdminNode
 
     public function acceptClientTest(int $actorId, string $identifier): void
     {
+        $this->access->handle($actorId);
         $this->key($identifier);
         Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier): void {
             $state = $this->state($actorId, $identifier);
@@ -551,6 +563,7 @@ final readonly class ReplaceAdminNode
     /** GET-only recovery; uncertain writes are never repeated automatically. */
     public function reconcile(int $actorId, string $identifier): void
     {
+        $this->access->handle($actorId);
         $this->key($identifier);
         Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier): void {
             $state = $this->state($actorId, $identifier);
@@ -629,9 +642,10 @@ final readonly class ReplaceAdminNode
         });
     }
 
-    /** Read actual addresses only. Never retry a failed or uncertain write.
+    /**
+     * Read actual addresses only. Never retry a failed or uncertain write.
      *
-     * @param array<string,mixed> $state
+     * @param  array<string,mixed>  $state
      */
     private function verifyTransfer(int $actorId, string $identifier, array $state): void
     {

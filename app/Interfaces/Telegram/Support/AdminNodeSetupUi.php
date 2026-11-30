@@ -1197,10 +1197,6 @@ final readonly class AdminNodeSetupUi
         }
 
         try {
-            $target = $this->installer->replacementTarget($root, $identifier);
-            if ($target === null) {
-                throw new \RuntimeException('Not a replacement installation.');
-            }
             $progress = $this->replacement->progress($root, $identifier);
             if ($progress['stage'] === 'ready') {
                 $this->prepareReplacement($bot, $identifier, false);
@@ -1209,10 +1205,10 @@ final readonly class AdminNodeSetupUi
             }
 
             $keyboard = InlineKeyboardMarkup::make();
-            $message = '🔁 جایگزینی سرور «'.TelegramUi::escape($target['name'])."\n\n"
+            $message = '🔁 جایگزینی سرور «'.TelegramUi::escape($progress['nodeName'])."\n\n"
                 .'IP قبلی: '.TelegramUi::code($progress['oldIp'])."\nIP جدید: ".TelegramUi::code($progress['newIp'])."\n"
                 .'آدرس فعلی نود: '.TelegramUi::code($progress['nodeAddress'])."\n";
-            $rows = $this->replacementRichRow('نود', $target['name'])
+            $rows = $this->replacementRichRow('نود', $progress['nodeName'])
                 .$this->replacementRichRow('IP قبلی', $progress['oldIp'])
                 .$this->replacementRichRow('IP جدید', $progress['newIp'])
                 .$this->replacementRichRow('آدرس فعلی نود', $progress['nodeAddress']);
