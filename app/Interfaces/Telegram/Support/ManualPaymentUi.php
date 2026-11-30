@@ -6,6 +6,7 @@ namespace App\Interfaces\Telegram\Support;
 
 use App\Interfaces\Telegram\Notifications\TelegramNotificationSender;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
+use App\Modules\Billing\Application\GeneratePaymentReference;
 use App\Modules\Billing\Application\ReverseDirectBankReceipt;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Application\SubscriptionViewer;
@@ -40,6 +41,7 @@ final readonly class ManualPaymentUi
         private MenuRenderer $menus,
         private ManageResellerServiceLabels $customerLabels,
         private PaymentDecisionTokens $decisionTokens,
+        private GeneratePaymentReference $references,
     ) {}
 
     public function start(Nutgram $bot, string $orderId): void
@@ -662,9 +664,9 @@ final readonly class ManualPaymentUi
                 'claim' => $row->id, 'stage' => 'reference',
                 'verified_amount_rials' => $bankAmountRials,
             ], now()->addMinutes(10));
-            $hint = 'مبلغ مطابقت دارد. حالا شناسه یکتای تراکنش تأییدشده در بانک را وارد کنید.';
+            $hint = 'شماره رسید را وارد کنید یا برای تولید خودکار شماره پیگیری، دکمه زیر را بزنید.';
             $this->render($bot, $this->caption($row)."\n\n".$hint,
-                $this->backKeyboard(), false,
+                $this->referenceKeyboard(), false,
                 $this->rich($row, $bankAmountRials).'<p>'.TelegramUi::escape($hint).'</p>');
 
             return true;
@@ -687,22 +689,90 @@ final readonly class ManualPaymentUi
             return true;
         }
 
-        $token = $this->decisionTokens->issue(
-            $actor->userId, $row->id, true, $reference, null, $bankAmountRials,
-        );
-        Cache::forget($key);
-        $hint = 'آیا همین مبلغ و شناسه تراکنش را در گردش واقعی بانک بررسی کرده‌اید؟';
-        $this->render($bot,
-            "✅ تأیید نهایی پرداخت\n\n".$this->caption($row)
-            ."\nمبلغ بررسی‌شده بانک: ".TelegramUi::toman($bankAmountRials)
-            ." تومان\nشناسه بانک: {$reference}\n\n".$hint,
-            InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('✅ تأیید نهایی پرداخت', callback_data: 'bank:apply:'.$token))
-                ->addRow(InlineKeyboardButton::make('◀️ انصراف', callback_data: 'bank:list:1')),
-            false, $this->rich($row, $bankAmountRials, $reference)
-                .'<p>'.TelegramUi::escape($hint).'</p>');
+        $this->completeReference($bot, $actor, $reference);
 
         return true;
+    }
+
+    /** Generate a unique numeric reference for the active purchase review. */
+    public function generateReference(Nutgram $bot): void
+    {
+        $actor = $this->reviewer($bot);
+        if ($actor === null) {
+            return;
+        }
+        if (! $this->automaticActivationReady()) {
+            Cache::forget($this->referenceKey($actor->userId));
+            $this->notice($bot, 'بررسی پرداخت فعلاً آماده نیست. رسید در صف محفوظ است.');
+
+            return;
+        }
+        $this->completeReference($bot, $actor, null);
+    }
+
+    /** @param string|null $reference A manually entered value; null requests a generated numeric value. */
+    private function completeReference(Nutgram $bot, TelegramActor $actor, ?string $reference): void
+    {
+        $key = $this->referenceKey($actor->userId);
+        try {
+            $prepared = Cache::lock($key.':reference-lock', 10)->block(2, function () use ($key, $actor, $reference): ?array {
+                $draft = Cache::get($key);
+                if (! is_array($draft) || ! is_int($draft['claim'] ?? null)
+                    || ($draft['stage'] ?? null) !== 'reference' || ! is_int($draft['verified_amount_rials'] ?? null)) {
+                    return null;
+                }
+                if (! $this->automaticActivationReady()) {
+                    Cache::forget($key);
+
+                    return null;
+                }
+                $row = $this->payments->detail($actor->userId, $draft['claim']);
+                $amount = $draft['verified_amount_rials'];
+                if ($amount !== $row->amountRials) {
+                    Cache::forget($key);
+
+                    return null;
+                }
+                $value = $reference ?? $this->references->handle();
+                if (preg_match('/\A[A-Z0-9_-]{6,64}\z/D', $value) !== 1
+                    || str_starts_with($value, 'MANUAL-CLAIM-')) {
+                    return null;
+                }
+                $token = $this->decisionTokens->issue(
+                    $actor->userId, $row->id, true, $value, null, $amount,
+                );
+                Cache::forget($key);
+
+                return ['row' => $row, 'amount' => $amount, 'reference' => $value, 'token' => $token];
+            });
+        } catch (AuthorizationException|ValidationException) {
+            Cache::forget($key);
+            $this->notice($bot, 'رسید دیگر در صف بررسی نیست.');
+
+            return;
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->notice($bot, 'شماره رسید تولید نشد؛ دوباره تلاش کنید.');
+
+            return;
+        }
+        if (! is_array($prepared)) {
+            $this->notice($bot, 'مرحله ورود شماره رسید منقضی شده یا شرایط بررسی پرداخت تغییر کرده است.');
+
+            return;
+        }
+        $row = $prepared['row'];
+        $amount = $prepared['amount'];
+        $value = $prepared['reference'];
+        $hint = 'آیا دریافت وجه و مبلغ را در گردش واقعی بانک بررسی کرده‌اید؟ شماره رسید برای ثبت و پیگیری این بررسی استفاده می‌شود.';
+        $this->render($bot,
+            "✅ تأیید نهایی پرداخت\n\n".$this->caption($row)
+            ."\nمبلغ بررسی‌شده بانک: ".TelegramUi::toman($amount)
+            ." تومان\nشماره رسید / شناسه پیگیری: {$value}\n\n".$hint,
+            InlineKeyboardMarkup::make()
+                ->addRow(InlineKeyboardButton::make('✅ تأیید نهایی پرداخت', callback_data: 'bank:apply:'.$prepared['token']))
+                ->addRow(InlineKeyboardButton::make('◀️ انصراف', callback_data: 'bank:list:1')),
+            false, $this->rich($row, $amount, $value).'<p>'.TelegramUi::escape($hint).'</p>');
     }
 
     /** Single-use, root-bound final bank settlement. */
@@ -802,6 +872,13 @@ final readonly class ManualPaymentUi
             && config('services.remnawave.squad_bindings_live_verified') === true
             && config('telegram_notifications.enabled', false) === true
             && config('telegram.sales.enabled', false) === true;
+    }
+
+    private function referenceKeyboard(): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('🎲 تولید شماره رسید', callback_data: 'bank:reference:generate'))
+            ->addRow(InlineKeyboardButton::make('◀️ رسیدهای در انتظار', callback_data: 'bank:list'));
     }
 
     private function backKeyboard(): InlineKeyboardMarkup

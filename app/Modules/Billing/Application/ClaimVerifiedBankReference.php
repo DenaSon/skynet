@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Billing alone owns the globally unique bank reference across F08 topups and
- * F11 orders. The operator still must independently verify real bank evidence.
+ * Billing owns globally unique payment references across F08 topups and F11 orders.
+ * A reference is not proof of payment; the operator independently verifies the bank receipt and amount.
  * This action must participate in the caller's settlement DB transaction.
  */
 final readonly class ClaimVerifiedBankReference

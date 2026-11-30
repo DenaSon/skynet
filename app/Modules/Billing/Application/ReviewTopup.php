@@ -18,8 +18,8 @@ final class ReviewTopup
 
             $topup = DB::table('billing_topups')->where('id', $topupId)->lockForUpdate()->first();
 
-            // A photo-only request has no payer-declared bank reference. The
-            // reviewer must supply the real verified reference on approval.
+            // A photo-only request has no payer-declared reference. The reviewer
+            // supplies a unique review reference; bank receipt and amount are verified separately.
             $photoOnly = $topup !== null && $topup->payment_reference === null
                 && Schema::hasTable('billing_topup_photos')
                 && DB::table('billing_topup_photos')->where('topup_id', $topupId)->exists();

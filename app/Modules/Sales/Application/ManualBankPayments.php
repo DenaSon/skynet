@@ -202,8 +202,8 @@ final readonly class ManualBankPayments
 
     /**
      * Only an actively authorized purchase reviewer may make the final decision.
-     * On approve they attest separately matching a real bank transaction and
-     * supply that transaction's unique reference, never just the payer caption.
+     * On approve they independently verify the real bank transfer amount and
+     * supply a unique review reference; the reference itself is not proof of payment.
      */
     public function review(int $rootId, int $claimId, bool $approve, ?string $verifiedBankReference = null, ?int $verifiedAmountRials = null): object
     {
