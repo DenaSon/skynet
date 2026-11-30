@@ -108,7 +108,7 @@ final readonly class AdminArianetIpv4CoordinationUi
                 $buttons->addRow(InlineKeyboardButton::make(
                     match ($state['version']) {
                         1 => '🔄 ادامه هماهنگی DNS',
-                        3 => '🔄 ادامه تعویض IP',
+                        3 => '🔄 اجرای خودکار مراحل',
                         default => '🔴 تأیید و اجرای هماهنگی دامنه‌ها و نود',
                     },
                     callback_data: 'ari7:continue:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
@@ -119,6 +119,11 @@ final readonly class AdminArianetIpv4CoordinationUi
                 $buttons->addRow(InlineKeyboardButton::make('✅ تست واقعی اتصال کاربران انجام شد',
                     callback_data: 'ari7:accept:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
             }
+        }
+        if ($state['stage'] === 'ready' && $state['version'] === 3
+            && $state['owner'] && $this->coordination->readEnabled()) {
+            $buttons->addRow(InlineKeyboardButton::make('🔎 بررسی تغییرات دستی (فقط خواندنی)',
+                callback_data: 'ari7:verify-manual:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
         }
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی وضعیت',
             callback_data: 'ari7:status:'.$id.':'.$page))
@@ -152,7 +157,7 @@ final readonly class AdminArianetIpv4CoordinationUi
         [$actor, $id, $page] = $resolved;
         $operationId = self::positive($rawOperationId ?? '', PHP_INT_MAX);
         $version = self::version($rawVersion);
-        if (in_array($action, ['plan', 'continue', 'step', 'reconcile', 'accept'], true)
+        if (in_array($action, ['plan', 'continue', 'step', 'reconcile', 'verify-manual', 'accept'], true)
             && ($operationId === null || $version === null)) {
             $this->render($bot, 'این دکمه قدیمی یا نامعتبر است؛ وضعیت عملیات را تازه‌سازی کنید.',
                 InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make(
@@ -178,6 +183,7 @@ final readonly class AdminArianetIpv4CoordinationUi
                         $operationId, $version)
                     : null,
                 'reconcile' => $this->coordination->reconcile($actor, $id, $operationId, $version),
+                'verify-manual' => $this->coordination->verifyManuallyApplied($actor, $id, $operationId, $version),
                 'accept' => $this->coordination->acceptClientTest($actor, $id, $operationId, $version),
                 default => throw new \RuntimeException('Invalid action.'),
             };
