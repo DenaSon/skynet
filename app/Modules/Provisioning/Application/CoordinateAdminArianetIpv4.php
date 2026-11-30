@@ -329,6 +329,48 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /**
+     * Verify a v3 coordination that the operator already applied manually.
+     * This path is GET-only: it never sends a Node or DNS mutation.
+     */
+    public function verifyManuallyApplied(
+        int $actorId,
+        int $serverId,
+        ?int $expectedOperationId = null,
+        ?int $expectedVersion = null,
+    ): void {
+        $this->access->handle($actorId);
+        $this->assertReadEnabled();
+
+        $this->lock($serverId, function () use ($actorId, $serverId, $expectedOperationId, $expectedVersion): void {
+            $this->access->handle($actorId);
+            [$row, $state] = $this->load($serverId, $actorId);
+            $this->assertExpectedOperation($row, $state, $expectedOperationId, $expectedVersion);
+
+            if ($state['version'] !== 3 || $state['stage'] !== 'ready'
+                || array_filter($state['steps'], static fn (array $step): bool => $step['state'] !== 'ready') !== []) {
+                throw new RuntimeException('Only a fresh, untouched v3 plan can be manually verified.');
+            }
+
+            // Verify Cloud, the pinned Node UUID, every exact DNS record,
+            // related Host inventory and peer collisions before changing only
+            // the local journal checkpoint.
+            $this->assertCloudAndInventory($actorId, $serverId, $state, manuallyApplied: true);
+
+            foreach ($state['steps'] as &$step) {
+                $step['state'] = 'verified';
+            }
+            unset($step);
+
+            $state['stage'] = 'awaiting_client_test';
+            $state['manualVerification'] = [
+                'actorId' => $actorId,
+                'verifiedAt' => now()->toIso8601String(),
+            ];
+            $this->save((int) $row->id, $state);
+        });
+    }
+
+    /**
      * An independent human must test real client connectivity. A green Node
      * flag alone is not considered proof; all endpoints are re-read first.
      */
@@ -374,11 +416,16 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /** @param array<string,mixed> $state */
-    private function assertCloudAndInventory(int $actorId, int $serverId, array $state, bool $reconciling = false): void
-    {
+    private function assertCloudAndInventory(
+        int $actorId,
+        int $serverId,
+        array $state,
+        bool $reconciling = false,
+        bool $manuallyApplied = false,
+    ): void {
         $this->assertCloud($actorId, $serverId, $state);
         $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-        if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state, $reconciling))) {
+        if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state, $reconciling, $manuallyApplied))) {
             throw new RuntimeException('Node identity changed during coordination.');
         }
         if ($state['version'] >= 2) {
@@ -391,10 +438,11 @@ final readonly class CoordinateAdminArianetIpv4
                 }
                 $dnsSteps[] = $step['record']['id'];
                 if ($step['state'] === 'verified'
-                    || ($reconciling && $index === $next && $step['state'] === 'uncertain')) {
+                    || ($reconciling && $index === $next && $step['state'] === 'uncertain')
+                    || $manuallyApplied) {
                     $verifiedDnsIds[] = $step['record']['id'];
                 }
-                if ($step['state'] === 'verified') {
+                if ($step['state'] === 'verified' || $manuallyApplied) {
                     $this->assertStepAtNewIp($actorId, $state, $index);
                 } elseif ($state['version'] === 3 && $step['state'] === 'ready') {
                     // In the Node-first path validate the approved DNS targets
@@ -463,13 +511,13 @@ final readonly class CoordinateAdminArianetIpv4
     /** @param array<string,mixed> $state
      * @return array<string,mixed>
      */
-    private function expectedNode(array $state, bool $reconciling = false): array
+    private function expectedNode(array $state, bool $reconciling = false, bool $manuallyApplied = false): array
     {
         $node = $state['node'];
         if ($state['version'] >= 2) {
             foreach ($state['steps'] as $step) {
                 if ($step['kind'] === 'node' && ($step['state'] === 'verified'
-                    || ($reconciling && $step['state'] === 'uncertain'))) {
+                    || ($reconciling && $step['state'] === 'uncertain') || $manuallyApplied)) {
                     $node['address'] = $state['newIp'];
                 }
             }
