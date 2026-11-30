@@ -157,3 +157,31 @@ it('shares the compact service and wallet surfaces with demo while preserving op
         ->toContain('data-surface="wallet"')
         ->not->toContain('wire:click');
 });
+
+it('shares plan and native slider styling with demo without moving purchase or payment actions', function (): void {
+    $shop = file_get_contents(resource_path('views/live/partials/shop-catalog.blade.php'));
+    $dashboard = file_get_contents(resource_path('views/live/dashboard.blade.php'));
+    $demo = file_get_contents(resource_path('views/live/demo-preview.blade.php'));
+    $css = file_get_contents(resource_path('css/app.css'));
+
+    expect($shop)->toContain('data-surface="plan"')
+        ->toContain('data-value="plan-price"')
+        ->toContain('data-surface="plan-selection"')
+        ->toContain('data-surface="quote"')
+        ->toContain('data-value="quote-total"')
+        ->toContain('dg-builder-range')
+        ->toContain("@island(name: 'shop-catalog', always: true)")
+        ->toContain('type="range" name="volume_gb"')
+        ->toContain('type="range" name="duration_days"')
+        ->toContain('x-on:click="$wire.confirmOrder()"')
+        ->not->toContain('wire:click="confirmWalletPayment"')
+        ->and($dashboard)->toContain('data-surface="order-summary"')
+        ->toContain('wire:click="prepareWalletPayment"')
+        ->toContain('wire:click="confirmWalletPayment"')
+        ->and($demo)->toContain('data-surface="plan"')
+        ->toContain('data-value="plan-price"')
+        ->toContain('dg-builder-range')
+        ->not->toContain('wire:click')
+        ->and($css)->toContain('.denagate-live input.dg-builder-range[type="range"]')
+        ->toContain('accent-color: var(--color-dg-action);');
+});

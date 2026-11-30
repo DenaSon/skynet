@@ -64,7 +64,7 @@
                     </div>
 
                 @elseif ($section === 'shop')
-                    <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+                    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h1 class="dg-heading">خرید سرویس</h1>
                             <p class="mt-2 text-sm leading-7 text-[#536C76]">پلن مناسب را انتخاب کنید و مبلغ آن را ببینید.</p>
@@ -73,7 +73,7 @@
                     </div>
 
                     @if ($createdOrder !== null)
-                        <section class="dg-card p-6 sm:p-8" role="status">
+                        <section class="dg-card p-4 sm:p-6" data-surface="order-summary" role="status">
                             <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E7F8F3] text-[#087F73]">
                                 <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
                             </div>
@@ -94,11 +94,11 @@
                             @elseif ($createdOrder->status === 'paid')
                                 <p class="mt-2 text-xs leading-7 text-[#536C76]">پرداخت ثبت شده است؛ آماده‌سازی سرویس هنوز تکمیل نشده است.</p>
                             @endif
-                            <div class="mt-6 space-y-3 rounded-2xl bg-[#F6F8FA] p-5 text-sm">
-                                <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">شماره سفارش</span><span dir="ltr" class="font-bold text-[#1B2935]">#{{ \App\Support\PersianCalendar::number((string) ( $createdOrder->id )) }}</span></div>
-                                <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">پلن</span><span class="font-bold text-[#1B2935]">{{ $createdOrder->productName }}</span></div>
+                            <div class="mt-4 space-y-3 rounded-2xl bg-[#F5F5F7] p-4 text-sm">
+                                <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">شماره سفارش</span><span dir="ltr" class="font-bold text-[#0B1220]">#{{ \App\Support\PersianCalendar::number((string) ( $createdOrder->id )) }}</span></div>
+                                <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">پلن</span><span class="font-bold text-[#0B1220]">{{ $createdOrder->productName }}</span></div>
                                 @if ($createdCustomerName !== null)
-                                    <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">نام مشتری</span><span class="break-all font-bold text-[#1B2935]" dir="auto">{{ $createdCustomerName }}</span></div>
+                                    <div class="flex flex-wrap justify-between gap-3"><span class="text-[#536C76]">نام مشتری</span><span class="break-all font-bold text-[#0B1220]" dir="auto">{{ $createdCustomerName }}</span></div>
                                 @endif
                                 <div class="flex flex-wrap justify-between gap-3 border-t border-[#E7ECEF] pt-3"><span class="text-[#536C76]">مبلغ سفارش</span><span class="font-extrabold text-[#087F73]" dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($createdOrder->totalPriceRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( $createdOrder->totalPriceRials % 10 === 0 ? '' : '.'.($createdOrder->totalPriceRials % 10) )) }} تومان</span></div>
                             </div>
@@ -111,11 +111,11 @@
                             @if ($createdOrder->status === 'pending_payment')
                                 @if ($walletConfirmToken !== null && $walletConfirmAmountRials !== null && $walletConfirmBalanceRials !== null)
                                     <div class="dg-card-accent mt-5 p-5">
-                                        <h3 class="text-base font-extrabold text-[#1B2935]">تأیید پرداخت از اعتبار</h3>
+                                        <h3 class="text-base font-extrabold text-[#0B1220]">تأیید پرداخت از اعتبار</h3>
                                         <p class="mt-2 break-words text-xs leading-6 text-[#536C76]">برای سفارش #{{ \App\Support\PersianCalendar::number((string) ( $createdOrder->id )) }} · {{ $createdOrder->productName }}</p>
                                         <div class="mt-4 flex flex-wrap justify-between gap-2 text-sm text-[#536C76]"><span>مبلغ برداشت</span><span dir="ltr" class="font-bold">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($walletConfirmAmountRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( $walletConfirmAmountRials % 10 === 0 ? '' : '.'.($walletConfirmAmountRials % 10) )) }} تومان</span></div>
                                         <div class="mt-3 flex flex-wrap justify-between gap-2 text-sm text-[#536C76]"><span>اعتبار فعلی</span><span dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($walletConfirmBalanceRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( $walletConfirmBalanceRials % 10 === 0 ? '' : '.'.($walletConfirmBalanceRials % 10) )) }} تومان</span></div>
-                                        <div class="mt-3 flex flex-wrap justify-between gap-2 border-t border-[#CCEDE4] pt-3 text-sm font-bold text-[#1B2935]"><span>اعتبار پس از پرداخت</span><span dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($walletConfirmBalanceRials - $walletConfirmAmountRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( ($walletConfirmBalanceRials - $walletConfirmAmountRials) % 10 === 0 ? '' : '.'.(($walletConfirmBalanceRials - $walletConfirmAmountRials) % 10) )) }} تومان</span></div>
+                                        <div class="mt-3 flex flex-wrap justify-between gap-2 border-t border-[#CCEDE4] pt-3 text-sm font-bold text-[#0B1220]"><span>اعتبار پس از پرداخت</span><span dir="ltr">{{ \App\Support\PersianCalendar::number((string) ( number_format(intdiv($walletConfirmBalanceRials - $walletConfirmAmountRials, 10)) )) }}{{ \App\Support\PersianCalendar::number((string) ( ($walletConfirmBalanceRials - $walletConfirmAmountRials) % 10 === 0 ? '' : '.'.(($walletConfirmBalanceRials - $walletConfirmAmountRials) % 10) )) }} تومان</span></div>
                                         <p class="mt-4 text-xs leading-7 text-[#536C76]">با تأیید، مبلغ بالا یک بار از اعتبار شما کسر می‌شود.</p>
                                         <button type="button" wire:click="confirmWalletPayment" wire:loading.attr="disabled" wire:target="confirmWalletPayment"
                                             class="dg-btn-primary mt-5 min-h-12 w-full">تأیید و پرداخت<span wire:loading.delay wire:target="confirmWalletPayment" role="status" class="text-xs font-semibold">در حال ثبت پرداخت…</span></button>

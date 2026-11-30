@@ -62,6 +62,25 @@
         background: #f8fafb;
     }
 
+    /* UI-04: price hierarchy and native range styling, without custom JS. */
+    .denagate-live .dg-plan-card[data-surface="plan"] {
+        border-block-start-width: 3px;
+    }
+
+    .denagate-live .dg-stat[data-value="plan-price"] {
+        color: var(--color-dg-action);
+        font-size: clamp(1.5rem, 5vw, 2rem);
+    }
+
+    .denagate-live .dg-stat[data-value="quote-total"] {
+        color: var(--color-dg-action);
+        font-size: clamp(1.5rem, 5vw, 2.125rem);
+    }
+
+    .denagate-live input.dg-builder-range[type="range"] {
+        accent-color: var(--color-dg-action);
+    }
+
     .denagate-live .dg-card-accent {
         padding: 1.25rem;
         border: 1px solid #d5e8e3;
