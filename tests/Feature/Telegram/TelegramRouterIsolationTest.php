@@ -463,8 +463,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(417)
-        ->and(count(array_unique($legacy)))->toBe(417);
+        ->and(count($legacy))->toBe(418)
+        ->and(count(array_unique($legacy)))->toBe(418);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {
