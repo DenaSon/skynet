@@ -459,6 +459,8 @@ it('ignores DNS revisions and harmless Node and Host metadata changes after prev
     $api->node['name'] = 'Germany renamed';
     $api->hosts[0]['remark'] = 'Renamed target';
     $api->hosts[2]['remark'] = 'Renamed unrelated Host';
+    // Another Host on the same approved domain changes no DNS write target.
+    $api->hosts[] = [...$api->hosts[0], 'uuid' => NW05_HOST_OTHER, 'remark' => 'Another related Host'];
 
     $action->apply($ready['actor']->id, $ready['id'], $review);
 
@@ -1542,6 +1544,8 @@ it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actua
     $stale = str_repeat('a', 32);
     Cache::put('nw05:host:'.NW05_OLD_IP, $stale, now()->addHours(3));
     Cache::put('nw05:state:'.$stale, ['stage' => 'awaiting_client_test'], now()->addHours(3));
+    // Historical installer pointers must not block an already prepared cutover.
+    Cache::put('nw02:active-host:'.NW05_OLD_IP, $stale, now()->addHours(3));
     $api = nw05ReplacementApi(beforeMutation: static function (Request $request): void {
         expect(Cache::lock(ManageAdminArianetOperations::hostLock(NW05_OLD_IP), 1)->get())->toBeFalse()
             ->and(Cache::lock(ManageAdminArianetOperations::hostLock(NW05_NEW_IP), 1)->get())->toBeFalse();
@@ -1555,6 +1559,7 @@ it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actua
         ->and(nw05MutationCount())->toBe(3)
         ->and(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('awaiting_coordination')
         ->and(Cache::get('nw05:host:'.NW05_NEW_IP))->toBeNull();
+    Cache::forget('nw02:active-host:'.NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP);
     foreach ([NW05_OLD_IP, NW05_NEW_IP] as $ip) {

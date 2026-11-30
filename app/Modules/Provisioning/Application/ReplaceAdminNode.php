@@ -344,9 +344,6 @@ final readonly class ReplaceAdminNode
             if ($this->transferTargets($current) !== $this->transferTargets($expected)) {
                 throw new RuntimeException('Replacement inventory changed after confirmation; review it again.');
             }
-            foreach ([$current['oldIp'], $current['newIp']] as $ip) {
-                ManageAdminArianetOperations::assertHostAvailable($ip);
-            }
         } catch (Throwable $exception) {
             throw new NodeReplacementPreflightFailed($exception->getMessage(), 0, $exception);
         }
@@ -427,7 +424,6 @@ final readonly class ReplaceAdminNode
                 'hostname' => $entry['hostname'],
                 'record' => array_intersect_key($entry['record'], array_flip(['id', 'name', 'type', 'content', 'proxied'])),
             ], $preview['dnsRecords'] ?? []),
-            'hosts' => array_map(static fn (array $host): array => array_intersect_key($host, array_flip(['uuid', 'address'])), $preview['hosts'] ?? []),
             'directHosts' => array_map(static fn (array $host): array => array_intersect_key($host, array_flip(['uuid', 'address'])), $preview['directHosts'] ?? []),
         ];
     }
