@@ -1197,10 +1197,6 @@ final readonly class AdminNodeSetupUi
         }
 
         try {
-            $target = $this->installer->replacementTarget($root, $identifier);
-            if ($target === null) {
-                throw new \RuntimeException('Not a replacement installation.');
-            }
             $progress = $this->replacement->progress($root, $identifier);
             if ($progress['stage'] === 'ready') {
                 $this->prepareReplacement($bot, $identifier, false);
@@ -1209,28 +1205,53 @@ final readonly class AdminNodeSetupUi
             }
 
             $keyboard = InlineKeyboardMarkup::make();
-            $message = '🔁 جایگزینی سرور «'.TelegramUi::escape($target['name'])."\n\n"
+            $message = '🔁 جایگزینی سرور «'.TelegramUi::escape($progress['nodeName'])."\n\n"
                 .'IP قبلی: '.TelegramUi::code($progress['oldIp'])."\nIP جدید: ".TelegramUi::code($progress['newIp'])."\n"
                 .'آدرس فعلی نود: '.TelegramUi::code($progress['nodeAddress'])."\n";
-            $rows = $this->replacementRichRow('نود', $target['name'])
+            $rows = $this->replacementRichRow('نود', $progress['nodeName'])
                 .$this->replacementRichRow('IP قبلی', $progress['oldIp'])
                 .$this->replacementRichRow('IP جدید', $progress['newIp'])
                 .$this->replacementRichRow('آدرس فعلی نود', $progress['nodeAddress']);
             $addressStatus = match ($progress['nodeAddressStage']) {
                 'verified' => 'IP جدید تأیید شد',
                 'skipped' => 'طبق تأیید قبلی',
+                'ready' => 'اجرا نشد',
+                'uncertain', 'unverified' => 'تأیید نشد',
                 default => 'در انتظار بررسی',
             };
             $message .= 'وضعیت آدرس نود: '.$addressStatus."\n";
             $rows .= $this->replacementRichRow('وضعیت آدرس نود', $addressStatus);
 
             foreach ($progress['dnsRecords'] as $record) {
-                $status = $record['stage'] === 'verified' ? 'منتقل شد' : 'در انتظار بررسی';
+                $status = match ($record['stage']) {
+                    'verified' => 'منتقل شد',
+                    'ready' => 'اجرا نشد',
+                    default => 'تأیید نشد',
+                };
                 $message .= "\n🌐 ".TelegramUi::code($record['hostname']).' — '.$status;
                 $rows .= $this->replacementRichRow($record['hostname'], $status);
             }
 
-            if ($progress['stage'] === 'applying') {
+            foreach ($progress['directHosts'] as $host) {
+                $status = match ($host['stage']) {
+                    'verified' => 'منتقل شد',
+                    'ready' => 'اجرا نشد',
+                    default => 'تأیید نشد',
+                };
+                $message .= "\n".TelegramUi::escape($host['remark']).' — '.$status;
+                $rows .= $this->replacementRichRow($host['remark'], $status);
+            }
+
+            if (($progress['simple'] ?? false) === true) {
+                if ($progress['stage'] === 'completed') {
+                    $message .= "\n\n✅ انتقال انجام شد. اتصال کاربران را پیش از خاموش‌کردن سرور قبلی آزمایش کنید.";
+                    $rows .= $this->replacementRichRow('نتیجه', 'انتقال انجام شد');
+                } else {
+                    $message .= "\n\n⚠️ انتقال کامل تأیید نشد. نتیجه هر بخش در بالا آمده است. تغییرات تکرار نمی‌شوند.";
+                    $rows .= $this->replacementRichRow('نتیجه', 'انتقال کامل تأیید نشد');
+                    $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$identifier, style: ButtonStyle::PRIMARY));
+                }
+            } elseif ($progress['stage'] === 'applying') {
                 $message .= "\n\n⚠️ نتیجه بعضی عملیات مشخص نیست. فقط وضعیت فعلی بررسی می‌شود و هیچ تغییری تکرار نخواهد شد.";
                 $rows .= $this->replacementRichRow('وضعیت عملیات', 'نیازمند بررسی');
                 $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$identifier, style: ButtonStyle::PRIMARY));
@@ -1251,7 +1272,9 @@ final readonly class AdminNodeSetupUi
 
             $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت نودها', callback_data: 'node1:list:1'));
             $rich = '<h2>🔁 وضعیت جایگزینی سرور</h2><table bordered striped compact>'.$rows.'</table>'
-                .'<footer>ابتدا تغییر DNS به IP جدید و اتصال واقعی کلاینت را بررسی کنید؛ تا پیش از تأیید، سرور قبلی را نگه دارید.</footer>';
+                .(($progress['simple'] ?? false) === true
+                    ? '<footer>پیش از خاموش‌کردن سرور قبلی، اتصال کاربران را آزمایش کنید.</footer>'
+                    : '<footer>ابتدا تغییر DNS به IP جدید و اتصال واقعی کلاینت را بررسی کنید؛ تا پیش از تأیید، سرور قبلی را نگه دارید.</footer>');
             $this->renderReplacementRich($bot, $rich, $message, $keyboard);
         } catch (Throwable $exception) {
             $this->logSafeFailure('NW-05 replacement overview could not be prepared', $exception);
@@ -1308,7 +1331,7 @@ final readonly class AdminNodeSetupUi
 
             $message .= "\n\nشناسه نود، پروفایل و تنظیمات اتصال حفظ می‌شوند. دامنه‌ها و آدرس مدیریتی نود به IP جدید منتقل می‌شوند. پس از تأیید، درخواست‌ها تکرارپذیر نیستند.";
             $rich = '<h2>⚠️ بازبینی نهایی جایگزینی</h2><table bordered striped compact>'.$rows.'</table>'
-                .'<footer>آدرس مدیریتی نود به IP جدید تغییر می‌کند؛ دامنه‌های اتصال حفظ می‌شوند. پس از انتقال، تست واقعی اتصال کاربران الزامی است.</footer>';
+                .'<footer>آدرس مدیریتی نود به IP جدید تغییر می‌کند؛ دامنه‌های اتصال حفظ می‌شوند. پیش از خاموش‌کردن سرور قبلی، اتصال کاربران را آزمایش کنید.</footer>';
             $this->renderReplacementRich($bot, $rich, $message,
                 InlineKeyboardMarkup::make()
                     ->addRow(InlineKeyboardButton::make('✅ تأیید انتقال سرور و دامنه‌ها', callback_data: 'nw5:apply:'.$token, style: ButtonStyle::SUCCESS))
@@ -1369,7 +1392,14 @@ final readonly class AdminNodeSetupUi
 
             $keyboard = InlineKeyboardMarkup::make();
             if ($preflight) {
-                $message = 'انتقال شروع نشد. اطلاعات یا شرایط انتقال نیازمند بررسی مجدد است.';
+                $message = 'انتقال شروع نشد. '.match ($this->replacementFailureReason($cause)) {
+                    'write_gates_disabled' => 'مجوز تغییر آدرس‌ها فعال نیست.',
+                    'confirmation_inventory_changed' => 'مقصد یا رکوردهای مرتبط تغییر کرده‌اند؛ پیش‌نمایش را تازه کنید.',
+                    'node_address_conflict', 'host_inventory_or_ownership_changed' => 'آدرس یا دامنه با نود دیگری تداخل دارد.',
+                    'dns_changed_or_unverified' => 'رکورد DNS مرتبط معتبر نیست یا تغییر کرده است.',
+                    'address_operation_conflict' => 'نصب دیگری روی آدرس در حال اجراست.',
+                    default => 'دریافت اطلاعات نود یا رکوردهای مرتبط ممکن نشد؛ بازبینی کنید.',
+                };
                 $keyboard->addRow(InlineKeyboardButton::make('🔎 بازبینی دوباره', callback_data: 'nw5:resume:'.$confirmation['id'], style: ButtonStyle::PRIMARY));
             } else {
                 $message = 'نتیجه انتقال مشخص نیست. از گزینه بررسی وضعیت استفاده کنید و عملیات را دوباره تأیید نکنید.';

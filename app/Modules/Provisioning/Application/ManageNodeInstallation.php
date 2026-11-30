@@ -141,7 +141,9 @@ final readonly class ManageNodeInstallation
         }
 
         return Cache::lock(ManageAdminArianetOperations::hostLock($ip), 90)->block(2, function () use ($actorId, $ready, $ip, $authMode, $replacement, $cloudPurchaseId, $dnsMetadata): string {
-            ManageAdminArianetOperations::assertNoHostOperation($ip);
+            if ($replacement === null) {
+                ManageAdminArianetOperations::assertNoHostOperation($ip);
+            }
             ManageAdminArianetOperations::assertHostAvailable($ip);
             if ($cloudPurchaseId !== null) {
                 $this->purchases->assertReadyTarget($actorId, $cloudPurchaseId, $ip);
@@ -261,7 +263,6 @@ final readonly class ManageNodeInstallation
         return Cache::lock(ManageAdminArianetOperations::hostLock($ip), 90)->block(2, function () use (
             $actorId, $ip, $name, $current, $inboundUuid,
         ): string {
-            ManageAdminArianetOperations::assertNoHostOperation($ip);
             ManageAdminArianetOperations::assertHostAvailable($ip);
 
             $identifier = bin2hex(random_bytes(16));
@@ -293,7 +294,9 @@ final readonly class ManageNodeInstallation
             $this->guard();
             $access = $this->credentials($identifier);
             $this->access->handle($state['owner']);
-            ManageAdminArianetOperations::assertNoHostOperation($access['ip']);
+            if (! isset($state['replacement'])) {
+                ManageAdminArianetOperations::assertNoHostOperation($access['ip']);
+            }
             if (isset($state['cloudPurchaseId'])) {
                 $this->purchases->assertReadyTarget($state['owner'], $state['cloudPurchaseId'], $access['ip']);
             }

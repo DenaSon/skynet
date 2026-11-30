@@ -138,7 +138,7 @@ final readonly class ManageAdminHosts
      *
      * @param  array<string,mixed>  $expected
      */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address): void
+    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): void
     {
         $this->authorizeWrite($actorId);
         $uuid = self::uuid($expected['uuid'] ?? '');
@@ -152,12 +152,12 @@ final readonly class ManageAdminHosts
             throw ValidationException::withMessages(['host' => 'Invalid Host port.']);
         }
 
-        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address): void {
+        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address, $addressOnly): void {
             $current = $this->one($actorId, $uuid);
             $identity = array_intersect_key($expected, array_flip([
                 'uuid', 'remark', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuid',
             ]));
-            if ($current !== $identity) {
+            if ($addressOnly ? $current['address'] !== $expected['address'] : $current !== $identity) {
                 throw ValidationException::withMessages(['host' => 'Host changed since replacement preview.']);
             }
             $this->authorizeWrite($actorId);
@@ -171,11 +171,11 @@ final readonly class ManageAdminHosts
             }
             $updated = $this->one($actorId, $uuid);
             if ($updated['address'] !== $address
-                || $updated['remark'] !== $current['remark']
-                || $updated['port'] !== $current['port']
-                || $updated['disabled'] !== $current['disabled']
-                || $updated['profileUuid'] !== $current['profileUuid']
-                || $updated['inboundUuid'] !== $current['inboundUuid']) {
+                || (! $addressOnly && ($updated['remark'] !== $current['remark']
+                    || $updated['port'] !== $current['port']
+                    || $updated['disabled'] !== $current['disabled']
+                    || $updated['profileUuid'] !== $current['profileUuid']
+                    || $updated['inboundUuid'] !== $current['inboundUuid']))) {
                 throw new UnexpectedValueException('Host address update changed protected configuration.');
             }
         });

@@ -1,3 +1,7 @@
+## NW-05 — final replacement UX (2026-11-30)
+
+One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. Preserve status/recovery actions for legacy checkpoints. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
+
 ## ARI-03 — simplified IPv4 change (2026-11-30)
 
 New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation in the normal path. Keep independent client-test acceptance, explicit recovery for uncertain results and legacy plan controls. No internal phase names or GET terminology in new operator copy.

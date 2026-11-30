@@ -110,7 +110,7 @@ final readonly class ManageAdminArianetOperations
         return 'arianet:host-operation:'.$ip;
     }
 
-    /** Reuse NW-02 and NW-05 checkpoints; no permanent lock after their expiry. */
+    /** Only an active installation protects the address; NW-05 receipts are not locks. */
     public static function assertHostAvailable(string $ip): void
     {
         $install = Cache::get('nw02:active-host:'.$ip) ?? Cache::get('nw02:host:'.$ip);
@@ -118,13 +118,6 @@ final readonly class ManageAdminArianetOperations
             $state = Cache::get('nw02:status:'.$install);
             if (! is_array($state) || in_array($state['state'] ?? null, ['queued', 'launching', 'started', 'installing', 'starting', 'pending', 'uncertain'], true)) {
                 throw new RuntimeException('A Node installation is active for this address.');
-            }
-        }
-        $replacement = Cache::get('nw05:host:'.$ip);
-        if (is_string($replacement)) {
-            $state = Cache::get('nw05:state:'.$replacement);
-            if (is_array($state) && in_array($state['stage'] ?? null, ['applying', 'awaiting_client_test'], true)) {
-                throw new RuntimeException('A Node replacement is active for this address.');
             }
         }
     }

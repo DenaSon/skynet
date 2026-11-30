@@ -10,12 +10,10 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
-use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -408,14 +406,8 @@ it('moves associated A records and converts the legacy Node address to IPv4 with
     $action->apply($ready['actor']->id, $ready['id'], $review);
     $progress = $action->progress($ready['actor']->id, $ready['id']);
 
-    expect($progress['stage'])->toBe('awaiting_client_test')
-        ->and($progress['connected'])->toBeTrue()
-        ->and(Cache::get('nw02:last:'.$ready['actor']->id))->toBe($ready['id']);
-
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
-    $progress = $action->progress($ready['actor']->id, $ready['id']);
-
     expect($progress['stage'])->toBe('completed')
+        ->and($progress['connected'])->toBeTrue()
         ->and(Cache::get('nw02:last:'.$ready['actor']->id))->toBeNull()
         ->and(Cache::get('nw02:status:'.$ready['id'])['state'])->toBe('running')
         ->and(Cache::get('nw05:state:'.$ready['id'])['stage'])->toBe('completed')
@@ -454,32 +446,37 @@ it('ignores live connection changes but preserves every confirmed replacement ta
 
     expect($api->node['address'])->toBe(NW05_NEW_IP)
         ->and($action->progress($ready['actor']->id, $ready['id'])['connected'])->toBeFalse()
+        ->and($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
         ->and(nw05MutationCount())->toBe(3);
-    expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
-        ->toThrow(RuntimeException::class);
 });
 
-it('rejects a changed DNS revision before reserving or writing the transfer', function (): void {
+it('ignores DNS revisions and harmless Node and Host metadata changes after preview', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi(peerNodeDirectIpLegacyHost: true);
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+    $api->records[NW05_RECORD_NODE]['modified_on'] = '2026-11-18T08:00:00.000Z';
+    $api->node['name'] = 'Germany renamed';
+    $api->hosts[0]['remark'] = 'Renamed target';
+    $api->hosts[2]['remark'] = 'Renamed unrelated Host';
+    // Another Host on the same approved domain changes no DNS write target.
+    $api->hosts[] = [...$api->hosts[0], 'uuid' => NW05_HOST_OTHER, 'remark' => 'Another related Host'];
+
+    $action->apply($ready['actor']->id, $ready['id'], $review);
+
+    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
+        ->and($api->node['name'])->toBe('Germany renamed')
+        ->and($api->hosts[0]['remark'])->toBe('Renamed target')
+        ->and($api->hosts[2]['remark'])->toBe('Renamed unrelated Host')
+        ->and(nw05MutationCount())->toBe(3);
+});
+
+it('reports a changed confirmed target before any write with a fresh preview action', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
-    $api->records[NW05_RECORD_NODE]['modified_on'] = '2026-11-18T08:00:00.000Z';
-
-    expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
-        ->toThrow(NodeReplacementPreflightFailed::class, 'inventory changed');
-    expect(Cache::get('nw05:state:'.$ready['id']))->toBeNull()
-        ->and(nw05MutationCount())->toBe(0);
-});
-
-it('distinguishes a rejected preflight from an uncertain write and exposes only safe recovery actions', function (bool $uncertain): void {
-    $ready = nw05ReplacementReady();
-    $api = nw05ReplacementApi(failDnsWrite: $uncertain);
-    $action = app(ReplaceAdminNode::class);
-    $review = $action->preview($ready['actor']->id, $ready['id']);
-    if (! $uncertain) {
-        $api->records[NW05_RECORD_NODE]['modified_on'] = '2026-11-18T08:00:00.000Z';
-    }
+    $api->records[NW05_RECORD_NODE]['proxied'] = true;
     $token = str_repeat('f', 32);
     $key = 'nw05:confirm:'.$ready['actor']->id;
     Cache::put($key, ['id' => $ready['id'], 'token' => $token, 'expected' => $review], now()->addMinutes(10));
@@ -489,12 +486,12 @@ it('distinguishes a rejected preflight from an uncertain write and exposes only 
     $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
     $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
     $bot->shouldReceive('isCallbackQuery')->andReturn(false);
-    $bot->shouldReceive('sendMessage')->once()->andReturnUsing(function (...$arguments) use ($ready, $uncertain): null {
-        expect($arguments[0])->toContain($uncertain ? 'نتیجه انتقال مشخص نیست' : 'انتقال شروع نشد');
+    $bot->shouldReceive('sendMessage')->once()->andReturnUsing(function (...$arguments) use ($ready): null {
+        expect($arguments[0])->toContain('انتقال شروع نشد');
         $keyboard = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InlineKeyboardMarkup);
         expect($keyboard)->toBeInstanceOf(InlineKeyboardMarkup::class);
         expect(json_encode($keyboard, JSON_THROW_ON_ERROR))
-            ->toContain(($uncertain ? 'nw5:reconcile:' : 'nw5:resume:').$ready['id'])
+            ->toContain('nw5:resume:'.$ready['id'])
             ->not->toContain('nw5:apply:');
 
         return null;
@@ -502,20 +499,46 @@ it('distinguishes a rejected preflight from an uncertain write and exposes only 
 
     app(AdminNodeSetupUi::class)->applyReplacement($bot, $token);
 
-    Log::shouldHaveReceived('warning')->withArgs(static function (string $event, array $context) use ($uncertain): bool {
+    Log::shouldHaveReceived('warning')->withArgs(static function (string $event, array $context): bool {
         return $event === 'NW-05 replacement application failed'
-            && $context['phase'] === ($uncertain ? 'checkpoint_or_transfer' : 'preflight')
-            && $context['reason'] === ($uncertain ? 'provider_or_internal_error' : 'confirmation_inventory_changed')
+            && $context['phase'] === 'preflight'
             && ! array_key_exists('message', $context);
     })->once();
     expect(Cache::get($key))->toBeNull()
-        ->and(nw05MutationCount())->toBe($uncertain ? 1 : 0);
-    if ($uncertain) {
-        expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('applying');
-    } else {
-        expect(Cache::get('nw05:state:'.$ready['id']))->toBeNull();
-    }
-})->with([false, true]);
+        ->and(nw05MutationCount())->toBe(0)
+        ->and(Cache::get('nw05:state:'.$ready['id']))->toBeNull();
+});
+
+it('shows per-target partial results without another confirmation or a lasting IP reservation', function (): void {
+    $ready = nw05ReplacementReady();
+    nw05ReplacementApi(failDnsWrite: true);
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+    $action->apply($ready['actor']->id, $ready['id'], $review);
+
+    $progress = $action->progress($ready['actor']->id, $ready['id']);
+    expect($progress['stage'])->toBe('partial')
+        ->and($progress['nodeAddressStage'])->toBe('ready')
+        ->and(array_column($progress['dnsRecords'], 'stage'))->toBe(['uncertain', 'ready'])
+        ->and(nw05MutationCount())->toBe(1);
+
+    $bot = Mockery::mock(Nutgram::class);
+    $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
+    $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
+    $bot->shouldReceive('isCallbackQuery')->andReturn(false);
+    $bot->shouldReceive('sendRichMessage')->once()->andReturnUsing(function (...$arguments) use ($ready): null {
+        $rich = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InputRichMessage);
+        $keyboard = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InlineKeyboardMarkup);
+        expect($rich->html)->toContain('انتقال کامل تأیید نشد', 'fr.coreflare.ir', 'تأیید نشد', 'اجرا نشد');
+        expect(json_encode($keyboard, JSON_THROW_ON_ERROR))->toContain('nw5:reconcile:'.$ready['id'])
+            ->not->toContain('nw5:accept:');
+
+        return null;
+    });
+    app(AdminNodeSetupUi::class)->replacementOverview($bot, $ready['id']);
+    ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP);
+    ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP);
+});
 
 it('requires a new confirmation after the registration-only release', function (): void {
     $ready = nw05ReplacementReady();
@@ -529,36 +552,28 @@ it('requires a new confirmation after the registration-only release', function (
     expect(nw05MutationCount())->toBe(0);
 });
 
-it('reconciles an uncertain legacy-domain Node PATCH with GET only and never retries it', function (bool $applied): void {
+it('reconciles an uncertain Node PATCH with GET only and never retries it', function (bool $applied): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi(failNodeWrite: true, applyFailedNodeWrite: $applied);
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
 
-    expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
-        ->toThrow(RequestException::class);
+    $action->apply($ready['actor']->id, $ready['id'], $review);
     expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
-        'stage' => 'applying', 'nodeAddressStage' => 'uncertain',
+        'stage' => 'partial', 'nodeAddressStage' => 'uncertain',
         'nodeAddress' => $applied ? NW05_NEW_IP : 'fr.coreflare.ir',
     ]);
     expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
         ->toThrow(RuntimeException::class);
 
-    if ($applied) {
-        $action->reconcile($ready['actor']->id, $ready['id']);
-        expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
-            'stage' => 'awaiting_client_test', 'nodeAddressStage' => 'verified',
-            'nodeAddress' => NW05_NEW_IP,
-        ]);
-        $action->acceptClientTest($ready['actor']->id, $ready['id']);
-    } else {
-        expect(fn () => $action->reconcile($ready['actor']->id, $ready['id']))
-            ->toThrow(RuntimeException::class);
-        expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
-            ->toThrow(RuntimeException::class);
-        expect($api->node['address'])->toBe('fr.coreflare.ir');
-    }
-    expect(nw05MutationCount())->toBe(3);
+    $action->reconcile($ready['actor']->id, $ready['id']);
+    expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
+        'stage' => $applied ? 'completed' : 'partial',
+        'nodeAddressStage' => $applied ? 'verified' : 'unverified',
+        'nodeAddress' => $applied ? NW05_NEW_IP : 'fr.coreflare.ir',
+    ]);
+    expect($api->node['address'])->toBe($applied ? NW05_NEW_IP : 'fr.coreflare.ir')
+        ->and(nw05MutationCount())->toBe(3);
 })->with([true, false]);
 
 it('retains the original confirmation policy for already-started domain-only operations without new writes', function (): void {
@@ -569,7 +584,9 @@ it('retains the original confirmation policy for already-started domain-only ope
     $action->apply($ready['actor']->id, $ready['id'], $review);
     $key = 'nw05:state:'.$ready['id'];
     $state = Cache::get($key);
-    unset($state['nodeAddressTarget']);
+    unset($state['nodeAddressTarget'], $state['simple']);
+    $state['hostInventory'] = $review['hostInventory'];
+    $state['hosts'] = $review['hosts'];
     $state['nodeAddressStage'] = 'skipped';
     $state['stage'] = 'applying';
     $api->node['address'] = 'fr.coreflare.ir';
@@ -584,32 +601,37 @@ it('retains the original confirmation policy for already-started domain-only ope
         ->and(nw05MutationCount())->toBe($before);
 });
 
-it('rejects acceptance when the management address no longer matches the replacement IP', function (): void {
+it('keeps already-completed results independent of later Node status changes', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
     $action->apply($ready['actor']->id, $ready['id'], $action->preview($ready['actor']->id, $ready['id']));
     $api->node['address'] = 'fr.coreflare.ir';
 
-    expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
-        ->toThrow(RuntimeException::class);
-    expect(Cache::get('nw05:state:'.$ready['id'])['stage'])->toBe('awaiting_client_test')
-        ->and(nw05MutationCount())->toBe(3);
+    expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
+        'stage' => 'completed', 'nodeAddress' => 'fr.coreflare.ir',
+    ]);
+    expect(nw05MutationCount())->toBe(3);
 });
 
-it('does not accept the client test if a transferred DNS record no longer points to the new VPS', function (): void {
+it('retains the legacy client acceptance check for an older checkpoint with changed DNS', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
 
     $action->apply($ready['actor']->id, $ready['id'], $review);
+    $key = 'nw05:state:'.$ready['id'];
+    $state = Cache::get($key);
+    unset($state['simple']);
+    $state['stage'] = 'awaiting_client_test';
+    $state['hostInventory'] = $review['hostInventory'];
+    Cache::put($key, $state, now()->addHours(3));
     $api->records[NW05_RECORD_XHTTP]['content'] = NW05_OLD_IP;
 
     expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
         ->toThrow(RuntimeException::class);
-    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test')
-        ->and(Cache::get('nw02:last:'.$ready['actor']->id))->toBe($ready['id']);
+    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test');
 });
 
 it('preserves a newer recent setup when an older NW-05 replacement is completed', function (): void {
@@ -617,11 +639,9 @@ it('preserves a newer recent setup when an older NW-05 replacement is completed'
     nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
-    $action->apply($ready['actor']->id, $ready['id'], $review);
-
     $newerId = str_repeat('e', 32);
     Cache::put('nw02:last:'.$ready['actor']->id, $newerId, now()->addHours(3));
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
+    $action->apply($ready['actor']->id, $ready['id'], $review);
 
     expect(Cache::get('nw02:last:'.$ready['actor']->id))->toBe($newerId)
         ->and(Cache::get('nw05:state:'.$ready['id'])['stage'])->toBe('completed');
@@ -637,7 +657,7 @@ it('completes NW-05 even after the recent bookmark and installation checkpoint e
     Cache::forget('nw02:last:'.$ready['actor']->id);
     Cache::forget('nw02:status:'.$ready['id']);
 
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
+    $action->reconcile($ready['actor']->id, $ready['id']);
 
     expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
         ->and(Cache::get('nw02:last:'.$ready['actor']->id))->toBeNull();
@@ -686,11 +706,9 @@ it('never repeats an uncertain Cloudflare write and only reconciles with GET', f
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
 
-    expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
-        ->toThrow(RuntimeException::class);
-
-    expect(fn () => $action->reconcile($ready['actor']->id, $ready['id']))
-        ->toThrow(RuntimeException::class);
+    $action->apply($ready['actor']->id, $ready['id'], $review);
+    $action->reconcile($ready['actor']->id, $ready['id']);
+    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('partial');
 
     $writes = collect(Http::recorded())->filter(
         static fn (array $pair): bool => $pair[0]->method() === 'PATCH',
@@ -821,7 +839,7 @@ it('rejects a hostname consumed by a different Node before any provider write', 
     expect(nw05MutationCount())->toBe(0);
 });
 
-it('revalidates the complete Host inventory after preview and before the first write', function (): void {
+it('rejects a newly shared target Host before the first write', function (): void {
     $ready = nw05ReplacementReady();
     $api = nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
@@ -842,7 +860,7 @@ it('moves direct-IP Hosts and the Node address last while preserving the Node an
     $action->apply($ready['actor']->id, $ready['id'], $review);
     $progress = $action->progress($ready['actor']->id, $ready['id']);
 
-    expect($progress['stage'])->toBe('awaiting_client_test')
+    expect($progress['stage'])->toBe('completed')
         ->and($api->node['uuid'])->toBe(NW05_NODE)
         ->and($api->node['address'])->toBe(NW05_NEW_IP)
         ->and($api->hosts[0]['uuid'])->toBe(NW05_HOST_REALITY)
@@ -851,7 +869,6 @@ it('moves direct-IP Hosts and the Node address last while preserving the Node an
         ->and($api->records[NW05_RECORD_XHTTP]['proxied'])->toBeTrue()
         ->and(nw05MutationCount())->toBe(3);
 
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
     expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed');
 
     $writes = collect(Http::recorded())->filter(
@@ -872,26 +889,22 @@ it('preserves existing Host remarks longer than the new-Host limit during addres
 
     expect($api->hosts[0]['remark'])->toBe($remark)
         ->and($api->hosts[0]['address'])->toBe(NW05_NEW_IP)
-        ->and($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test');
+        ->and($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed');
 });
 
-it('does not accept the client test while Remnawave reports the Node disconnected', function (): void {
+it('ends the replacement even when Remnawave has not yet reported a connection', function (): void {
     $ready = nw05ReplacementReady();
-    $api = nw05ReplacementApi(nodeConnected: false);
+    nw05ReplacementApi(nodeConnected: false);
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
 
     $action->apply($ready['actor']->id, $ready['id'], $review);
     expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
-        'stage' => 'awaiting_client_test',
+        'stage' => 'completed',
         'connected' => false,
     ]);
-    expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
-        ->toThrow(RuntimeException::class);
-
-    $api->node['isConnected'] = true;
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
-    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed');
+    expect(Cache::get('nw02:last:'.$ready['actor']->id))->toBeNull()
+        ->and(nw05MutationCount())->toBe(3);
 });
 
 it('renders the replacement confirmation Rich-first and keeps an equivalent escaped HTML fallback', function (): void {
@@ -1016,7 +1029,7 @@ it('acknowledges replacement callbacks before provider writes and isolates final
     app(AdminNodeSetupUi::class)->applyReplacement($bot, $token);
 
     expect($acknowledged)->toBeTrue()
-        ->and($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test')
+        ->and($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
         ->and($api->records[NW05_RECORD_NODE]['content'])->toBe(NW05_NEW_IP)
         ->and($api->records[NW05_RECORD_XHTTP]['content'])->toBe(NW05_NEW_IP)
         ->and(nw05MutationCount())->toBe(3)
@@ -1270,7 +1283,6 @@ it('uses the same IPv4 cutover for a verified preinstalled VPS', function (): vo
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $identifier);
     $action->apply($ready['actor']->id, $identifier, $review);
-    $action->acceptClientTest($ready['actor']->id, $identifier);
 
     expect($api->node['address'])->toBe(NW05_NEW_IP)
         ->and($api->hosts[0]['address'])->toBe('fr.coreflare.ir')
@@ -1279,7 +1291,7 @@ it('uses the same IPv4 cutover for a verified preinstalled VPS', function (): vo
     Queue::assertNothingPushed();
 });
 
-it('uses the verified purchased VPS IPv4 for cutover and acceptance', function (): void {
+it('uses the verified purchased VPS IPv4 for cutover', function (): void {
     $ready = nw05ReplacementReady();
     $cloud = nw05CloudPurchase($ready['actor']);
     $api = nw05ReplacementApi();
@@ -1291,7 +1303,6 @@ it('uses the verified purchased VPS IPv4 for cutover and acceptance', function (
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
     $action->apply($ready['actor']->id, $ready['id'], $review);
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
 
     expect($api->node['address'])->toBe($cloud['server']->ipv4)
         ->and($api->hosts[0]['address'])->toBe('fr.coreflare.ir')
@@ -1506,16 +1517,48 @@ it('ARI-04C carries the verified purchase to NW-02 and refuses stale queued dest
     expect(nw05MutationCount())->toBe(0);
 });
 
-it('ARI-06 protects both replacement VPS addresses until the real client test is accepted', function (): void {
+it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actual concurrent execution', function (): void {
     $ready = nw05ReplacementReady();
-    nw05ReplacementApi();
+    DB::table('arianet_cloud_ipv4_changes')->insert([
+        'cloud_server_id' => 101244544731,
+        'active_server_id' => 101244544731,
+        'actor_user_id' => $ready['actor']->id,
+        'token_hash' => hash('sha256', 'nw05-stale'),
+        'snapshot_hash' => hash('sha256', 'nw05-stale-snapshot'),
+        'old_ipv4' => '9.9.9.8',
+        'new_ipv4' => NW05_OLD_IP,
+        'fee_rials' => 0,
+        'free_left' => 1,
+        'status' => 'awaiting_coordination',
+        'action_id' => 229,
+        'expires_at' => now()->addMinutes(10),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $stale = str_repeat('a', 32);
+    Cache::put('nw05:host:'.NW05_OLD_IP, $stale, now()->addHours(3));
+    Cache::put('nw05:state:'.$stale, ['stage' => 'awaiting_client_test'], now()->addHours(3));
+    // Historical installer pointers must not block an already prepared cutover.
+    Cache::put('nw02:active-host:'.NW05_OLD_IP, $stale, now()->addHours(3));
+    $api = nw05ReplacementApi(beforeMutation: static function (Request $request): void {
+        expect(Cache::lock(ManageAdminArianetOperations::hostLock(NW05_OLD_IP), 1)->get())->toBeFalse()
+            ->and(Cache::lock(ManageAdminArianetOperations::hostLock(NW05_NEW_IP), 1)->get())->toBeFalse();
+    });
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
     $action->apply($ready['actor']->id, $ready['id'], $review);
-    expect(fn () => ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP))->toThrow(RuntimeException::class);
-    expect(fn () => ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP))->toThrow(RuntimeException::class);
-    ManageAdminArianetOperations::assertHostAvailable('9.9.9.9');
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
+
+    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
+        ->and($api->node['address'])->toBe(NW05_NEW_IP)
+        ->and(nw05MutationCount())->toBe(3)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('awaiting_coordination')
+        ->and(Cache::get('nw05:host:'.NW05_NEW_IP))->toBeNull();
+    Cache::forget('nw02:active-host:'.NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP);
+    foreach ([NW05_OLD_IP, NW05_NEW_IP] as $ip) {
+        $lock = Cache::lock(ManageAdminArianetOperations::hostLock($ip), 1);
+        expect($lock->get())->toBeTrue();
+        $lock->release();
+    }
 });

@@ -190,15 +190,16 @@ final readonly class ManageAdminNodes
      * @param  array{uuid:string,name:string,address:string,port:int,connected:bool,disabled:bool,profileUuid:string,inboundUuids:list<string>}  $expected
      * @return array{uuid:string,name:string,address:string,port:int,connected:bool,disabled:bool,profileUuid:string,inboundUuids:list<string>}
      */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address): array
+    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): array
     {
         $this->access->handle($actorId);
         $this->authorizeWrite($actorId);
         $this->validateRegistrationIdentity($actorId, $expected['name'], $address);
 
-        return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $expected, $address): array {
+        return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $expected, $address, $addressOnly): array {
             $current = $this->replacementSnapshot($actorId, self::uuid($expected['uuid']));
-            if (self::replacementIdentity($current) !== self::replacementIdentity($expected)) {
+            if ($addressOnly ? $current['address'] !== $expected['address']
+                : self::replacementIdentity($current) !== self::replacementIdentity($expected)) {
                 throw ValidationException::withMessages(['node' => 'Node changed since replacement preview.']);
             }
             foreach ((new RemnawaveNodesApi($this->factory->make()))->all() as $node) {
@@ -216,8 +217,8 @@ final readonly class ManageAdminNodes
 
             $updated = $this->replacementSnapshot($actorId, $expected['uuid']);
             if ($updated['address'] !== $address
-                || self::replacementIdentity($updated, includeAddress: false)
-                    !== self::replacementIdentity($expected, includeAddress: false)) {
+                || (! $addressOnly && self::replacementIdentity($updated, includeAddress: false)
+                    !== self::replacementIdentity($expected, includeAddress: false))) {
                 throw new UnexpectedValueException('Node address update changed protected configuration.');
             }
 
