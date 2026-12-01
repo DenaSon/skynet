@@ -135,6 +135,37 @@ final readonly class ManageAdminNodes
     }
 
     /**
+     * Return only the management endpoints used by ARI-03 v3 identity and
+     * peer-IP collision checks. Node labels, status and configuration are ignored.
+     *
+     * @return list<array{uuid:string,address:string,port:int}>
+     */
+    public function managementEndpoints(int $actorId): array
+    {
+        $this->access->handle($actorId);
+        $nodes = (new RemnawaveNodesApi($this->factory->make()))->all();
+        if (count($nodes) > 500) {
+            throw new UnexpectedValueException('Node inventory exceeds the bounded management endpoint view.');
+        }
+
+        $endpoints = [];
+        foreach ($nodes as $node) {
+            $uuid = $node['uuid'] ?? null;
+            $address = $node['address'] ?? null;
+            $port = $node['port'] ?? null;
+            if (! is_string($uuid) || ! self::uuidValid($uuid)
+                || ! is_string($address) || ! self::validManagementAddress($address)
+                || ! is_int($port) || $port < 1 || $port > 65535) {
+                throw new UnexpectedValueException('Node management endpoint inventory is incomplete.');
+            }
+
+            $endpoints[] = ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
+        }
+
+        return $endpoints;
+    }
+
+    /**
      * Read-only replacement snapshot. The complete active profile and inbound
      * set are captured so a replacement never silently narrows configuration.
      *
