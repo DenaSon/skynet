@@ -781,10 +781,12 @@ it('exposes an explicit recovery preview and queues the same operation only afte
         ), index: 1);
 
     ari8Bot()->hearCallbackQueryData($callback)->reply()
-        ->assertRaw(static fn (NutgramRequest $request): bool => str_contains(
-            json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR),
-            'ari7:recover-confirm:'.ARI8_SERVER.':1:',
-        ), index: 1);
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return str_contains($buttons, 'ari7:recover-confirm:'.ARI8_SERVER.':1:')
+                && str_contains($buttons, '"style":"success"');
+        }, index: 1);
     Queue::assertNotPushed(ContinueArianetIpv4ChangeJob::class);
     expect($api->mutations)->toBe([])
         ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();

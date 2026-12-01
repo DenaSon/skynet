@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
+use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
@@ -68,6 +69,7 @@ final readonly class AdminArianetIpv4CoordinationUi
                 $buttons->addRow(InlineKeyboardButton::make(
                     '🔎 پیش‌نمایش تکمیل هماهنگی',
                     callback_data: 'ari7:recover:'.$id.':'.$page.':'.$operation['id'],
+                    style: ButtonStyle::PRIMARY,
                 ));
             }
 
@@ -193,8 +195,8 @@ final readonly class AdminArianetIpv4CoordinationUi
             ."\nدامنه‌ها: ".TelegramUi::escape(implode('، ', $preview['dns']))
             ."\n\n".TelegramUi::escape($notice);
         $buttons = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('تأیید و تکمیل هماهنگی',
-                callback_data: 'ari7:recover-confirm:'.$id.':'.$page.':'.$preview['token']))
+            ->addRow(InlineKeyboardButton::make('✅ تأیید و تکمیل هماهنگی',
+                callback_data: 'ari7:recover-confirm:'.$id.':'.$page.':'.$preview['token'], style: ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'ari7:status:'.$id.':'.$page));
         $this->render($bot, $plain, $buttons,
             '<h2>تکمیل هماهنگی IP</h2><table bordered striped compact>'.$rows.'</table>'

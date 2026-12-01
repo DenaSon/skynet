@@ -12,7 +12,7 @@ The IPv4 preview acknowledges the private Admin callback before provider reads, 
 
 All coordination callback parameters are constrained to numeric fields at routing time so a versioned action cannot also match an older, shorter callback pattern. Legacy buttons remain read-only; existing operation ID/version checks and the one-shot Cloud request are unchanged.
 
-New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation in the normal path. Keep independent client-test acceptance, explicit recovery for uncertain results and legacy plan controls. No internal phase names or GET terminology in new operator copy.
+New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation or mandatory client-test acceptance in the normal path. For a verified or manually reviewed Cloud change without a usable plan, offer a recovery preview of the old/new IP, exact Node and DNS targets, then a green one-use confirmation that resumes only Node/DNS coordination without a new Cloud request or fee. Old versioned callbacks remain read-only. Keep explicit read-only reconciliation for uncertain provider writes. No internal phase names or GET terminology in new operator copy.
 
 ## ARI-06 — Cloud operations UX (2026-11-24)
 
