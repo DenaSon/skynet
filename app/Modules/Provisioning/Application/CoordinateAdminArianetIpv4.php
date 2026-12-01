@@ -82,6 +82,7 @@ final readonly class CoordinateAdminArianetIpv4
 
         return $this->lock($serverId, function () use ($actorId, $serverId, $expectedOperationId, $version): array {
             $this->access->handle($actorId);
+            $isV3 = self::isAutomaticVersion($version);
             $row = $this->active($serverId);
             $automatic = ChangeAdminArianetIpv4::pendingAutomatic($row->coordination_state);
             // The exact Cloud action and resulting IPv4 are already journaled.
@@ -101,7 +102,7 @@ final readonly class CoordinateAdminArianetIpv4
 
             // The existing complete impact audit is the ownership gate. Never
             // infer that a Host belonging to a different VPS is safe to move.
-            $report = $this->impact->handle($actorId, $serverId, minimalNodeIdentity: $version === 3);
+            $report = $this->impact->handle($actorId, $serverId, minimalNodeIdentity: $isV3);
             if ($report['ready'] !== true || $report['issues'] !== []
                 || ! is_string($report['newIp']) || $report['newIp'] !== $row->new_ipv4
                 || $report['oldIp'] !== $row->old_ipv4 || count($report['hosts']) > 10
@@ -125,7 +126,7 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('Cloud IPv4 or linked Node changed.');
             }
 
-            if ($version === 3) {
+            if ($isV3) {
                 $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
                 $changedEndpointFields = [];
                 if ($node['uuid'] !== strtolower($identity['nodeUuid'])) {
@@ -152,7 +153,7 @@ final readonly class CoordinateAdminArianetIpv4
             $peers = $version === 3
                 ? $this->nodes->managementEndpoints($actorId)
                 : $this->nodes->replacementAddresses($actorId);
-            $nodeChanged = $version === 3
+            $nodeChanged = $isV3
                 ? self::nodeIdentity($node) !== self::nodeIdentity($report['nodeSnapshot'])
                 : self::legacyNodeIdentity($node) !== self::legacyNodeIdentity($report['nodeSnapshot']);
             if ($nodeChanged || $inventory !== $report['hostInventory'] || $peers !== $report['peerInventory']) {
@@ -205,11 +206,11 @@ final readonly class CoordinateAdminArianetIpv4
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
             $nodeName = $version === 3 ? $report['nodeName'] : $node['name'];
-            if ($version === 3) {
+            if ($isV3) {
                 $node['name'] = $nodeName;
             }
             $nodeStep = ['kind' => 'node', 'name' => $nodeName, 'state' => 'ready'];
-            if ($version === 3) {
+            if ($isV3) {
                 array_unshift($steps, $nodeStep);
             } else {
                 $steps[] = $nodeStep;
@@ -221,7 +222,7 @@ final readonly class CoordinateAdminArianetIpv4
                 'node' => $node, 'inventory' => $inventory, 'peers' => $peers,
                 'steps' => $steps,
             ];
-            if ($version === 3) {
+            if ($isV3) {
                 $state['cloudActionId'] = (int) $row->action_id;
             }
             $updated = DB::table(self::TABLE)->where('id', $row->id)
