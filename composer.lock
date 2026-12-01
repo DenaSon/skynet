@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "4346df482eba0473c56342e6f23863bb",
+    "content-hash": "90c4ded9e125d565c3cdcc8624ae97cb",
     "packages": [
         {
             "name": "bacon/bacon-qr-code",
@@ -3487,26 +3487,26 @@
         },
         {
             "name": "nutgram/laravel",
-            "version": "1.7.1",
+            "version": "1.8.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nutgram/laravel.git",
-                "reference": "17ea5e550f9cb7bc162f9c93d979ce1c11e022f1"
+                "reference": "1e036461f69ff20e4e7689824e58fa3931dc248d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nutgram/laravel/zipball/17ea5e550f9cb7bc162f9c93d979ce1c11e022f1",
-                "reference": "17ea5e550f9cb7bc162f9c93d979ce1c11e022f1",
+                "url": "https://api.github.com/repos/nutgram/laravel/zipball/1e036461f69ff20e4e7689824e58fa3931dc248d",
+                "reference": "1e036461f69ff20e4e7689824e58fa3931dc248d",
                 "shasum": ""
             },
             "require": {
                 "nunomaduro/termwind": "^1.0|^2.0",
-                "nutgram/nutgram": "^4.39.2",
+                "nutgram/nutgram": "^4.52.0",
                 "php": "^8.2"
             },
             "require-dev": {
-                "illuminate/testing": "^9.0|^10.0|^11.0|^12.0|^13.0",
-                "orchestra/testbench": "^7.0|^8.0|^9.0|^10.0|^11.0",
+                "illuminate/testing": "^12.0|^13.0",
+                "orchestra/testbench": "^10.0|^11.0",
                 "pestphp/pest": "^1.1|^2.0|^3.0|^4.0",
                 "vimeo/psalm": "^6.0"
             },
@@ -3554,7 +3554,7 @@
                 "telegram"
             ],
             "support": {
-                "source": "https://github.com/nutgram/laravel/tree/1.7.1"
+                "source": "https://github.com/nutgram/laravel/tree/1.8.0"
             },
             "funding": [
                 {
@@ -3566,25 +3566,25 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-03-22T17:16:10+00:00"
+            "time": "2026-11-20T22:44:40+00:00"
         },
         {
             "name": "nutgram/nutgram",
-            "version": "4.50.3",
+            "version": "4.53.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nutgram/nutgram.git",
-                "reference": "f0dbc6de5874bd5ed54e13e0bb537db486409ae3"
+                "reference": "129b05cd6c083d6e751f95239af4c48a933a4c66"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nutgram/nutgram/zipball/f0dbc6de5874bd5ed54e13e0bb537db486409ae3",
-                "reference": "f0dbc6de5874bd5ed54e13e0bb537db486409ae3",
+                "url": "https://api.github.com/repos/nutgram/nutgram/zipball/129b05cd6c083d6e751f95239af4c48a933a4c66",
+                "reference": "129b05cd6c083d6e751f95239af4c48a933a4c66",
                 "shasum": ""
             },
             "require": {
                 "ext-json": "*",
-                "guzzlehttp/guzzle": "^7.2|^8.0",
+                "guzzlehttp/guzzle": "^7.15.2|^8.0.1",
                 "illuminate/macroable": ">=9.0",
                 "laravel/serializable-closure": "^1.0|^2.0",
                 "nutgram/hydrator": "^7.2.0",
@@ -3598,7 +3598,7 @@
                 "mockery/mockery": "^1.6",
                 "pestphp/pest": "^3.0|^4.0",
                 "roave/security-advisories": "dev-latest",
-                "vimeo/psalm": "^6.1.0"
+                "vimeo/psalm": "^7.0"
             },
             "suggest": {
                 "ext-sodium": "To validate WebApp data for Third-Party Use"
@@ -3641,7 +3641,7 @@
             ],
             "support": {
                 "issues": "https://github.com/nutgram/nutgram/issues",
-                "source": "https://github.com/nutgram/nutgram/tree/4.50.3"
+                "source": "https://github.com/nutgram/nutgram/tree/4.53.4"
             },
             "funding": [
                 {
@@ -3653,7 +3653,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-10-04T10:31:29+00:00"
+            "time": "2026-11-30T10:46:35+00:00"
         },
         {
             "name": "phpdocumentor/reflection-common",
