@@ -55,9 +55,7 @@ final readonly class AdminHostOperationsUi
             return;
         }
         // Prevent old text handlers and old confirmations acting on this new form.
-        foreach (['host01:draft:', 'host02:batch:', 'node01:draft:', 'node02:draft:', 'node03:draft:', 'cfg02:draft:'] as $prefix) {
-            Cache::forget(TelegramBotContext::current()->cacheKey($prefix.$root));
-        }
+        $this->clearOtherDrafts($root);
         $state = ['stage' => $mode === 'edit' ? 'edit' : 'preview', 'mode' => $mode, 'host' => $host];
         if ($mode === 'remark') {
             $state['stage'] = 'country';
@@ -84,6 +82,116 @@ final readonly class AdminHostOperationsUi
         $this->preview($bot, $state);
     }
 
+    public function prepareNodeRemarks(Nutgram $bot, string $uuid): void
+    {
+        $root = $this->root($bot);
+        if ($root === null) {
+            return;
+        }
+        if (config('services.remnawave.writes_enabled') !== true) {
+            $this->render($bot, 'تغییرات هاست‌ها فعلاً غیرفعال است.', $this->back());
+
+            return;
+        }
+        try {
+            $hosts = $this->hosts->assignedToNode($root, $uuid);
+        } catch (Throwable) {
+            $this->render($bot, 'دریافت هاست‌های نود ممکن نیست.', $this->back());
+
+            return;
+        }
+        $uuid = strtolower($uuid);
+        $exclusive = array_values(array_filter($hosts, static fn (array $host): bool => $host['nodes'] === [$uuid]));
+        $this->clearOtherDrafts($root);
+        Cache::forget($this->key($root));
+        if ($exclusive === []) {
+            $this->render($bot, 'هاست اختصاصی برای این نود یافت نشد.', $this->nodeBack($uuid));
+
+            return;
+        }
+        $state = [
+            'stage' => 'country',
+            'mode' => 'node_remark',
+            'nodeUuid' => $uuid,
+            'hosts' => $exclusive,
+            'shared' => count($hosts) - count($exclusive),
+            'token' => bin2hex(random_bytes(16)),
+        ];
+        $this->store($root, $state);
+        $this->render($bot, "تغییر ریمارک هاست‌های نود\n\nهاست اختصاصی: ".count($exclusive)."\nهاست مشترک (بدون تغییر): ".$state['shared']."\n\nکشور جدید را انتخاب کنید.", $this->remarkKeyboard($state['token'], false));
+    }
+
+    /** @param array<string,mixed> $state */
+    private function nodeRemarkPreview(Nutgram $bot, int $root, array $state, string $country): void
+    {
+        $keyboard = $this->remarkKeyboard($state['token'], false);
+        if (! isset(ManageAdminHosts::REMARK_COUNTRIES[$country])) {
+            $this->render($bot, 'کشور معتبر نیست.', $keyboard);
+
+            return;
+        }
+        $changes = [];
+        $unchanged = 0;
+        $unsupported = 0;
+        foreach ($state['hosts'] as $host) {
+            try {
+                $remark = ManageAdminHosts::remarkForCountry($host['remark'], $country);
+            } catch (ValidationException) {
+                $unsupported++;
+
+                continue;
+            }
+            if ($remark === $host['remark']) {
+                $unchanged++;
+
+                continue;
+            }
+            $changes[] = ['uuid' => $host['uuid'], 'remark' => $host['remark'], 'newRemark' => $remark];
+        }
+        $summary = "\n\nبدون تغییر: ".$unchanged."\nنیازمند ویرایش دستی: ".$unsupported."\nهاست مشترک: ".$state['shared'];
+        if ($changes === []) {
+            $this->render($bot, 'ریمارکی برای تغییر وجود ندارد.'.$summary, $keyboard);
+
+            return;
+        }
+        $lines = ['پیش‌نمایش تغییر ریمارک هاست‌های نود'];
+        foreach ($changes as $i => $change) {
+            $lines[] = "\n".($i + 1).". ".$change['remark']."\n→ ".$change['newRemark'];
+        }
+        $message = implode("\n", $lines).$summary;
+        // Never confirm more than can be shown completely in a Telegram message.
+        if (strlen(mb_convert_encoding($message, 'UTF-16LE', 'UTF-8')) > 7600) {
+            $this->render($bot, 'پیش‌نمایش در یک پیام جا نمی‌شود. ریمارک هاست‌ها را جداگانه تغییر دهید.', $keyboard);
+
+            return;
+        }
+        $state['changes'] = $changes;
+        $state['summary'] = $summary;
+        $state['stage'] = 'preview';
+        $state['token'] = bin2hex(random_bytes(16));
+        $this->store($root, $state);
+        $this->render($bot, $message, InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('✅ تأیید و اعمال', callback_data: 'host2:apply:'.$state['token']))
+            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'host2:cancel')));
+    }
+
+    /** @param array<string,mixed> $state */
+    private function applyNodeRemarks(Nutgram $bot, int $root, array $state): void
+    {
+        $results = $this->hosts->updateNodeRemarks($root, $state['nodeUuid'], $state['changes']);
+        $lines = ['نتیجه تغییر ریمارک هاست‌های نود'];
+        foreach ($state['changes'] as $i => $change) {
+            $status = match ($results[$change['uuid']] ?? null) {
+                'verified' => '✅ اعمال شد',
+                'skipped' => 'تغییر نکرد؛ وضعیت یا دسترسی تغییر کرده است',
+                'unverified' => 'نتیجه نامشخص؛ دوباره ارسال نشد',
+                default => 'انجام نشد',
+            };
+            $lines[] = "\n".($i + 1).". ".$change['newRemark']."\n".$status;
+        }
+        $this->render($bot, implode("\n", $lines).$state['summary'], $this->nodeBack($state['nodeUuid']));
+    }
+
     public function remark(Nutgram $bot, string $token, string $country): void
     {
         $root = $this->root($bot);
@@ -91,14 +199,22 @@ final readonly class AdminHostOperationsUi
             return;
         }
         $state = $this->draft($root);
-        if (($state['mode'] ?? null) !== 'remark' || ($state['stage'] ?? null) !== 'country'
+        if (! in_array($state['mode'] ?? null, ['remark', 'node_remark'], true) || ($state['stage'] ?? null) !== 'country'
             || ! is_string($state['token'] ?? null) || ! hash_equals($state['token'], $token)) {
             $this->render($bot, 'این مرحله منقضی شده است.', $this->back());
 
             return;
         }
         if (config('services.remnawave.writes_enabled') !== true) {
-            $this->render($bot, 'تغییرات هاست‌ها فعلاً غیرفعال است.', $this->hostBack($state['host']['uuid']));
+            $keyboard = $state['mode'] === 'node_remark'
+                ? $this->nodeBack($state['nodeUuid'])
+                : $this->hostBack($state['host']['uuid']);
+            $this->render($bot, 'تغییرات هاست‌ها فعلاً غیرفعال است.', $keyboard);
+
+            return;
+        }
+        if ($state['mode'] === 'node_remark') {
+            $this->nodeRemarkPreview($bot, $root, $state, $country);
 
             return;
         }
@@ -137,7 +253,7 @@ final readonly class AdminHostOperationsUi
         $this->preview($bot, $state);
     }
 
-    private function remarkKeyboard(string $token): InlineKeyboardMarkup
+    private function remarkKeyboard(string $token, bool $manual = true): InlineKeyboardMarkup
     {
         $labels = [
             'TR' => 'ترکیه',
@@ -155,9 +271,11 @@ final readonly class AdminHostOperationsUi
             $keyboard->addRow(...$buttons);
         }
 
-        return $keyboard
-            ->addRow(InlineKeyboardButton::make('✏️ ورود دستی', callback_data: 'host2:remark:'.$token.':manual'))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'host2:cancel'));
+        if ($manual) {
+            $keyboard->addRow(InlineKeyboardButton::make('✏️ ورود دستی', callback_data: 'host2:remark:'.$token.':manual'));
+        }
+
+        return $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'host2:cancel'));
     }
 
     public function text(Nutgram $bot, string $input): bool
@@ -250,6 +368,11 @@ final readonly class AdminHostOperationsUi
             return;
         }
         try {
+            if ($state['mode'] === 'node_remark') {
+                $this->applyNodeRemarks($bot, $root, $state);
+
+                return;
+            }
             if ($state['mode'] === 'remark') {
                 $this->hosts->updateRemark($root, $state['host']['uuid'], $state['host']['remark'], $state['fields']['remark']);
                 $this->render($bot, "✅ ریمارک با موفقیت تغییر کرد.\n\n".$state['fields']['remark'], $this->hostBack($state['host']['uuid']));
@@ -278,6 +401,11 @@ final readonly class AdminHostOperationsUi
         }
         $state = $this->draft($root);
         Cache::forget($this->key($root));
+        if (($state['mode'] ?? null) === 'node_remark') {
+            $this->render($bot, 'تغییر ریمارک لغو شد.', $this->nodeBack($state['nodeUuid']));
+
+            return;
+        }
         $uuid = is_array($state) ? ($state['host']['uuid'] ?? null) : null;
         $this->render($bot, 'تغییر هاست لغو شد.', is_string($uuid) ? $this->hostBack($uuid) : $this->back());
     }
@@ -372,6 +500,19 @@ final readonly class AdminHostOperationsUi
     {
         return InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'host2:cancel'));
+    }
+
+    private function clearOtherDrafts(int $root): void
+    {
+        foreach (['host01:draft:', 'host02:batch:', 'node01:draft:', 'node02:draft:', 'node03:draft:', 'cfg02:draft:'] as $prefix) {
+            Cache::forget(TelegramBotContext::current()->cacheKey($prefix.$root));
+        }
+    }
+
+    private function nodeBack(string $uuid): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ جزئیات نود', callback_data: 'node1:view:'.$uuid));
     }
 
     private function hostBack(string $uuid): InlineKeyboardMarkup
