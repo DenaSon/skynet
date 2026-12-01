@@ -376,7 +376,7 @@ final readonly class ReplaceAdminNode
                 $this->dns->changeA(
                     $actorId, $entry['zoneId'], $entry['zone'], $entry['record'],
                     $state['newIp'], $entry['record']['proxied'],
-                    requireUniqueHostname: true, compareTargetOnly: true,
+                    requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false,
                 );
                 $state['dnsRecords'][$index]['stage'] = 'verified';
                 $this->save($identifier, $state);

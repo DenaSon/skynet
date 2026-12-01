@@ -500,7 +500,6 @@ final readonly class ManageAdminNodes
 
                 throw $exception;
             }
-
         });
     }
 

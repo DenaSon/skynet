@@ -18,7 +18,7 @@ use RuntimeException;
 use Throwable;
 use WeakMap;
 
-/** One privacy-safe diagnostic per failed financial or service operation. */
+/** One privacy-safe diagnostic per failed critical operation. */
 final class CriticalOperationLog
 {
     public const EVENTS = [
@@ -204,6 +204,10 @@ final class CriticalOperationLog
                 }
                 break;
             }
+        }
+        if ($exception instanceof ArianetCloudWriteRejected
+            && preg_match('/\AArianet Cloud write was rejected \(HTTP ([45][0-9]{2})\)\.\z/D', $exception->getMessage(), $match) === 1) {
+            $context['http_status'] = (int) $match[1];
         }
         foreach (self::IDS as $key) {
             if (isset($ids[$key]) && $ids[$key] > 0) {

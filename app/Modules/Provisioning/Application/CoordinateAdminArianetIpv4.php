@@ -423,6 +423,7 @@ final readonly class CoordinateAdminArianetIpv4
                     $step['record']['proxied'],
                     requireUniqueHostname: true,
                     compareTargetOnly: true,
+                    reportFailure: false,
                 );
             }
 

@@ -53,7 +53,7 @@ final class LogSanitizer
             }
         }
         $target = $context['target_id'] ?? null;
-        if (CriticalOperationLog::validTarget($target)) {
+        if (is_string($target) && CriticalOperationLog::validTarget($target)) {
             $parts[] = 'شناسه مقصد: '.$target;
         }
         $status = $context['http_status'] ?? null;

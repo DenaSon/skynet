@@ -251,7 +251,6 @@ final readonly class ManageAdminHosts
 
                 throw $exception;
             }
-
         });
     }
 
@@ -367,7 +366,6 @@ final readonly class ManageAdminHosts
 
                 throw $exception;
             }
-
         });
     }
 
@@ -474,7 +472,6 @@ final readonly class ManageAdminHosts
 
                 throw $exception;
             }
-
         });
     }
 

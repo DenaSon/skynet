@@ -215,7 +215,6 @@ final readonly class ManageCloudflareDns
 
                     throw $exception;
                 }
-
             });
     }
 
@@ -297,6 +296,7 @@ final readonly class ManageCloudflareDns
         ?Closure $beforeChange = null,
         bool $requireUniqueHostname = false,
         bool $compareTargetOnly = false,
+        bool $reportFailure = true,
     ): void {
         $this->access->handle($actorId);
         if (config('services.cloudflare.dns_writes_enabled') !== true) {
@@ -310,7 +310,7 @@ final readonly class ManageCloudflareDns
         $this->validate($zoneId, $zone, $hostname, $ip);
 
         Cache::lock('cloudflare:dns:'.hash('sha256', $zoneId.':'.$hostname), 90)
-            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly): void {
+            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly, $reportFailure): void {
                 $current = $this->one($actorId, $zoneId, $zone, $recordId);
                 $fields = array_flip(['id', 'name', 'type', 'content', 'proxied']);
                 $changed = $compareTargetOnly
@@ -344,13 +344,12 @@ final readonly class ManageCloudflareDns
                     }
                 } catch (Throwable $exception) {
                     // Replacement and coordinated IPv4 flows own their higher-level diagnostic.
-                    if (! $compareTargetOnly) {
+                    if ($reportFailure) {
                         CriticalOperationLog::failure('dns_operation', 'dns_update', [], $exception, $recordId);
                     }
 
                     throw $exception;
                 }
-
             });
     }
 
