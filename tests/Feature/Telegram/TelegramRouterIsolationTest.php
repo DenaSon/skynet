@@ -148,6 +148,9 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:stats:detail:{section}:{days}';
     $expected['ADMIN'][] = 'callback:stats:overview';
     $expected['ADMIN'][] = 'callback:stats:refresh';
+    $expected['ADMIN'][] = 'callback:syslog:download';
+    $expected['ADMIN'][] = 'callback:syslog:list:{filter}:{page}';
+    $expected['ADMIN'][] = 'callback:syslog:view:{filter}:{page}:{id}';
     // KPI-UI-01: separate trusted-root read-only comparisons, never Sales Bot.
     $expected['ADMIN'][] = 'callback:kpi:period:{period}';
     // MB-05B adds one guarded, unadvertised Admin-only read command.
@@ -475,8 +478,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(429)
-        ->and(count(array_unique($legacy)))->toBe(429);
+        ->and(count($legacy))->toBe(432)
+        ->and(count(array_unique($legacy)))->toBe(432);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

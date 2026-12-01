@@ -303,8 +303,9 @@ it('shows root-only control panel routes in Inline and persistent menus without 
                 && ($buttons[3][0]['callback_data'] ?? null) === 'admin:rwbackup:list:1'
                 && ($buttons[3][1]['callback_data'] ?? null) === 'menu:admin:roles'
                 && ($buttons[4][0]['callback_data'] ?? null) === 'admin:ann:list:1'
-                && ($buttons[5][0]['callback_data'] ?? null) === 'admin:welcome:show'
-                && ($buttons[6][0]['callback_data'] ?? null) === 'menu:admin';
+                && ($buttons[5][0]['callback_data'] ?? null) === 'syslog:list:all:1'
+                && ($buttons[6][0]['callback_data'] ?? null) === 'admin:welcome:show'
+                && ($buttons[7][0]['callback_data'] ?? null) === 'menu:admin';
         }, index: 1);
     $bot->hearText(ReplyMenuLabels::CONTROL_PANEL)->reply()
         ->assertReplyText("⚙️ کنترل پنل\n\nبخش موردنظر را انتخاب کنید.");

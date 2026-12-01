@@ -46,6 +46,7 @@ use App\Interfaces\Telegram\Support\AdminSalesPanelRequestsUi;
 use App\Interfaces\Telegram\Support\AdminScopedReadUi;
 use App\Interfaces\Telegram\Support\AdminSectionsUi;
 use App\Interfaces\Telegram\Support\AdminSubscriptionStatusUi;
+use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Interfaces\Telegram\Support\AdminTrafficReportUi;
 use App\Interfaces\Telegram\Support\AdminWalletReversalUi;
 use App\Interfaces\Telegram\Support\BillingUi;
@@ -1111,6 +1112,17 @@ $bot->onCallbackQueryData('billing:apply:{token}', function (Nutgram $bot, strin
 });
 
 $bot->onCallbackQueryData('menu:admin', AdminHandler::class);
+
+// Read-only private root system log viewer.
+$bot->onCallbackQueryData('syslog:list:{filter}:{page}', function (Nutgram $bot, string $filter, string $page): void {
+    app(AdminSystemLogsUi::class)->show($bot, $filter, $page);
+});
+$bot->onCallbackQueryData('syslog:view:{filter}:{page}:{id}', function (Nutgram $bot, string $filter, string $page, string $id): void {
+    app(AdminSystemLogsUi::class)->show($bot, $filter, $page, $id);
+});
+$bot->onCallbackQueryData('syslog:download', function (Nutgram $bot): void {
+    app(AdminSystemLogsUi::class)->download($bot);
+});
 
 $bot->onCallbackQueryData('menu:admin:control', function (Nutgram $bot): void {
     app(AdminSectionsUi::class)->control($bot);
