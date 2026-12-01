@@ -197,7 +197,8 @@ final readonly class ManageAdminNodes
         $address = $node['address'] ?? null;
         $port = $node['port'] ?? null;
 
-        if (! self::uuidValid($nodeUuid) || ! self::validManagementAddress($address)
+        if (! is_string($nodeUuid) || ! self::uuidValid($nodeUuid)
+            || ! is_string($address) || ! self::validManagementAddress($address)
             || ! is_int($port) || $port < 1 || $port > 65535) {
             throw new UnexpectedValueException('Node management endpoint is incomplete.');
         }
@@ -242,7 +243,8 @@ final readonly class ManageAdminNodes
             foreach ($api->all() as $node) {
                 $nodeUuid = $node['uuid'] ?? null;
                 $nodeAddress = $node['address'] ?? null;
-                if (! self::uuidValid($nodeUuid) || ! self::validManagementAddress($nodeAddress)) {
+                if (! is_string($nodeUuid) || ! self::uuidValid($nodeUuid)
+                    || ! is_string($nodeAddress) || ! self::validManagementAddress($nodeAddress)) {
                     throw new UnexpectedValueException('Node management endpoint inventory is incomplete.');
                 }
                 if (strtolower($nodeUuid) !== $expectedEndpoint['uuid'] && $nodeAddress === $address) {
