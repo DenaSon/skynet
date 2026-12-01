@@ -291,6 +291,9 @@ jobs:
       - name: Measure CRM query plans and p95 on disposable MySQL
         run: vendor/bin/pest tests/Feature/CRM/CrmPerformanceTest.php
 
+      - name: Verify IPv4 coordination checkpoints on disposable MySQL
+        run: vendor/bin/pest tests/Feature/Provisioning/ArianetIpv4CoordinationAri03c2Test.php
+
       - name: Migrate disposable MySQL database
         run: php artisan migrate --force
 

@@ -77,6 +77,18 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
             if ($state['stage'] === 'completed') {
                 return;
             }
+            if ($state['next'] !== null && $state['steps'][$state['next']]['state'] === 'uncertain') {
+                // A worker terminated after the claim may not have reached its catch.
+                // Never replay it; expose the exact checkpoint for GET reconciliation.
+                if ($this->attempts() > 1) {
+                    $step = $state['steps'][$state['next']];
+                    CriticalOperationLog::failure('ipv4_change', $step['kind'] === 'node' ? 'node_address' : 'dns_update', [
+                        'operation_id' => $this->operationId, 'server_id' => $this->serverId,
+                    ], new RuntimeException('Provider outcome requires GET reconciliation; do not repeat.'), $step['targetId']);
+                }
+
+                return;
+            }
 
             // prepare() just completed the full dependency audit. Do not
             // repeat it before the first write in this same queue execution.

@@ -11,6 +11,7 @@ use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -124,6 +125,8 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
     $shared = (object) [
         'node' => $node, 'hosts' => $hosts, 'record' => $record, 'mutations' => [],
         'failDns' => false, 'failNode' => false, 'nodeWriteApplied' => false,
+        'nodeReadStatus' => null, 'dnsReadStatus' => null, 'dnsDiscoveryStatus' => null,
+        'cloudActionReadStatus' => null,
         'extraDnsRecords' => [], 'peerCollision' => $peerCollision,
         'peerAddress' => 'nl01.coreflare.ir',
         'cloudIp' => ARI8_NEW, 'cloudActionStatus' => 'running', 'cloudPosts' => 0,
@@ -151,12 +154,20 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
             return Http::response(['action_id' => 88], 202);
         }
         if ($method === 'GET' && $url === 'https://api.ariaservice.net/cloud/v1/actions/88') {
+            if ($shared->cloudActionReadStatus !== null) {
+                return Http::response(['error' => 'private cloud body'], $shared->cloudActionReadStatus);
+            }
+
             return Http::response(['data' => [
                 'id' => 88, 'command' => 'change_ipv4', 'status' => $shared->cloudActionStatus,
                 'resource' => ['type' => 'server', 'id' => ARI8_SERVER],
             ]]);
         }
         if ($method === 'GET' && $url === $rw.'nodes/'.ARI8_NODE) {
+            if ($shared->nodeReadStatus !== null) {
+                return Http::response(['error' => 'private node body'], $shared->nodeReadStatus);
+            }
+
             return Http::response(['response' => $shared->node]);
         }
         if ($method === 'GET' && $url === $rw.'nodes') {
@@ -205,6 +216,9 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
             ]]);
         }
         if ($method === 'GET' && str_contains($url, '/dns_records?')) {
+            if ($shared->dnsDiscoveryStatus !== null) {
+                return Http::response(['success' => false, 'errors' => ['private discovery body']], $shared->dnsDiscoveryStatus);
+            }
             parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
             if (isset($query['content_exact'])) {
                 $records = [$shared->record, ...$shared->extraDnsRecords];
@@ -223,6 +237,10 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
             return Http::response(['success' => true, 'result' => $record]);
         }
         if ($method === 'GET' && str_ends_with($url, '/dns_records/'.ARI8_RECORD)) {
+            if ($shared->dnsReadStatus !== null) {
+                return Http::response(['success' => false, 'errors' => ['private DNS body']], $shared->dnsReadStatus);
+            }
+
             return Http::response(['success' => true, 'result' => $shared->record]);
         }
         if ($method === 'PATCH' && str_ends_with($url, '/dns_records/'.ARI8_RECORD)) {
@@ -534,6 +552,8 @@ it('does not repeat an ambiguous DNS write and only completes after GET confirms
     Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context): bool {
         return $event === 'denagate.operation.ipv4_change'
             && $context['stage'] === 'dns_update'
+            && $context['reason_code'] === 'provider_unavailable'
+            && $context['http_status'] === 503
             && $context['server_id'] === ARI8_SERVER
             && $context['target_id'] === ARI8_RECORD;
     });
@@ -815,4 +835,135 @@ it('exposes an explicit recovery preview and queues the same operation only afte
     expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
         ->and($api->mutations)->toBe([])
         ->and($api->cloudPosts)->toBe(0);
+});
+
+it('leaves a contended Node step ready and retries without a remote write claim', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($actor, ARI8_SERVER);
+    $job = (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $plan['operationId']))->withFakeQueueInteractions();
+    $lock = Cache::lock('nodes:mutation', 60);
+    expect($lock->get())->toBeTrue();
+    Log::spy();
+
+    try {
+        $job->handle(app(ChangeAdminArianetIpv4::class), $service);
+        $job->assertReleased(5);
+        expect($service->status($actor, ARI8_SERVER)['steps'][0]['state'])->toBe('ready')
+            ->and($api->mutations)->toBe([]);
+        Log::shouldNotHaveReceived('error');
+    } finally {
+        $lock->release();
+    }
+
+    $job->handle(app(ChangeAdminArianetIpv4::class), $service);
+    expect($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});
+
+it('retries a transient DNS read before PATCH without replaying the verified Node', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($actor, ARI8_SERVER);
+    $api->dnsReadStatus = 503;
+    $job = (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $plan['operationId']))->withFakeQueueInteractions();
+    Log::spy();
+
+    $job->handle(app(ChangeAdminArianetIpv4::class), $service);
+    $job->assertReleased(5);
+    expect(array_column($service->status($actor, ARI8_SERVER)['steps'], 'state'))->toBe(['verified', 'ready'])
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+    Log::shouldNotHaveReceived('error');
+
+    $api->dnsReadStatus = null;
+    $job->handle(app(ChangeAdminArianetIpv4::class), $service);
+    expect($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(0);
+});
+
+it('does not retry a rejected DNS preflight and records its safe HTTP status without claiming it', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($actor, ARI8_SERVER);
+    $api->dnsReadStatus = 403;
+    $job = (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $plan['operationId']))->withFakeQueueInteractions();
+    Log::spy();
+
+    $job->handle(app(ChangeAdminArianetIpv4::class), $service);
+    $job->assertNotReleased();
+    expect(array_column($service->status($actor, ARI8_SERVER)['steps'], 'state'))->toBe(['verified', 'ready'])
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+    Log::shouldHaveReceived('error')->with('denagate.operation.ipv4_change', [
+        'stage' => 'dns_update', 'reason_code' => 'provider_rejected', 'http_status' => 403,
+        'operation_id' => $plan['operationId'], 'server_id' => ARI8_SERVER, 'target_id' => ARI8_RECORD,
+    ])->once();
+    Log::shouldHaveReceived('error')->once();
+});
+
+it('recovers transient Cloud action and DNS discovery reads on the same paid operation', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $service,
+        'job' => $job] = ari8Automatic();
+    $job->withFakeQueueInteractions();
+    $api->cloudActionReadStatus = 429;
+    Log::spy();
+
+    $job->handle($changes, $service);
+    $job->assertReleased(5);
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted')
+        ->and($api->mutations)->toBe([]);
+
+    $api->cloudActionReadStatus = null;
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $api->dnsDiscoveryStatus = 503;
+    $job->handle($changes, $service);
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination')
+        ->and($service->status($actor, ARI8_SERVER))->toBeNull()
+        ->and($api->mutations)->toBe([]);
+    Log::shouldNotHaveReceived('error');
+
+    $api->dnsDiscoveryStatus = null;
+    $job->handle($changes, $service);
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed')
+        ->and($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});
+
+it('does not duplicate destination reads or verification after the fresh preparation', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($actor, ARI8_SERVER);
+    $before = Http::recorded()->count();
+
+    expect($service->continueDns($actor, ARI8_SERVER, $plan['operationId'], preflightAlreadyVerified: true))->toBeTrue();
+    $requests = Http::recorded()->slice($before)->map(static fn (array $pair): Request => $pair[0]);
+    expect($requests->filter(static fn (Request $request): bool => $request->method() === 'GET'
+        && str_contains($request->url(), 'api.cloudflare.com'))->count())->toBe(5)
+        ->and($requests->filter(static fn (Request $request): bool => $request->method() === 'GET'
+            && str_contains($request->url(), 'rw.ari8.test'))->count())->toBe(3)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});
+
+it('yields only at a safe checkpoint when the execution budget is spent', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $plan = $service->prepare($actor, ARI8_SERVER);
+
+    expect($service->continueDns($actor, ARI8_SERVER, $plan['operationId'], stopBefore: microtime(true) - 1))->toBeFalse()
+        ->and(array_column($service->status($actor, ARI8_SERVER)['steps'], 'state'))->toBe(['verified', 'ready'])
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+    expect($service->continueDns($actor, ARI8_SERVER, $plan['operationId']))->toBeTrue()
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });

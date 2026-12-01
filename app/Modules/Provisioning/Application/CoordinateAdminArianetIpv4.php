@@ -261,8 +261,8 @@ final readonly class CoordinateAdminArianetIpv4
         }
 
         // The dependency audit already checked every managed reference to
-        // both IPs and every peer endpoint. Only the exact selected records
-        // are re-read here to bind their IDs, zones and proxy settings.
+        // both IPs and every peer endpoint. The exact selected records from
+        // that audit bind their IDs, zones and proxy settings.
 
         $node['name'] = is_string($report['nodeName']) ? $report['nodeName'] : 'Node';
         array_unshift($steps, ['kind' => 'node', 'name' => $node['name'], 'state' => 'ready']);
