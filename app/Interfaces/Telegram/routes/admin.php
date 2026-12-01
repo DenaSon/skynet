@@ -339,6 +339,9 @@ $bot->onCallbackQueryData('node1:list:{page}', function (Nutgram $bot, string $p
     app(AdminNodesUi::class)->browse($bot, $page);
 });
 
+$bot->onCallbackQueryData('node1:remarks:{uuid}', function (Nutgram $bot, string $uuid): void {
+    app(AdminHostOperationsUi::class)->prepareNodeRemarks($bot, $uuid);
+});
 $bot->onCallbackQueryData('node1:view:{uuid}', function (Nutgram $bot, string $uuid): void {
     app(AdminNodesUi::class)->detail($bot, $uuid);
 });
