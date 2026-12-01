@@ -273,6 +273,7 @@ final readonly class CoordinateAdminArianetIpv4
                         $state['node'],
                         $state['newIp'],
                         addressOnly: $state['version'] === 3,
+                        managementEndpointOnly: $state['version'] === 3,
                     );
                 } else {
                     $this->dns->changeA($actorId, $step['zoneId'], $step['zone'],
