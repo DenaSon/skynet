@@ -130,10 +130,10 @@ final readonly class InspectAdminArianetIpv4Dependencies
             ];
         }
 
-        $node = $this->nodes->replacementSnapshot($actorId, $uuid);
+        $node = $this->nodes->managementEndpointSnapshot($actorId, $uuid);
         $allNodes = $this->nodes->replacementAddresses($actorId);
         $allHosts = $this->hosts->replacementInventory($actorId);
-        $nodeName = $node['name'];
+        $nodeName = is_string($cloud['node']['name'] ?? null) ? $cloud['node']['name'] : 'Node';
         $nodeAddress = $node['address'];
         $oldIpHostnames = [];
         try {
@@ -144,16 +144,13 @@ final readonly class InspectAdminArianetIpv4Dependencies
         } catch (Throwable) {
             $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
         }
-        if ($node['disabled']) {
-            $issues[] = 'نود مرتبط غیرفعال است.';
-        }
         if ($node['port'] !== 2222) {
             $issues[] = 'درگاه مدیریت نود با تنظیم مورد انتظار مطابقت ندارد.';
         }
         try {
-            $this->nodes->validateRegistrationIdentity($actorId, $nodeName, $oldIp);
+            $this->nodes->validateManagementIpv4($actorId, $oldIp);
         } catch (ValidationException) {
-            $issues[] = 'نام نود یا IPv4 عمومی سرور معتبر نیست.';
+            $issues[] = 'IPv4 عمومی مدیریت سرور معتبر نیست.';
         }
 
         $dns = [];
@@ -202,8 +199,6 @@ final readonly class InspectAdminArianetIpv4Dependencies
             // membership and independent managed-DNS evidence of the old IP.
             if ($directNode && $members === [] && ! $possibleLegacy
                 && ! isset($peerAddresses[strtolower($host['address'])])
-                && $host['profileUuid'] === $node['profileUuid']
-                && in_array($host['inboundUuid'], $node['inboundUuids'], true)
                 && filter_var($host['address'], FILTER_VALIDATE_IP) === false
                 && isset($oldIpHostnames[strtolower($host['address'])])) {
                 $possibleLegacy = $sameNodeDomain = true;
