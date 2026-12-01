@@ -129,7 +129,7 @@ jobs:
 
   php85:
     needs: changes
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/verify-livewire-4-4-10.x' }}
     name: PHP 8.5
     runs-on: ubuntu-latest
     steps:
@@ -143,6 +143,12 @@ jobs:
         with:
           php-version: '8.5'
           run-frontend: 'false'
+
+      - name: Verify targeted Composer resolution
+        run: composer update livewire/livewire:4.4.10 --dry-run --no-scripts --no-interaction --minimal-changes
+
+      - name: Audit locked dependencies
+        run: composer audit --locked
 
   static-analysis:
     needs: changes
