@@ -51,6 +51,12 @@ final readonly class InspectAdminArianetIpv4Dependencies
      * @param  array<string,mixed>|null  $preview
      * @return array<string,mixed>
      */
+    /** @param array<string,mixed> $node */
+    private static function hasLegacyNodeSnapshot(array $node): bool
+    {
+        return array_key_exists('profileUuid', $node) && array_key_exists('inboundUuids', $node);
+    }
+
     private function inspect(
         int $actorId,
         int $serverId,
@@ -165,17 +171,17 @@ final readonly class InspectAdminArianetIpv4Dependencies
         } catch (Throwable) {
             $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
         }
-        if (! $minimalNodeIdentity && ($node['disabled'] ?? false) === true) {
+        if (self::hasLegacyNodeSnapshot($node) && ($node['disabled'] ?? false) === true) {
             $issues[] = 'نود مرتبط غیرفعال است.';
         }
         if ($node['port'] !== 2222) {
             $issues[] = 'درگاه مدیریت نود با تنظیم مورد انتظار مطابقت ندارد.';
         }
         try {
-            if ($minimalNodeIdentity) {
-                $this->nodes->validateManagementIpv4($actorId, $oldIp);
-            } else {
+            if (self::hasLegacyNodeSnapshot($node)) {
                 $this->nodes->validateRegistrationIdentity($actorId, $nodeName, $oldIp);
+            } else {
+                $this->nodes->validateManagementIpv4($actorId, $oldIp);
             }
         } catch (ValidationException) {
             $issues[] = $minimalNodeIdentity
@@ -226,14 +232,10 @@ final readonly class InspectAdminArianetIpv4Dependencies
             // A direct-IP Node has no management hostname to compare against.
             // For a legacy unassigned Host, require independent managed-DNS
             // evidence of the old IP and exclude endpoints owned by peer Nodes.
-            $legacyConfigMatches = $minimalNodeIdentity;
-            if (! $minimalNodeIdentity) {
-                $nodeProfileUuid = $node['profileUuid'] ?? null;
-                $nodeInboundUuids = $node['inboundUuids'] ?? null;
-                $legacyConfigMatches = is_string($nodeProfileUuid)
-                    && is_array($nodeInboundUuids)
-                    && $host['profileUuid'] === $nodeProfileUuid
-                    && in_array($host['inboundUuid'], $nodeInboundUuids, true);
+            $legacyConfigMatches = ! self::hasLegacyNodeSnapshot($node);
+            if (self::hasLegacyNodeSnapshot($node)) {
+                $legacyConfigMatches = $host['profileUuid'] === $node['profileUuid']
+                    && in_array($host['inboundUuid'], $node['inboundUuids'], true);
             }
             if ($directNode && $members === [] && ! $possibleLegacy
                 && ! isset($peerAddresses[strtolower($host['address'])])
