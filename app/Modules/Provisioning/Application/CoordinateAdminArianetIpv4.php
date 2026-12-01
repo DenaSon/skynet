@@ -23,7 +23,6 @@ final readonly class CoordinateAdminArianetIpv4
         private InspectAdminArianetIpv4Dependencies $impact,
         private ChangeAdminArianetIpv4 $changes,
         private ReadAdminArianetCloud $cloud,
-        private PreviewAdminArianetIpv4Change $preview,
         private ManageAdminNodes $nodes,
         private ManageAdminHosts $hosts,
         private ManageCloudflareDns $dns,
@@ -133,16 +132,11 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('Cloud old or new public IPv4 is unverified.');
         }
 
-        $cloud = $this->cloud->detail($actorId, $serverId);
-        $identity = $this->preview->handle($actorId, $serverId, $oldIp);
-        if ($cloud['ipv4'] !== $newIp || ! is_string($identity['nodeUuid'])) {
-            throw new RuntimeException('Cloud IPv4 or selected Node changed.');
+        $nodeSnapshot = $report['nodeSnapshot'] ?? null;
+        if (! is_array($nodeSnapshot) || ! is_string($nodeSnapshot['uuid'] ?? null)) {
+            throw new RuntimeException('Selected Node management endpoint is unavailable.');
         }
-
-        $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
-        if (self::nodeIdentity($node) !== self::nodeIdentity($report['nodeSnapshot'])) {
-            throw new RuntimeException('Selected Node management endpoint changed.');
-        }
+        $node = $nodeSnapshot;
         $this->nodes->validateManagementIpv4($actorId, $newIp);
 
         $inventory = $this->hosts->replacementInventory($actorId);
