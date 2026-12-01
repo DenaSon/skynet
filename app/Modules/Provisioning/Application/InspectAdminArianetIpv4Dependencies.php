@@ -179,9 +179,8 @@ final readonly class InspectAdminArianetIpv4Dependencies
         if (self::hasLegacyNodeSnapshot($node) && $node['disabled'] === true) {
             $issues[] = 'نود مرتبط غیرفعال است.';
         }
-        if ($node['port'] !== 2222) {
-            $issues[] = 'درگاه مدیریت نود با تنظیم مورد انتظار مطابقت ندارد.';
-        }
+        // The selected Node's exact management port is pinned by UUID/IP/port
+        // during preparation; it is not forced to one application-wide constant.
         try {
             if (self::hasLegacyNodeSnapshot($node)) {
                 $this->nodes->validateRegistrationIdentity($actorId, $nodeName, $oldIp);

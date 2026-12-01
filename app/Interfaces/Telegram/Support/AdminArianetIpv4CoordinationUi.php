@@ -15,7 +15,7 @@ use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 use Throwable;
 
-/** Root-only DNS and Node IP coordination after explicit confirmation. */
+/** Root-only status and continuation for the single ARI-03 IPv4 flow. */
 final readonly class AdminArianetIpv4CoordinationUi
 {
     public function __construct(
@@ -34,63 +34,59 @@ final readonly class AdminArianetIpv4CoordinationUi
         }
         [$actor, $id, $page] = $resolved;
         $buttons = self::back($id, $page);
+
         try {
             $state = $this->coordination->status($actor, $id);
             $operation = $this->changes->status($actor, $id);
         } catch (Throwable) {
-            $this->render($bot, 'دریافت وضعیت هماهنگی ممکن نیست.', $buttons);
+            $this->render($bot, 'دریافت وضعیت تعویض IP ممکن نیست.', $buttons);
 
             return;
         }
 
         if ($state === null) {
-            $message = 'برنامه هماهنگی هنوز آماده نشده است.';
-            if (($operation['status'] ?? null) === 'awaiting_coordination') {
-                $message .= "\nIPv4 قبلی: ".TelegramUi::escape((string) $operation['oldIpv4'])
-                    ."\nIPv4 جدید: ".TelegramUi::escape((string) $operation['newIpv4'])
-                    ."\nابتدا وابستگی‌ها را بررسی کنید؛ سپس برنامه را بسازید. این مرحله هیچ تغییری در سرویس‌دهنده‌ها ایجاد نمی‌کند.";
-                if ($operation['automatic']) {
-                    $message = "IP سرور تغییر کرده است.\nهماهنگی نود و دامنه‌ها با تأیید قبلی ادامه می‌یابد.";
-                    if ($operation['owner'] && $this->coordination->enabled()) {
-                        $buttons->addRow(InlineKeyboardButton::make('🔄 ادامه تعویض IP',
-                            callback_data: 'ari7:plan:'.$id.':'.$page.':'.$operation['id'].':3'));
-                    }
-                } elseif ($this->coordination->enabled()) {
-                    $buttons = InlineKeyboardMarkup::make()
-                        ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
-                            callback_data: 'ari6:impact:'.$id.':'.$page))
-                        ->addRow(InlineKeyboardButton::make('📋 ساخت برنامه بدون اعمال تغییر',
-                            callback_data: 'ari7:plan:'.$id.':'.$page.':'.$operation['id'].':2'));
+            $message = 'هماهنگی نود و دامنه‌ها هنوز آماده نشده است.';
+            if (in_array($operation['status'] ?? null, ['accepted', 'awaiting_coordination'], true)
+                && ($operation['automatic'] ?? false) === true) {
+                $message = "IP سرور تغییر کرده است.\nهماهنگی IP نود و رکوردهای DNS با همان تأیید قبلی ادامه می‌یابد.";
+                if (($operation['owner'] ?? false) && $this->coordination->enabled()) {
+                    $buttons->addRow(InlineKeyboardButton::make(
+                        '🔄 ادامه تعویض IP',
+                        callback_data: 'ari7:continue:'.$id.':'.$page.':'.$operation['id'],
+                    ));
                 }
+            } elseif (($operation['status'] ?? null) === 'awaiting_coordination') {
+                $message = 'این عملیات از مسیر قدیمی است و قابل ادامه نیست. برای تغییر جدید، پیش‌نمایش تازه بگیرید.';
             } else {
-                $message .= "\nابتدا نتیجه تغییر IP باید در آریاسرویس تأیید شود.";
+                $message .= "\nابتدا نتیجه تغییر IP در آریاسرویس باید تأیید شود.";
             }
+
             $this->render($bot, $message, $buttons);
 
             return;
         }
 
         $stages = [
-            'ready' => 'آماده هماهنگی اتصال‌ها',
-            'applying' => 'در حال هماهنگی اتصال‌ها',
-            'awaiting_client_test' => 'در انتظار تست اتصال واقعی کاربران',
-            'completed' => '✅ تأییدشده توسط مدیر پس از تست اتصال',
+            'ready' => 'آماده اجرا',
+            'applying' => 'در حال اجرا',
+            'completed' => 'تکمیل‌شده',
         ];
-        $stage = $stages[$state['stage']] ?? '⚠️ نیازمند بررسی';
+        $stage = $stages[$state['stage']] ?? 'نیازمند بررسی نتیجه';
         $rows = self::row('وضعیت', $stage)
             .self::row('IPv4 قبلی', $state['oldIp'])
             .self::row('IPv4 جدید', $state['newIp'])
             .self::row('نود', $state['node']);
-        $plain = "<b>⚙️ هماهنگی اتصال‌ها</b>\n\n"
+        $plain = "<b>⚙️ تعویض IP و اتصال‌ها</b>\n\n"
             .'وضعیت: '.TelegramUi::escape($stage)
             ."\nIP قبلی: ".TelegramUi::escape($state['oldIp'])
             ."\nIP جدید: ".TelegramUi::escape($state['newIp']);
+
         foreach ($state['steps'] as $index => $step) {
-            $kind = $step['kind'] === 'node' ? '🖥 IP مدیریتی' : '🌐 DNS';
+            $kind = $step['kind'] === 'node' ? '🖥 IP مدیریتی نود' : '🌐 رکورد DNS';
             $status = match ($step['state']) {
-                'verified' => '✅ تأییدشده',
+                'verified' => '✅ تأیید شد',
                 'uncertain' => '⚠️ نیازمند بررسی نتیجه',
-                default => 'در انتظار تأیید',
+                default => 'در انتظار اجرا',
             };
             $rows .= self::row(($index + 1).'. '.$kind.' · '.$step['name'], $status);
             $plain .= "\n".TelegramUi::escape($kind.' · '.$step['name']).': '.TelegramUi::escape($status);
@@ -98,47 +94,31 @@ final readonly class AdminArianetIpv4CoordinationUi
 
         $buttons = InlineKeyboardMarkup::make();
         $index = $state['next'];
-        $readOnlyAction = ($index !== null && $state['steps'][$index]['state'] === 'uncertain')
-            || $state['stage'] === 'awaiting_client_test';
-        $actionEnabled = $readOnlyAction
-            ? $this->coordination->readEnabled()
-            : $this->coordination->enabled(legacy: $state['version'] === 1);
-        if ($actionEnabled && $state['owner']) {
-            if ($index !== null && $state['steps'][$index]['state'] === 'ready') {
-                $buttons->addRow(InlineKeyboardButton::make(
-                    match ($state['version']) {
-                        1 => '🔄 ادامه هماهنگی DNS',
-                        3 => '🔄 اجرای خودکار مراحل',
-                        default => '🔴 تأیید و اجرای هماهنگی دامنه‌ها و نود',
-                    },
-                    callback_data: 'ari7:continue:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
-            } elseif ($index !== null && $state['steps'][$index]['state'] === 'uncertain') {
-                $buttons->addRow(InlineKeyboardButton::make('🔎 بررسی نتیجه (بدون تکرار)',
-                    callback_data: 'ari7:reconcile:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
-            } elseif ($state['stage'] === 'awaiting_client_test') {
-                $buttons->addRow(InlineKeyboardButton::make('✅ تست واقعی اتصال کاربران انجام شد',
-                    callback_data: 'ari7:accept:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
-            }
+        if ($state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'ready'
+            && $this->coordination->enabled()) {
+            $buttons->addRow(InlineKeyboardButton::make(
+                '🔄 اجرای خودکار مراحل',
+                callback_data: 'ari7:continue:'.$id.':'.$page.':'.$state['operationId'],
+            ));
+        } elseif ($state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'uncertain'
+            && $this->coordination->readEnabled()) {
+            $buttons->addRow(InlineKeyboardButton::make(
+                '🔎 بررسی نتیجه (بدون تکرار)',
+                callback_data: 'ari7:reconcile:'.$id.':'.$page.':'.$state['operationId'],
+            ));
         }
-        if ($state['stage'] === 'ready' && $state['version'] === 3
-            && $state['owner'] && $this->coordination->readEnabled()) {
-            $buttons->addRow(InlineKeyboardButton::make('🔎 بررسی تغییرات دستی (فقط خواندنی)',
-                callback_data: 'ari7:verify-manual:'.$id.':'.$page.':'.$state['operationId'].':'.$state['version']));
-        }
+
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی وضعیت',
             callback_data: 'ari7:status:'.$id.':'.$page))
             ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
                 callback_data: 'ari6:impact:'.$id.':'.$page));
 
-        $notice = ($state['version'] === 1
-            ? 'طبق تأیید قبلی، فقط دامنه‌های مرتبط هماهنگ می‌شوند؛ '
-            : 'دامنه‌های مرتبط و IP مدیریتی نود طبق مراحل ثبت‌شده هماهنگ می‌شوند؛ ')
-            .'در نتیجه نامشخص، تغییر تکرار نمی‌شود. '
-            .'تأیید نهایی فقط پس از تست واقعی اتصال کاربران است.';
-        $rich = '<h2>⚙️ هماهنگی اتصال‌ها</h2>'
+        $notice = 'پس از تأیید IP نود و رکوردهای DNS، عملیات خودکار تکمیل می‌شود. '
+            .'در نتیجه نامشخص، فقط وضعیت همان مرحله خوانده می‌شود و درخواست تکرار نخواهد شد.';
+        $rich = '<h2>⚙️ تعویض IP و اتصال‌ها</h2>'
             .'<table bordered striped compact>'.$rows.'</table>'
-            .'<footer>🔒 '.TelegramUi::escape($notice).'</footer>';
-        $this->render($bot, $plain."\n\n🔒 ".TelegramUi::escape($notice), $buttons, $rich);
+            .'<footer>'.TelegramUi::escape($notice).'</footer>';
+        $this->render($bot, $plain."\n\n".TelegramUi::escape($notice), $buttons, $rich);
     }
 
     public function act(
@@ -146,9 +126,7 @@ final readonly class AdminArianetIpv4CoordinationUi
         string $action,
         string $rawId,
         string $rawPage,
-        ?string $rawStep = null,
         ?string $rawOperationId = null,
-        ?string $rawVersion = null,
     ): void {
         $resolved = $this->actorAndIds($bot, $rawId, $rawPage);
         if ($resolved === null) {
@@ -156,45 +134,26 @@ final readonly class AdminArianetIpv4CoordinationUi
         }
         [$actor, $id, $page] = $resolved;
         $operationId = self::positive($rawOperationId ?? '', PHP_INT_MAX);
-        $version = self::version($rawVersion);
-        if (in_array($action, ['plan', 'continue', 'step', 'reconcile', 'verify-manual', 'accept'], true)
-            && ($operationId === null || $version === null)) {
-            $this->render($bot, 'این دکمه قدیمی یا نامعتبر است؛ وضعیت عملیات را تازه‌سازی کنید.',
+        if ($operationId === null || ! in_array($action, ['continue', 'reconcile'], true)) {
+            $this->render($bot, 'این دکمه قدیمی یا نامعتبر است؛ وضعیت را تازه‌سازی کنید.',
                 InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make(
                     '🔄 تازه‌سازی وضعیت', callback_data: 'ari7:status:'.$id.':'.$page)));
 
             return;
         }
+
         try {
-            match ($action) {
-                // Old callbacks deliberately become read-only; they cannot authorize a new journal.
-                'prepare' => null,
-                'plan' => match ($version) {
-                    2 => $this->coordination->prepare($actor, $id, $operationId),
-                    3 => $this->resumeAutomatic($actor, $id, $operationId),
-                    default => throw new \RuntimeException('Invalid plan version.'),
-                },
-                'continue' => $version === 3
-                    ? $this->resumeAutomatic($actor, $id, $operationId)
-                    : $this->coordination->continueDns($actor, $id, $operationId, $version),
-                'step' => $version === 1
-                    ? $this->coordination->executeNext($actor, $id,
-                        self::step($rawStep) ?? throw new \RuntimeException('Invalid step index.'),
-                        $operationId, $version)
-                    : null,
-                'reconcile' => $this->coordination->reconcile($actor, $id, $operationId, $version),
-                'verify-manual' => $this->coordination->verifyManuallyApplied($actor, $id, $operationId, $version),
-                'accept' => $this->coordination->acceptClientTest($actor, $id, $operationId, $version),
-                default => throw new \RuntimeException('Invalid action.'),
-            };
+            if ($action === 'reconcile') {
+                $this->coordination->reconcile($actor, $id, $operationId);
+            }
+            $this->resumeAutomatic($actor, $id, $operationId);
         } catch (Throwable) {
-            $buttons = InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('📋 مشاهده وضعیت و راهنمای بررسی',
-                    callback_data: 'ari7:status:'.$id.':'.$page))
-                ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
-                    callback_data: 'ari6:impact:'.$id.':'.$page));
-            $this->render($bot, '⚠️ عملیات انجام یا تأیید نشد. وضعیت ثبت‌شده را بررسی کنید؛ '
-                .'در صورت نتیجه نامشخص، درخواست را تکرار نکنید.', $buttons);
+            $this->render($bot, 'عملیات ادامه نیافت. وضعیت ثبت‌شده را بررسی کنید؛ درخواست تغییر را تکرار نکنید.',
+                InlineKeyboardMarkup::make()
+                    ->addRow(InlineKeyboardButton::make('📋 مشاهده وضعیت',
+                        callback_data: 'ari7:status:'.$id.':'.$page))
+                    ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
+                        callback_data: 'ari6:impact:'.$id.':'.$page)));
 
             return;
         }
@@ -205,12 +164,12 @@ final readonly class AdminArianetIpv4CoordinationUi
     private function resumeAutomatic(int $actor, int $serverId, int $operationId): void
     {
         $row = $this->changes->status($actor, $serverId);
-        if ($row === null || $row['id'] !== $operationId || ! $row['owner'] || ! $row['automatic']
-            || ! in_array($row['status'], ['accepted', 'awaiting_coordination'], true)) {
+        if ($row === null || $row['id'] !== $operationId || ! $row['owner'] || ! $row['automatic']) {
             throw new \RuntimeException('This operation cannot be resumed.');
         }
-
-        ContinueArianetIpv4ChangeJob::dispatch($actor, $serverId, $operationId);
+        if (in_array($row['status'], ['accepted', 'awaiting_coordination'], true)) {
+            ContinueArianetIpv4ChangeJob::dispatch($actor, $serverId, $operationId);
+        }
     }
 
     /** @return array{0:int,1:int,2:int}|null */
@@ -250,21 +209,6 @@ final readonly class AdminArianetIpv4CoordinationUi
         return is_int($value) && $value <= $max ? $value : null;
     }
 
-    private static function version(?string $raw): ?int
-    {
-        return in_array($raw, ['1', '2', '3'], true) ? (int) $raw : null;
-    }
-
-    private static function step(?string $raw): ?int
-    {
-        if (! is_string($raw) || preg_match('/\A(?:0|[1-9][0-9]?)\z/D', $raw) !== 1) {
-            return null;
-        }
-        $step = (int) $raw;
-
-        return $step < 21 ? $step : null;
-    }
-
     private static function back(int $id, int $page): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make(
@@ -288,7 +232,7 @@ final readonly class AdminArianetIpv4CoordinationUi
 
                 return;
             } catch (TelegramException) {
-                // Preserve authorized HTML fallback and the same controls.
+                // Preserve the authorized HTML fallback and the same controls.
             }
         }
         if ($bot->isCallbackQuery()) {

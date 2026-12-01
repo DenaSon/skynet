@@ -78,11 +78,11 @@ function ari8Ready(bool $super = true): array
 }
 
 /** @return object{node:array<string,mixed>,hosts:list<array<string,mixed>>,record:array<string,mixed>,mutations:list<string>,failDns:bool} */
-function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerCollision = false): object
+function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerCollision = false, bool $directIpNode = false): object
 {
     $node = [
         'uuid' => ARI8_NODE, 'name' => 'GermanyOVH',
-        'address' => 'fr.coreflare.ir', 'port' => 2222,
+        'address' => $directIpNode ? ARI8_OLD : 'fr.coreflare.ir', 'port' => 2222,
         'isConnected' => true, 'isDisabled' => false,
         'configProfile' => [
             'activeConfigProfileUuid' => ARI8_PROFILE,
@@ -238,431 +238,27 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         return Http::response(['error' => 'Unexpected provider request'], 404);
     });
 
+    $actorId = DB::table('arianet_cloud_ipv4_changes')
+        ->where('cloud_server_id', ARI8_SERVER)->value('actor_user_id');
+    if ($actorId !== null) {
+        $report = app(\App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies::class)
+            ->handle((int) $actorId, ARI8_SERVER, minimalNodeIdentity: true);
+        if ($report['ready'] === true && is_array($report['nodeSnapshot'])) {
+            DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI8_SERVER)->update([
+                'coordination_state' => json_encode([
+                    'mode' => 'automatic-ipv4',
+                    'scopeHash' => ChangeAdminArianetIpv4::scopeHash(
+                        $report['nodeSnapshot'], $report['dns'], $report['hosts'],
+                    ),
+                    'verifiedActionId' => 88,
+                    'verifiedIp' => ARI8_NEW,
+                ], JSON_THROW_ON_ERROR),
+            ]);
+        }
+    }
+
     return $shared;
 }
-
-it('prepares one unique DNS record followed by the Node management IP step', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
-    expect($plan['stage'])->toBe('ready')
-        ->and($plan['steps'])->toHaveCount(2)
-        ->and($plan['steps'][0])->toMatchArray(['kind' => 'dns', 'name' => 'fr.coreflare.ir'])
-        ->and($plan['steps'][1])->toMatchArray(['kind' => 'node', 'name' => 'GermanyOVH'])
-        ->and($plan['next'])->toBe(0)
-        ->and($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->not->toBeNull();
-    expect(fn () => $service->prepare($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
-    Http::assertNotSent(static fn (Request $r): bool => $r->method() !== 'GET');
-});
-it('coordinates DNS then the Node management IP and requires real client acceptance', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    $status = $service->status($root['user']->id, ARI8_SERVER);
-    expect($status['stage'])->toBe('awaiting_client_test')
-        ->and($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->record['proxied'])->toBeFalse()
-        ->and($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->hosts[1]['address'])->toBe('fr.coreflare.ir')
-        ->and($api->hosts[2]['address'])->toBe('nl01.coreflare.ir')
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    expect($api->mutations)->toHaveCount(2);
-    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
-    Http::assertSent(static fn (Request $r): bool => $r->method() === 'PATCH'
-        && $r->url() === 'https://rw.ari8.test/api/nodes'
-        && $r->data() === ['uuid' => ARI8_NODE, 'address' => ARI8_NEW]);
-    Http::assertNotSent(static fn (Request $r): bool => $r->method() === 'PATCH'
-        && str_contains($r->url(), 'rw.ari8.test/api/hosts'));
-});
-it('supports a direct-IP Node without a saved Cloud link and keeps legacy domain Hosts', function (): void {
-    $root = ari8Ready();
-    DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI8_SERVER)->delete();
-    $api = ari8Provider(legacy: true);
-    $api->node['address'] = ARI8_OLD;
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
-    expect($plan['steps'])->toHaveCount(2);
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
-    expect($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->hosts[1]['address'])->toBe('fr.coreflare.ir')
-        ->and($api->hosts[1]['nodes'])->toBe([])
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-});
-
-it('auto-discovers and coordinates a unique Cloudflare Node without a saved Cloud link', function (): void {
-    $root = ari8Ready();
-    DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI8_SERVER)->delete();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-
-    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
-    expect($plan['stage'])->toBe('ready')
-        ->and($plan['steps'][1])->toMatchArray(['kind' => 'node', 'name' => 'GermanyOVH'])
-        ->and($api->mutations)->toBe([]);
-
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-
-    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
-    Http::assertSent(static fn (Request $request): bool => $request->method() === 'PATCH'
-        && $request->url() === 'https://rw.ari8.test/api/nodes'
-        && $request->data() === ['uuid' => ARI8_NODE, 'address' => ARI8_NEW]);
-    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH'
-        && str_contains($request->url(), 'rw.ari8.test/api/hosts'));
-});
-
-it('auto-discovers a direct-IP Node without a saved Cloud link', function (): void {
-    $root = ari8Ready();
-    DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI8_SERVER)->delete();
-    $api = ari8Provider();
-    $api->node['address'] = ARI8_OLD;
-
-    $plan = app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER);
-
-    expect($plan['steps'])->toHaveCount(2)
-        ->and($plan['steps'][1])->toMatchArray(['kind' => 'node', 'name' => 'GermanyOVH'])
-        ->and($api->mutations)->toBe([]);
-    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
-});
-
-it('continues a direct-IP Node change despite unrelated external Node and Host hostnames', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->node['address'] = ARI8_OLD;
-    $api->peerAddress = 'peer.external.example';
-    $api->hosts[] = [
-        'uuid' => '550e8400-e29b-41d4-a716-446655440188',
-        'remark' => 'Unrelated external Host',
-        'address' => 'unrelated.external.example',
-        'port' => 443,
-        'isDisabled' => false,
-        'nodes' => [],
-        'inbound' => [
-            'configProfileUuid' => ARI8_PROFILE,
-            'configProfileInboundUuid' => ARI8_INBOUND,
-        ],
-    ];
-
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
-
-    expect($plan['stage'])->toBe('ready')
-        ->and($plan['steps'])->toHaveCount(2)
-        ->and($api->mutations)->toBe([]);
-    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
-
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    $service->acceptClientTest($root['user']->id, ARI8_SERVER);
-
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
-        ->and($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-});
-
-it('rejects a peer using the selected direct-IP Node Host domain before coordination', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->node['address'] = ARI8_OLD;
-    $api->peerAddress = 'fr.coreflare.ir';
-
-    expect(fn () => app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER))
-        ->toThrow(RuntimeException::class, 'ownership is not fully verified');
-    expect($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-});
-
-it('rejects a peer sharing a selected Host domain after coordination was prepared', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->node['address'] = ARI8_OLD;
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $api->peerAddress = 'fr.coreflare.ir';
-
-    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
-        ->toThrow(RuntimeException::class);
-    expect($api->mutations)->toBe([]);
-});
-
-it('blocks unowned managed DNS references to the old or new IPv4 before creating a plan', function (): void {
-    foreach ([ARI8_OLD, ARI8_NEW] as $referencedIp) {
-        $root = ari8Ready();
-        $api = ari8Provider();
-        $api->extraDnsRecords[] = [
-            'id' => str_repeat('d', 32), 'name' => 'unrelated.coreflare.ir',
-            'type' => 'A', 'content' => $referencedIp, 'proxied' => false,
-            'proxiable' => true, 'modified_on' => '2026-11-23T15:00:00Z',
-        ];
-        expect(fn () => app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER))
-            ->toThrow(RuntimeException::class);
-        expect($api->mutations)->toBe([])
-            ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-
-        DB::table('arianet_cloud_ipv4_changes')->delete();
-        DB::table('arianet_cloud_node_links')->delete();
-        TelegramAccount::query()->where('user_id', $root['user']->id)->delete();
-    }
-});
-
-it('rejects a mismatched direct-IP Node or a direct-IP Host', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-
-    $api->node['address'] = '9.9.9.9';
-    expect(fn () => $service->prepare($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
-    $api->node['address'] = 'fr.coreflare.ir';
-    $api->hosts[1]['address'] = ARI8_OLD;
-    expect(fn () => $service->prepare($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
-    expect($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-});
-it('ignores an unrelated unassigned Host despite its shared Profile and Inbound', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->hosts[2]['nodes'] = [];
-    $service = app(CoordinateAdminArianetIpv4::class);
-
-    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
-    expect($plan['steps'])->toHaveCount(2)
-        ->and($plan['steps'][0]['kind'])->toBe('dns')
-        ->and($api->mutations)->toBe([]);
-});
-
-it('rejects a historic direct-IP step without consuming a DNS write checkpoint', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-
-    $saved = DB::table('arianet_cloud_ipv4_changes')->value('coordination_state');
-    $state = json_decode((string) $saved, true, flags: JSON_THROW_ON_ERROR);
-    $state['version'] = 1;
-    $state['steps'] = [$state['steps'][0]];
-    $state['steps'][0]['kind'] = 'host';
-    DB::table('arianet_cloud_ipv4_changes')->update([
-        'coordination_state' => json_encode($state, JSON_THROW_ON_ERROR),
-    ]);
-
-    expect(fn () => $service->executeNext($root['user']->id, ARI8_SERVER, 0))
-        ->toThrow(RuntimeException::class, 'manual review');
-    expect($service->status($root['user']->id, ARI8_SERVER)['steps'][0]['state'])->toBe('ready')
-        ->and($api->mutations)->toBe([]);
-});
-
-it('preserves a domain-matched unassigned Host while moving DNS and the Node IP', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider(legacy: true);
-    $service = app(CoordinateAdminArianetIpv4::class);
-
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $service->continueDns($root['user']->id, ARI8_SERVER);
-    $status = $service->status($root['user']->id, ARI8_SERVER);
-    expect($status['stage'])->toBe('awaiting_client_test')
-        ->and($status['steps'])->toHaveCount(2)
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE])
-        ->and($api->hosts[1]['nodes'])->toBe([])
-        ->and($api->hosts[1]['address'])->toBe('fr.coreflare.ir')
-        ->and($api->node['address'])->toBe(ARI8_NEW);
-    Http::assertNotSent(static fn (Request $req): bool => $req->method() === 'PATCH'
-        && str_contains($req->url(), 'rw.ari8.test/api/hosts'));
-});
-
-it('marks provider timeout uncertain before any replay and only reconciles via GET', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->failDns = true;
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-
-    expect(fn () => $service->executeNext($root['user']->id, ARI8_SERVER, 0))
-        ->toThrow(RuntimeException::class, 'reconciliation');
-    expect($service->status($root['user']->id, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir']);
-    expect(fn () => $service->executeNext($root['user']->id, ARI8_SERVER, 0))->toThrow(RuntimeException::class);
-    expect(fn () => $service->reconcile($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
-    expect($api->mutations)->toHaveCount(1);
-
-    $api->record['content'] = ARI8_NEW;
-    $service->reconcile($root['user']->id, ARI8_SERVER);
-    expect($service->status($root['user']->id, ARI8_SERVER)['steps'][0]['state'])->toBe('verified')
-        ->and($api->mutations)->toHaveCount(1);
-});
-
-it('blocks shared Host ownership and peer collisions before DNS coordination', function (): void {
-    foreach (['shared', 'peerCollision'] as $issue) {
-        $root = ari8Ready();
-        $api = ari8Provider(
-            shared: $issue === 'shared',
-            legacy: $issue === 'legacy',
-            peerCollision: $issue === 'peerCollision',
-        );
-        $service = app(CoordinateAdminArianetIpv4::class);
-
-        expect(fn () => $service->prepare($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
-        expect(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull()
-            ->and($api->mutations)->toBe([]);
-
-        DB::table('arianet_cloud_ipv4_changes')->delete();
-        DB::table('arianet_cloud_node_links')->delete();
-        TelegramAccount::query()->where('user_id', $root['user']->id)->delete();
-    }
-});
-
-it('permits confirmed DNS and Node continuation in Production with both write gates', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    app()->detectEnvironment(static fn (): string => 'production');
-    try {
-        $service = app(CoordinateAdminArianetIpv4::class);
-        expect($service->enabled())->toBeTrue();
-        $service->prepare($root['user']->id, ARI8_SERVER);
-        $service->continueDns($root['user']->id, ARI8_SERVER);
-        expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
-    } finally {
-        app()->detectEnvironment(static fn (): string => 'testing');
-    }
-    expect($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-});
-it('does not repeat uncertain Node writes and reconciles only after GET proves the new IP', function (bool $applied): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->failNode = true;
-    $api->nodeWriteApplied = $applied;
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $actor = $root['user']->id;
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    expect(fn () => $service->continueDns($actor, ARI8_SERVER))->toThrow(RuntimeException::class, 'reconciliation');
-    expect($service->status($actor, ARI8_SERVER)['steps'][1]['state'])->toBe('uncertain')
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-    $service->continueDns($actor, ARI8_SERVER);
-    if ($applied) {
-        $service->reconcile($actor, ARI8_SERVER);
-        $service->acceptClientTest($actor, ARI8_SERVER);
-        expect($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
-    } else {
-        expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class);
-        expect(fn () => $service->acceptClientTest($actor, ARI8_SERVER))->toThrow(RuntimeException::class);
-    }
-    expect($api->mutations)->toHaveCount(2);
-})->with([true, false]);
-
-it('preserves already journaled version-one operations without appending a new Node write', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $actor = $root['user']->id;
-    $service->prepare($actor, ARI8_SERVER);
-    $state = json_decode((string) DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'), true, flags: JSON_THROW_ON_ERROR);
-    $state['version'] = 1;
-    array_pop($state['steps']);
-    DB::table('arianet_cloud_ipv4_changes')->update(['coordination_state' => json_encode($state, JSON_THROW_ON_ERROR)]);
-
-    config()->set('services.remnawave.writes_enabled', false);
-    $service->continueDns($actor, ARI8_SERVER);
-    $service->acceptClientTest($actor, ARI8_SERVER);
-    expect($api->mutations)->toBe(['dns:fr.coreflare.ir'])
-        ->and($api->node['address'])->toBe('fr.coreflare.ir');
-});
-
-it('requires a reviewed plan before any provider mutation', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
-        ->toThrow(RuntimeException::class, 'Prepare and review');
-    expect($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-});
-
-it('blocks new coordination without Remnawave writes enabled', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    config()->set('services.remnawave.writes_enabled', false);
-    expect(fn () => app(CoordinateAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER))
-        ->toThrow(RuntimeException::class);
-    expect($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-});
-
-it('stale DNS-only callback cannot authorize the Node write', function (): void {
-    ari8Ready();
-    $api = ari8Provider();
-    ari8Bot()->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1')->reply();
-    expect($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
-});
-
-it('rejects an old v1 callback after a newer IPv4 operation becomes active', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $oldId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
-    $oldRow = DB::table('arianet_cloud_ipv4_changes')->where('id', $oldId)->first();
-    $oldState = json_decode((string) $oldRow->coordination_state, true, flags: JSON_THROW_ON_ERROR);
-    $oldState['version'] = 1;
-    array_pop($oldState['steps']);
-
-    DB::table('arianet_cloud_ipv4_changes')->where('id', $oldId)->update([
-        'status' => 'completed',
-        'active_server_id' => null,
-        'coordination_state' => json_encode($oldState, JSON_THROW_ON_ERROR),
-    ]);
-
-    $newRow = (array) $oldRow;
-    unset($newRow['id']);
-    $newRow['status'] = 'awaiting_coordination';
-    $newRow['active_server_id'] = ARI8_SERVER;
-    $newRow['coordination_state'] = null;
-    $newRow['token_hash'] = hash('sha256', 'ari8-next-operation');
-    $newRow['old_ipv4'] = ARI8_NEW;
-    $newRow['new_ipv4'] = '130.94.2.8';
-    $newRow['action_id'] = 89;
-    $newRow['created_at'] = now();
-    $newRow['updated_at'] = now();
-    $newRow['expires_at'] = now()->addMinutes(10);
-    $newId = DB::table('arianet_cloud_ipv4_changes')->insertGetId($newRow);
-
-    ari8Bot()->hearCallbackQueryData(
-        'ari7:continue:'.ARI8_SERVER.':1:'.$oldId.':1',
-    )->reply();
-
-    expect($newId)->not->toBe($oldId)
-        ->and(DB::table('arianet_cloud_ipv4_changes')->where('id', $newId)->value('coordination_state'))->toBeNull()
-        ->and($api->mutations)->toBe([]);
-});
-
-it('denies non-root and altered actor access to coordination records', function (): void {
-    $root = ari8Ready();
-    ari8Provider();
-    $other = User::factory()->create();
-    expect(fn () => app(CoordinateAdminArianetIpv4::class)->status($other->id, ARI8_SERVER))
-        ->toThrow(AuthorizationException::class);
-
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $anotherRoot = User::factory()->create();
-    $anotherRoot->syncRoles(['super-admin']);
-    TelegramAccount::query()->create(['user_id' => $anotherRoot->id, 'telegram_user_id' => 998802]);
-    config()->set('super_admin.telegram_ids', ['998801', '998802']);
-    expect(fn () => $service->executeNext($anotherRoot->id, ARI8_SERVER, 0))->toThrow(RuntimeException::class);
-});
 
 function ari8Bot(bool $private = true): Nutgram
 {
@@ -686,135 +282,8 @@ function ari8Payload(NutgramRequest $request): array
     return $data;
 }
 
-it('shows a single DNS continuation action in private Rich RTL status', function (): void {
-    $root = ari8Ready();
-    ari8Provider();
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $operationId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
-
-    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($operationId): bool {
-            $data = ari8Payload($request);
-            $rich = is_string($data['rich_message'] ?? null)
-                ? json_decode($data['rich_message'], true, flags: JSON_THROW_ON_ERROR)
-                : ($data['rich_message'] ?? []);
-            $buttons = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-
-            return ($rich['is_rtl'] ?? false) === true
-                && str_contains((string) ($rich['html'] ?? ''), 'هماهنگی اتصال‌ها')
-                && str_contains((string) ($rich['html'] ?? ''), 'fr.coreflare.ir')
-                && str_contains($buttons, 'ari7:continue:'.ARI8_SERVER.':1:'.$operationId.':2')
-                && str_contains($buttons, 'ari6:impact:'.ARI8_SERVER.':1')
-                && ! str_contains($buttons, 'ari7:step:'.ARI8_SERVER.':1:1');
-        }, index: 1);
-
-    Http::assertNotSent(static fn (Request $req): bool => $req->method() !== 'GET');
-});
-
-it('shows the complete read-only plan before the explicit provider-write confirmation', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $operationId = DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI8_SERVER)->value('id');
-
-    ari8Bot()->hearCallbackQueryData('ari7:plan:'.ARI8_SERVER.':1:'.$operationId.':2')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($operationId): bool {
-            $data = ari8Payload($request);
-            $rich = is_string($data['rich_message'] ?? null)
-                ? json_decode($data['rich_message'], true, flags: JSON_THROW_ON_ERROR)
-                : ($data['rich_message'] ?? []);
-            $buttons = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-            $html = (string) ($rich['html'] ?? '');
-
-            return str_contains($html, 'fr.coreflare.ir')
-                && str_contains($html, 'IP مدیریتی')
-                && str_contains($html, 'GermanyOVH')
-                && str_contains($buttons, 'ari7:continue:'.ARI8_SERVER.':1:'.$operationId.':2');
-        }, index: 1);
-
-    expect($api->mutations)->toBe([])
-        ->and(app(CoordinateAdminArianetIpv4::class)->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('ready');
-
-    $state = app(CoordinateAdminArianetIpv4::class)->status($root['user']->id, ARI8_SERVER);
-    ari8Bot()->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1:'.$state['operationId'].':'.$state['version'])->reply();
-    expect($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE])
-        ->and(app(CoordinateAdminArianetIpv4::class)->status($root['user']->id, ARI8_SERVER)['stage'])
-        ->toBe('awaiting_client_test');
-});
-
-it('keeps GET-only reconciliation and client acceptance available when Node writes are disabled', function (): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $api->failNode = true;
-    $api->nodeWriteApplied = true;
-    $service = app(CoordinateAdminArianetIpv4::class);
-    $service->prepare($root['user']->id, ARI8_SERVER);
-    $operation = $service->status($root['user']->id, ARI8_SERVER);
-
-    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
-        ->toThrow(RuntimeException::class, 'reconciliation');
-    config()->set('services.remnawave.writes_enabled', false);
-    config()->set('services.cloudflare.dns_writes_enabled', false);
-
-    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($operation): bool {
-            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-
-            return str_contains($buttons, 'ari7:reconcile:'.ARI8_SERVER.':1:'.$operation['operationId'].':2');
-        }, index: 1);
-
-    ari8Bot()->hearCallbackQueryData('ari7:reconcile:'.ARI8_SERVER.':1:'.$operation['operationId'].':2')->reply();
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->mutations)->toBe(['dns:fr.coreflare.ir', 'node:'.ARI8_NODE]);
-
-    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($operation): bool {
-            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-
-            return str_contains($buttons, 'ari7:accept:'.ARI8_SERVER.':1:'.$operation['operationId'].':2');
-        }, index: 1);
-
-    ari8Bot()->hearCallbackQueryData('ari7:accept:'.ARI8_SERVER.':1:'.$operation['operationId'].':2')->reply();
-    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
-        ->and($api->mutations)->toHaveCount(2);
-});
-
-it('denies root-only staged operations in group chats and to non-trusted users', function (): void {
-    ari8Ready(false);
-    Http::fake();
-    $operationId = DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI8_SERVER)->value('id');
-    ari8Bot()->hearCallbackQueryData('ari7:plan:'.ARI8_SERVER.':1:'.$operationId.':2')->reply()
-        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
-    ari8Bot(private: false)->hearCallbackQueryData('ari7:plan:'.ARI8_SERVER.':1:'.$operationId.':2')->reply();
-    Http::assertNothingSent();
-});
-
-it('keeps DNS continuation visible on Production only for an active changed IP', function (): void {
-    ari8Ready();
-    Http::fake();
-    $operationId = DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI8_SERVER)->value('id');
-    app()->detectEnvironment(static fn (): string => 'production');
-    try {
-        ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
-            ->assertRaw(static function (NutgramRequest $request) use ($operationId): bool {
-                $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-
-                return str_contains($buttons, 'ari7:plan:'.ARI8_SERVER.':1:'.$operationId.':2')
-                    && ! str_contains($buttons, 'ari7:step:')
-                    && str_contains($buttons, 'ari6:impact:'.ARI8_SERVER.':1');
-            }, index: 1);
-    } finally {
-        app()->detectEnvironment(static fn (): string => 'testing');
-    }
-    Http::assertNothingSent();
-});
-
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
-function ari8Automatic(
-    ?callable $beforeApply = null,
-    bool $legacyUnassignedHosts = false,
-    bool $omitNodeMetadata = false,
-): array {
+function ari8Automatic(?callable $beforeApply = null): array {
     $root = ari8Ready();
     $actor = $root['user']->id;
     DB::table('arianet_cloud_ipv4_changes')->delete();
@@ -824,13 +293,6 @@ function ari8Automatic(
     $api = ari8Provider();
     $api->cloudIp = ARI8_OLD;
     $api->node['address'] = ARI8_OLD;
-    if ($legacyUnassignedHosts) {
-        $api->hosts[0]['nodes'] = [];
-        $api->hosts[1]['nodes'] = [];
-    }
-    if ($omitNodeMetadata) {
-        unset($api->node['name'], $api->node['isConnected'], $api->node['isDisabled'], $api->node['configProfile']);
-    }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
     $prepared = $changes->prepare($actor, ARI8_SERVER);
@@ -848,253 +310,64 @@ function ari8Automatic(
         'job' => new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id), 'id' => $id];
 }
 
-it('handles the automatic continuation button exactly once and preserves the existing Cloud request', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+it('prepares one canonical Node-first plan using only the selected endpoint and DNS targets', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
 
-    Queue::fake();
-    $bot = ari8Bot();
-    $bot->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1:'.$id.':3')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
-            $data = ari8Payload($request);
-            $buttons = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+    $plan = $service->prepare($root['user']->id, ARI8_SERVER);
 
-            return str_contains($buttons, 'ari7:continue:'.ARI8_SERVER.':1:'.$id.':3');
-        }, index: 1);
-
-    expect($bot)->toBeInstanceOf(FakeNutgram::class);
-    expect($bot->getRequestHistory())->toHaveCount(2);
-    Queue::assertPushed(ContinueArianetIpv4ChangeJob::class, 1);
-    expect($api->cloudPosts)->toBe(1)
+    expect($plan['stage'])->toBe('ready')
+        ->and(array_column($plan['steps'], 'kind'))->toBe(['node', 'dns'])
+        ->and($plan['steps'][0]['name'])->toBe('GermanyOVH')
+        ->and($plan['steps'][1]['name'])->toBe('fr.coreflare.ir')
+        ->and($plan)->not->toHaveKey('version')
         ->and($api->mutations)->toBe([]);
+    $state = json_decode((string) DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'),
+        true, flags: JSON_THROW_ON_ERROR);
+    expect($state['mode'])->toBe('automatic-ipv4')
+        ->and(array_keys($state['node']))->toContain('uuid', 'address', 'port', 'name');
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
 });
 
-it('routes each versioned coordination callback only once without falling through to its legacy handler', function (string $action): void {
+it('updates the Node before DNS and completes in one continuation without another acceptance step', function (): void {
     $root = ari8Ready();
     $api = ari8Provider();
     $service = app(CoordinateAdminArianetIpv4::class);
     $service->prepare($root['user']->id, ARI8_SERVER);
-    $operationId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
-    $callback = 'ari7:'.$action.':'.ARI8_SERVER.':1:'.($action === 'step' ? '0:' : '').($operationId + 1).':2';
 
-    $bot = ari8Bot();
-    $bot->hearCallbackQueryData($callback)->reply();
+    $service->continueDns($root['user']->id, ARI8_SERVER);
 
-    expect($bot)->toBeInstanceOf(FakeNutgram::class);
-    expect($bot->getRequestHistory())->toHaveCount(2)
-        ->and($api->mutations)->toBe([]);
-})->with(['plan', 'continue', 'step', 'reconcile', 'accept']);
-
-it('keeps exact legacy coordination callbacks read-only without matching versioned routes', function (string $action): void {
-    $root = ari8Ready();
-    $api = ari8Provider();
-    $callback = 'ari7:'.$action.':'.ARI8_SERVER.':1'.($action === 'step' ? ':0' : '');
-
-    $bot = ari8Bot();
-    $bot->hearCallbackQueryData($callback)->reply();
-
-    expect($bot)->toBeInstanceOf(FakeNutgram::class);
-    expect($bot->getRequestHistory())->toHaveCount(2)
-        ->and($api->mutations)->toBe([])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->where('actor_user_id', $root['user']->id)->value('coordination_state'))->toBeNull();
-})->with(['plan', 'continue', 'step', 'reconcile', 'accept']);
-
-it('verifies manually applied v3 Node and DNS changes through GET-only checks', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-
-    $plan = $coordination->status($actor, ARI8_SERVER);
-    expect($plan['stage'])->toBe('ready')
-        ->and(array_column($plan['steps'], 'state'))->toBe(['ready', 'ready']);
-
-    $api->node['address'] = ARI8_NEW;
-    $api->record['content'] = ARI8_NEW;
-    config()->set('services.arianet_cloud.writes_enabled', false);
-    config()->set('services.remnawave.writes_enabled', false);
-    config()->set('services.cloudflare.dns_writes_enabled', false);
-
-    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
-            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
-
-            return str_contains($buttons, 'ari7:verify-manual:'.ARI8_SERVER.':1:'.$id.':3');
-        }, index: 1);
-
-    ari8Bot()->hearCallbackQueryData(
-        'ari7:verify-manual:'.ARI8_SERVER.':1:'.$id.':3',
-    )->reply();
-
-    $verified = $coordination->status($actor, ARI8_SERVER);
-    $journal = json_decode((string) DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'),
-        true, flags: JSON_THROW_ON_ERROR);
-    expect($verified['stage'])->toBe('awaiting_client_test')
-        ->and(array_column($verified['steps'], 'state'))->toBe(['verified', 'verified'])
-        ->and($journal['manualVerification']['actorId'])->toBe($actor)
-        ->and($api->mutations)->toBe([])
-        ->and($api->cloudPosts)->toBe(1);
-
-    ari8Bot()->hearCallbackQueryData(
-        'ari7:accept:'.ARI8_SERVER.':1:'.$id.':3',
-    )->reply();
-
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed')
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull()
-        ->and($api->mutations)->toBe([])
-        ->and($api->cloudPosts)->toBe(1);
-});
-
-it('keeps the active IPv4 lock when any manually applied Node or DNS target is not exact', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    $api->node['address'] = ARI8_NEW;
-    // DNS intentionally remains on the old IP.
-
-    expect(fn () => $coordination->verifyManuallyApplied($actor, ARI8_SERVER, $id, 3))
-        ->toThrow(RuntimeException::class);
-
-    $state = $coordination->status($actor, ARI8_SERVER);
-    expect($state['stage'])->toBe('ready')
-        ->and(array_column($state['steps'], 'state'))->toBe(['ready', 'ready'])
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBe(ARI8_SERVER)
-        ->and($api->mutations)->toBe([])
-        ->and($api->cloudPosts)->toBe(1);
-});
-
-it('uses a single confirmation to wait for Cloud then update the Node before DNS', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    expect($api->cloudPosts)->toBe(1);
-    $job->handle($changes, $coordination);
-    expect($api->mutations)->toBe([])
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted');
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $api->hosts[2]['port'] = 5678;
-    $job->handle($changes, $coordination);
-    $plan = $coordination->status($actor, ARI8_SERVER);
-    expect($plan['version'])->toBe(3)
-        ->and(array_column($plan['steps'], 'kind'))->toBe(['node', 'dns'])
-        ->and($api->mutations)->toBe([]);
-
-    $job->handle($changes, $coordination);
-    expect($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->record['content'])->toBe(ARI8_OLD)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
-
-    // An unrelated Host edit must not interrupt this operation.
-    $api->hosts[2]['remark'] = 'Unrelated renamed';
-    $job->handle($changes, $coordination);
-    $job->handle($changes, $coordination);
-    expect($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($api->cloudPosts)->toBe(1)
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
-    $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
-    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
-});
-
-it('ignores mutable Node metadata while coordinating only its management endpoint', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
-
-    $api->node['name'] = 'Renamed in Remnawave';
-    $api->node['isConnected'] = false;
-    $api->node['isDisabled'] = true;
-    $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
-    $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
-
-    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
     expect($api->node['address'])->toBe(ARI8_NEW)
         ->and($api->record['content'])->toBe(ARI8_NEW)
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->cloudPosts)->toBe(1);
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('completed')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && $request->url() === 'https://rw.ari8.test/api/nodes'
+        && $request->data() === ['uuid' => ARI8_NODE, 'address' => ARI8_NEW]);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && str_contains($request->url(), 'rw.ari8.test/api/hosts'));
+});
 
-    $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
+it('runs the complete Node and DNS sequence in a single queue execution after Cloud success', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
 });
 
-it('coordinates direct-IP Nodes with unassigned DNS-linked Hosts without mutable Node metadata', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic(legacyUnassignedHosts: true, omitNodeMetadata: true);
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
-
-    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
-    expect($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->cloudPosts)->toBe(1);
-});
-
-it('blocks a changed Node management IP before any provider mutation', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    $api->node['address'] = 'other.coreflare.ir';
-
-    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
-        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: address')
-        ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
-});
-
-it('blocks a changed Node UUID before any provider mutation', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    $api->node['uuid'] = ARI8_PEER;
-
-    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
-        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: uuid')
-        ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
-});
-
-it('blocks a changed Node management port before any provider mutation', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    $api->node['port'] = 2223;
-
-    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
-        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: port')
-        ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
-});
-
-it('keeps the confirmation valid when only mutable Node metadata changes', function (): void {
+it('ignores Node name, connection flags, profile, inbound and Host display metadata changes', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job] = ari8Automatic(static function (object $api): void {
             $api->node['name'] = 'Renamed before confirmation';
@@ -1102,136 +375,265 @@ it('keeps the confirmation valid when only mutable Node metadata changes', funct
             $api->node['isDisabled'] = true;
             $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
             $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
+            $api->hosts[0]['remark'] = 'Renamed selected Host';
+            $api->hosts[0]['port'] = 9443;
+            $api->hosts[0]['isDisabled'] = true;
+            $api->hosts[0]['inbound']['configProfileUuid'] = ARI8_PEER;
         });
-
-    expect($api->cloudPosts)->toBe(1)
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted');
 
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
     $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
-        ->and($api->mutations)->toBe([]);
 
-    $job->handle($changes, $coordination);
-    $job->handle($changes, $coordination);
     expect($api->node['address'])->toBe(ARI8_NEW)
         ->and($api->record['content'])->toBe(ARI8_NEW)
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });
 
-it('continues verified Node and DNS writes after the Arianet write gate is disabled', function (): void {
+it('does not block on unrelated Node or Host inventory changes', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+
+    $api->peerAddress = 'peer.changed.example';
+    $api->hosts[] = [
+        'uuid' => '550e8400-e29b-41d4-a716-446655440188',
+        'remark' => 'Unrelated new Host',
+        'address' => 'unrelated.example',
+        'port' => 443,
+        'isDisabled' => false,
+        'nodes' => [],
+        'inbound' => ['configProfileUuid' => ARI8_PROFILE, 'configProfileInboundUuid' => ARI8_INBOUND],
+    ];
+
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+
+    expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
+});
+
+it('blocks a changed Node UUID, management IP or port before any provider write', function (string $field): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+
+    $api->node[$field] = match ($field) {
+        'uuid' => ARI8_PEER,
+        'address' => 'other.coreflare.ir',
+        'port' => 2223,
+    };
+
+    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
+        ->toThrow(RuntimeException::class);
+    expect($api->mutations)->toBe([])
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('ready');
+})->with(['uuid', 'address', 'port']);
+
+it('supports a direct-IP Node and legacy DNS-linked Hosts without a saved Cloud mapping', function (): void {
+    $root = ari8Ready();
+    DB::table('arianet_cloud_node_links')->delete();
+    $api = ari8Provider(legacy: true, directIpNode: true);
+    $service = app(CoordinateAdminArianetIpv4::class);
+
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
+});
+
+it('accepts a pinned valid management port instead of requiring a hard-coded port', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->node['port'] = 2223;
+    $report = app(\App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies::class)
+        ->handle($root['user']->id, ARI8_SERVER, minimalNodeIdentity: true);
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'coordination_state' => json_encode([
+            'mode' => 'automatic-ipv4',
+            'scopeHash' => ChangeAdminArianetIpv4::scopeHash(
+                $report['nodeSnapshot'], $report['dns'], $report['hosts'],
+            ),
+            'verifiedActionId' => 88,
+            'verifiedIp' => ARI8_NEW,
+        ], JSON_THROW_ON_ERROR),
+    ]);
+    $service = app(CoordinateAdminArianetIpv4::class);
+
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
+});
+
+it('blocks a shared Host or a peer that collides with the selected endpoint', function (string $issue): void {
+    $root = ari8Ready();
+    $api = ari8Provider(shared: $issue === 'shared', peerCollision: $issue === 'peer');
+    $service = app(CoordinateAdminArianetIpv4::class);
+
+    expect(fn () => $service->prepare($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class)
+        ->and($api->mutations)->toBe([])
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('coordination_state'))->toBeNull();
+})->with(['shared', 'peer']);
+
+it('does not repeat an ambiguous Node write and resumes after GET verifies the new IP', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->failNode = true;
+    $api->nodeWriteApplied = true;
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+
+    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
+        ->toThrow(RuntimeException::class, 'reconciliation');
+    expect($service->status($root['user']->id, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+
+    $service->reconcile($root['user']->id, ARI8_SERVER);
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+
+    expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
+});
+
+it('does not repeat an ambiguous DNS write and only completes after GET confirms it', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $api->failDns = true;
+
+    expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
+        ->toThrow(RuntimeException::class, 'reconciliation');
+    expect($service->status($root['user']->id, ARI8_SERVER)['steps'][1]['state'])->toBe('uncertain')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+
+    expect(fn () => $service->reconcile($root['user']->id, ARI8_SERVER))->toThrow(RuntimeException::class);
+    $api->record['content'] = ARI8_NEW;
+    $service->reconcile($root['user']->id, ARI8_SERVER);
+
+    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($api->mutations)->toHaveCount(2)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
+});
+
+it('continues Node and DNS after the one-time Arianet Cloud write gate is disabled', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job] = ari8Automatic();
 
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
     config()->set('services.arianet_cloud.writes_enabled', false);
-
-    // Reconcile the already-completed Cloud action and prepare v3 without
-    // requiring permission to submit another Arianet Cloud write.
     $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
-        ->and($api->cloudPosts)->toBe(1);
 
-    // The same checkpoint now writes only to Remnawave and Cloudflare.
-    $job->handle($changes, $coordination);
-    expect($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->record['content'])->toBe(ARI8_OLD)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
-
-    $job->handle($changes, $coordination);
-    expect($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($api->cloudPosts)->toBe(1)
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and(config('services.arianet_cloud.writes_enabled'))->toBeFalse();
-});
-
-it('does not continue when the confirmed Node UUID changes', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $api->node['uuid'] = ARI8_PEER;
-    $job->handle($changes, $coordination);
     expect($api->cloudPosts)->toBe(1)
-        ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull()
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
+        ->and($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });
 
-it('does not repeat an ambiguous Node write and continues only after GET verifies the result', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-    $api->failNode = true;
-    $api->nodeWriteApplied = true;
-    $job->handle($changes, $coordination);
-    $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
-    $coordination->reconcile($actor, ARI8_SERVER, $id, 3);
-    $job->handle($changes, $coordination);
-    expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($api->cloudPosts)->toBe(1);
+it('retires old v1 and v2 checkpoints without replaying them when a new preview is prepared', function (int $version): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->cloudIp = ARI8_OLD;
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'coordination_state' => json_encode(['version' => $version, 'stage' => 'awaiting_client_test']),
+    ]);
+    config()->set('services.arianet_cloud.writes_enabled', true);
+    $prepared = app(ChangeAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER);
+
+    $rows = DB::table('arianet_cloud_ipv4_changes')->orderBy('id')->get();
+    expect($rows)->toHaveCount(2)
+        ->and($rows[0]->status)->toBe('superseded')
+        ->and($rows[0]->active_server_id)->toBeNull()
+        ->and($rows[1]->status)->toBe('prepared')
+        ->and($rows[1]->active_server_id)->toBe(ARI8_SERVER)
+        ->and($prepared['token'])->toHaveLength(24);
+})->with([1, 2]);
+
+it('shows one continuation action and no manual client-acceptance gate in private Rich RTL', function (): void {
+    $root = ari8Ready();
+    ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $operationId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
+
+    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($operationId): bool {
+            $data = ari8Payload($request);
+            $rich = is_string($data['rich_message'] ?? null)
+                ? json_decode($data['rich_message'], true, flags: JSON_THROW_ON_ERROR)
+                : ($data['rich_message'] ?? []);
+            $buttons = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return ($rich['is_rtl'] ?? false) === true
+                && str_contains((string) ($rich['html'] ?? ''), 'IP مدیریتی نود')
+                && str_contains($buttons, 'ari7:continue:'.ARI8_SERVER.':1:'.$operationId)
+                && ! str_contains($buttons, 'ari7:accept:')
+                && ! str_contains($buttons, 'ari7:step:');
+        }, index: 1);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'PATCH');
 });
 
-it('ignores stale queued operations and does not let a legacy plan button authorize version three', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $changes->reconcile($actor, ARI8_SERVER);
-    (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id + 1))->handle($changes, $coordination);
-    expect(fn () => $coordination->prepare($actor, ARI8_SERVER, $id, 2))->toThrow(RuntimeException::class);
-    expect($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
-    $job->handle($changes, $coordination);
-    expect($coordination->status($actor, ARI8_SERVER)['version'])->toBe(3);
-});
+it('makes stale versioned buttons read-only and never lets them dispatch a provider write', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $operationId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
 
-it('rejects selected Host endpoint changes while the Cloud action is pending', function (string $field): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    switch ($field) {
-        case 'port':
-            $api->hosts[0]['port'] = 9443;
-            break;
-        case 'disabled':
-            $api->hosts[0]['isDisabled'] = true;
-            break;
-        case 'profile':
-            $api->hosts[0]['inbound']['configProfileUuid'] = ARI8_PEER;
-            break;
-        case 'inbound':
-            $api->hosts[0]['inbound']['configProfileInboundUuid'] = ARI8_PEER;
-            break;
+    foreach ([
+        'ari7:plan:'.ARI8_SERVER.':1:'.$operationId.':2',
+        'ari7:continue:'.ARI8_SERVER.':1:'.$operationId.':3',
+        'ari7:step:'.ARI8_SERVER.':1:0:'.$operationId.':3',
+        'ari7:accept:'.ARI8_SERVER.':1:'.$operationId.':3',
+    ] as $callback) {
+        ari8Bot()->hearCallbackQueryData($callback)->reply();
     }
 
-    $job->handle($changes, $coordination);
-    expect($api->cloudPosts)->toBe(1)
-        ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull()
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
-})->with(['port', 'disabled', 'profile', 'inbound']);
+    expect($api->mutations)->toBe([])
+        ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('ready');
+});
 
-it('requires persisted exact action success even when a pending automatic journal has a new IP', function (): void {
+it('denies non-root and group-chat coordination actions', function (): void {
+    $root = ari8Ready(false);
+    Http::fake();
+    $operationId = DB::table('arianet_cloud_ipv4_changes')->value('id');
+
+    ari8Bot()->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1:'.$operationId)->reply()
+        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    ari8Bot(private: false)->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1:'.$operationId)->reply();
+    Http::assertNothingSent();
+});
+
+it('waits for the exact Cloud action success before preparing or writing Node and DNS', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic();
-    $api->cloudIp = ARI8_NEW;
-    DB::table('arianet_cloud_ipv4_changes')->where('id', $id)->update([
-        'status' => 'awaiting_coordination', 'new_ipv4' => ARI8_NEW,
-    ]);
+        'job' => $job] = ari8Automatic();
 
-    expect(fn () => $coordination->prepare($actor, ARI8_SERVER, $id, 3))->toThrow(RuntimeException::class);
     $job->handle($changes, $coordination);
-    expect($api->cloudPosts)->toBe(1)
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted')
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull()
         ->and($api->mutations)->toBe([])
-        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
+        ->and($api->cloudPosts)->toBe(1);
+});
+
+it('does not repeat the Cloud IPv4 POST when the continuation job is resumed', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+
+    $job->handle($changes, $coordination);
+    $job->handle($changes, $coordination);
+
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });

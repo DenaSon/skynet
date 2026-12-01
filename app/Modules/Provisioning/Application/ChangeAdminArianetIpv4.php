@@ -54,6 +54,7 @@ final readonly class ChangeAdminArianetIpv4
     {
         $this->access->handle($actorId);
         $this->assertEnabled(true);
+        $this->retireLegacyCoordination($serverId);
         $preview = $this->verifiedPreview($actorId, $serverId);
         $token = bin2hex(random_bytes(12));
 
@@ -80,7 +81,7 @@ final readonly class ChangeAdminArianetIpv4
                     'free_left' => $preview['freeLeft'],
                     'snapshot_hash' => self::fingerprint($preview),
                     'coordination_state' => $preview['standalone'] ? self::STANDALONE
-                        : json_encode(['mode' => 'automatic-ipv4-v3', 'scopeHash' => self::scopeHash(
+                        : json_encode(['mode' => 'automatic-ipv4', 'scopeHash' => self::scopeHash(
                             $preview['nodeIdentity'], $preview['dnsTargets'], $preview['affectedHosts'],
                         )], JSON_THROW_ON_ERROR),
                     'status' => 'prepared',
@@ -479,23 +480,57 @@ final readonly class ChangeAdminArianetIpv4
     private static function fingerprint(array $preview): string
     {
         $snapshot = [
-            $preview['standalone'] ? 'standalone-ipv4-v1' : 'node-ipv4-v3',
+            $preview['standalone'] ? 'standalone-ipv4' : 'node-ipv4',
             $preview['serverId'], $preview['ipv4'], $preview['status'],
             $preview['changeAllowed'], $preview['pending'], $preview['freeLeft'],
             $preview['changeUsed'], $preview['feeRials'], $preview['nodeUuid'],
             $preview['nodeState'], $preview['dns'],
-            $preview['dnsTargets'] ?? [], $preview['affectedHosts'] ?? [],
-            self::nodeEndpointIdentity($preview['nodeIdentity'] ?? []),
+            self::scopeHash(
+                $preview['nodeIdentity'] ?? [],
+                $preview['dnsTargets'] ?? [],
+                $preview['affectedHosts'] ?? [],
+            ),
         ];
 
         return hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
     }
 
-    private const STANDALONE = '{"mode":"standalone-ipv4-v1"}';
+    private const STANDALONE = '{"mode":"standalone-ipv4"}';
 
     public static function isStandalone(?string $state): bool
     {
-        return $state !== null && json_decode($state, true) === ['mode' => 'standalone-ipv4-v1'];
+        return $state !== null && in_array(json_decode($state, true), [
+            ['mode' => 'standalone-ipv4'],
+            ['mode' => 'standalone-ipv4-v1'],
+        ], true);
+    }
+
+    /** Old v1/v2 plans are retired, never resumed or replayed. */
+    private static function isLegacyCoordination(?string $state): bool
+    {
+        if ($state === null) {
+            return false;
+        }
+        $decoded = json_decode($state, true);
+
+        return is_array($decoded) && in_array($decoded['version'] ?? null, [1, 2], true);
+    }
+
+    /** Release only unsupported, pre-automatic coordination checkpoints. */
+    private function retireLegacyCoordination(int $serverId): void
+    {
+        DB::transaction(function () use ($serverId): void {
+            $active = DB::table(self::TABLE)->where('active_server_id', $serverId)->lockForUpdate()->first();
+            if ($active !== null && $active->status === 'awaiting_coordination'
+                && self::isLegacyCoordination($active->coordination_state)) {
+                DB::table(self::TABLE)->where('id', $active->id)
+                    ->where('active_server_id', $serverId)->update([
+                        'status' => 'superseded',
+                        'active_server_id' => null,
+                        'updated_at' => now(),
+                    ]);
+            }
+        });
     }
 
     /** @param array<string,mixed> $node
@@ -504,7 +539,16 @@ final readonly class ChangeAdminArianetIpv4
      */
     public static function scopeHash(array $node, array $dns, array $hosts): string
     {
-        return hash('sha256', json_encode([self::nodeEndpointIdentity($node), $dns, $hosts], JSON_THROW_ON_ERROR));
+        $dnsScope = array_map(static fn (array $entry): array => array_intersect_key($entry, array_flip([
+            'recordId', 'hostname', 'ipv4', 'proxied', 'matched',
+        ])), $dns);
+        $hostScope = array_map(static fn (array $host): array => array_intersect_key($host, array_flip([
+            'uuid', 'address', 'nodes', 'type', 'shared', 'unverified', 'domainMatched',
+        ])), $hosts);
+
+        return hash('sha256', json_encode([
+            self::nodeEndpointIdentity($node), $dnsScope, $hostScope,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /** @param array<string,mixed> $node
@@ -519,13 +563,14 @@ final readonly class ChangeAdminArianetIpv4
     public static function pendingAutomatic(?string $json): ?array
     {
         $state = $json === null ? null : json_decode($json, true);
-        if (! is_array($state) || ($state['mode'] ?? null) !== 'automatic-ipv4-v3'
-            || ! is_string($state['scopeHash'] ?? null)) {
+        if (! is_array($state) || ! in_array($state['mode'] ?? null, [
+            'automatic-ipv4', 'automatic-ipv4-v3',
+        ], true) || ! is_string($state['scopeHash'] ?? null)) {
             return null;
         }
 
         return [
-            'mode' => $state['mode'],
+            'mode' => 'automatic-ipv4',
             'scopeHash' => $state['scopeHash'],
             'verifiedActionId' => is_int($state['verifiedActionId'] ?? null) ? $state['verifiedActionId'] : null,
             'verifiedIp' => is_string($state['verifiedIp'] ?? null) ? $state['verifiedIp'] : null,
@@ -536,7 +581,9 @@ final readonly class ChangeAdminArianetIpv4
     {
         $state = $json === null ? null : json_decode($json, true);
 
-        return self::pendingAutomatic($json) !== null || (is_array($state) && ($state['version'] ?? null) === 3);
+        return self::pendingAutomatic($json) !== null || (is_array($state)
+            && (in_array($state['mode'] ?? null, ['automatic-ipv4', 'automatic-ipv4-v3'], true)
+                || ($state['version'] ?? null) === 3));
     }
 
     private function updateStatus(int $id, string $status, ?int $actionId = null): void

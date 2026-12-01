@@ -15,7 +15,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
-/** Resume the already approved operation; never submit another Cloud change. */
+/** Resume the already approved IPv4 operation; never submit another Cloud change. */
 final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
@@ -43,6 +43,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
             if ($row === null || $row['id'] !== $this->operationId || ! $row['owner'] || ! $row['automatic']) {
                 return;
             }
+
             if ($row['status'] === 'accepted') {
                 $row = $changes->reconcile($this->actorId, $this->serverId, $this->operationId);
                 if ($row['status'] === 'accepted') {
@@ -51,36 +52,37 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                     return;
                 }
             }
+
             if ($row['status'] !== 'awaiting_coordination') {
                 return;
             }
-            $state = $coordination->status($this->actorId, $this->serverId);
-            if ($state === null) {
-                $coordination->prepare($this->actorId, $this->serverId, $this->operationId, 3);
-                $this->release(2);
 
+            $state = $coordination->status($this->actorId, $this->serverId);
+            $preparedNow = $state === null;
+            if ($preparedNow) {
+                $state = $coordination->prepare($this->actorId, $this->serverId, $this->operationId);
+            }
+            if ($state['stage'] === 'completed') {
                 return;
             }
-            if ($state['operationId'] !== $this->operationId || $state['version'] !== 3 || ! $state['owner']) {
-                return;
-            }
-            $index = $state['next'];
-            if ($index === null || $state['steps'][$index]['state'] !== 'ready') {
-                // An uncertain write is never replayed; the operator can
-                // verify its outcome using the existing GET-only recovery.
-                return;
-            }
-            $coordination->executeNext($this->actorId, $this->serverId, $index, $this->operationId, 3);
-            $this->release(2);
+
+            // prepare() just completed the full dependency audit. Do not
+            // repeat it before the first write in this same queue execution.
+            // A resumed operation performs one fresh scoped audit.
+            $coordination->continueDns(
+                $this->actorId,
+                $this->serverId,
+                $this->operationId,
+                preflightAlreadyVerified: $preparedNow,
+            );
         } catch (Throwable $exception) {
-            // Keep the durable checkpoint. Log only safe diagnostic metadata;
-            // provider messages and response bodies may contain sensitive data.
             $state = null;
             try {
                 $state = $coordination->status($this->actorId, $this->serverId);
             } catch (Throwable) {
-                // The original failure remains the primary diagnostic.
+                // Keep the original exception as the primary diagnostic.
             }
+
             $next = is_array($state) ? ($state['next'] ?? null) : null;
             $stepKind = null;
             if (is_array($state) && is_int($next) && is_array($state['steps'] ?? null)) {
@@ -94,41 +96,21 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                 'exception' => $exception::class,
                 'stage' => is_array($state) ? ($state['stage'] ?? 'unknown') : 'unavailable',
                 'step_kind' => $stepKind,
-                'identity_fields' => self::identityFields($exception),
             ]);
         }
     }
 
-    /** @return list<string> */
-    private static function identityFields(Throwable $exception): array
-    {
-        $prefix = 'Node identity changed during coordination: ';
-        if (! str_starts_with($exception->getMessage(), $prefix)) {
-            return [];
-        }
-
-        $fields = explode(',', substr($exception->getMessage(), strlen($prefix)));
-
-        return array_values(array_filter(
-            $fields,
-            static fn (string $field): bool => preg_match('/\\A[a-zA-Z][a-zA-Z0-9_]*\\z/D', $field) === 1,
-        ));
-    }
-
     private static function reasonCode(Throwable $exception): string
     {
-        if (str_starts_with($exception->getMessage(), 'Node identity changed during coordination:')) {
-            return 'node_identity_changed';
-        }
-
         return match ($exception->getMessage()) {
             'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
             'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
             'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
-            'Node identity changed during coordination.' => 'node_identity_changed',
+            'Selected Node management endpoint changed.',
+            'Selected Node management endpoint changed before update.' => 'node_endpoint_changed',
             'Node address update has not been verified.' => 'node_address_unverified',
             'DNS update has not been verified.' => 'dns_record_unverified',
-            'Provider outcome requires manual GET reconciliation; do not repeat.' => 'provider_outcome_uncertain',
+            'Provider outcome requires GET reconciliation; do not repeat.' => 'provider_outcome_uncertain',
             default => 'unclassified_failure',
         };
     }

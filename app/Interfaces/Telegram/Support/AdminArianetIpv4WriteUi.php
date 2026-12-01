@@ -174,7 +174,7 @@ final readonly class AdminArianetIpv4WriteUi
         }
         if ($row['status'] === 'accepted' && $row['automatic'] && $row['owner']) {
             $buttons->addRow(InlineKeyboardButton::make('🔄 ادامه تعویض IP',
-                callback_data: 'ari7:plan:'.$id.':'.$page.':'.$row['id'].':3'));
+                callback_data: 'ari7:continue:'.$id.':'.$page.':'.$row['id']'));
         }
         if (in_array($row['status'], ['reserved', 'uncertain', 'needs_review', 'accepted'], true)) {
             $buttons->addRow(InlineKeyboardButton::make('بررسی دستی نتیجه',
@@ -209,8 +209,7 @@ final readonly class AdminArianetIpv4WriteUi
             ."\nهزینه مبنا: ".TelegramUi::tomanPersian($row['feeRials']).' تومان';
         $footer = $row['standalone']
             ? 'تنها IP سرور تغییر می‌کند؛ دسترسی واقعی به سرور جداگانه بررسی می‌شود.'
-            : 'مراحل هماهنگی اتصال‌ها در بخش مربوط به همین عملیات نمایش داده می‌شود؛ '
-            .'اتصال واقعی کاربران جداگانه تست می‌شود.';
+            : 'IP نود و رکوردهای DNS در همین عملیات هماهنگ و پس از تأیید خودکار تکمیل می‌شوند.';
         $rich = '<h2>📋 وضعیت تعویض IPv4</h2><table bordered striped compact>'.$rows.'</table>'
             .'<footer>'.TelegramUi::escape($footer).'</footer>';
         $this->render($bot, $simple."\n\n".TelegramUi::escape($footer), $buttons, $rich);
