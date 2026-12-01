@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Interfaces\Telegram\Notifications\PaymentNotificationOutbox;
+use App\Support\CriticalOperationLog;
 use DateTimeImmutable;
 use DateTimeZone;
-use App\Support\CriticalOperationLog;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
