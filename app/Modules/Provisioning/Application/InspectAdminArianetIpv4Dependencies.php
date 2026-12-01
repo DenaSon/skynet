@@ -145,7 +145,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
             ? $this->nodes->managementEndpointSnapshot($actorId, $uuid)
             : $this->nodes->replacementSnapshot($actorId, $uuid);
         if ($minimalNodeIdentity && $node['uuid'] !== strtolower($uuid)) {
-            throw new RuntimeException('Selected Node UUID changed during dependency inspection.');
+            throw new RuntimeException('Node identity changed during coordination: uuid');
         }
         $allNodes = $this->nodes->replacementAddresses($actorId);
         $allHosts = $this->hosts->replacementInventory($actorId);
