@@ -69,8 +69,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         ?array $preview = null,
         ?string $previewMatchIp = null,
         bool $minimalNodeIdentity = false,
-    ): array
-    {
+    ): array {
         $this->access->handle($actorId);
         if ($serverId < 1) {
             throw new RuntimeException('Invalid Cloud server identity.');
