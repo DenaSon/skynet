@@ -462,7 +462,7 @@ Artisan::command('sales:trials:inspect {id? : Trial claim ID; defaults to the la
     ], JSON_THROW_ON_ERROR));
     try {
         $live = app(ReadFreeTrial::class)
-            ->status((int) $trial->user_id, (int) $trial->telegram_user_id);
+            ->monitorStatus((int) $trial->user_id, (int) $trial->telegram_user_id);
         $this->line(json_encode([
             'provider_read' => 'ok', 'provider_status' => $live->providerStatus,
             'remaining_bytes' => $live->remainingBytes, 'remaining_seconds' => $live->remainingSeconds,

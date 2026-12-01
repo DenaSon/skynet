@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Trial\Application;
 
 use App\Modules\Identity\Application\AssertTrialMember;
+use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\RemnawaveSubscriptionLifecycle;
 use DateTimeImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
+use UnexpectedValueException;
 
 /** Fresh owner checks before/after GET; credentials never appear in status DTOs. */
 final readonly class ReadFreeTrial
@@ -31,15 +35,21 @@ final readonly class ReadFreeTrial
         return $this->read($userId, $telegramId, false);
     }
 
+    /** Existing trial lifecycle only; role changes must not block expiry or warnings. */
+    public function monitorStatus(int $userId, int $telegramId): FreeTrialStatus
+    {
+        return $this->read($userId, $telegramId, false, monitoring: true);
+    }
+
     public function connection(int $userId, int $telegramId): string
     {
         return $this->read($userId, $telegramId, true);
     }
 
     /** @return ($credentials is true ? string : FreeTrialStatus) */
-    private function read(int $userId, int $telegramId, bool $credentials): string|FreeTrialStatus
+    private function read(int $userId, int $telegramId, bool $credentials, bool $monitoring = false): string|FreeTrialStatus
     {
-        $this->identity->handle($userId, $telegramId);
+        $this->assertReadAccess($userId, $telegramId, $monitoring);
         $binding = $this->binding($userId, $telegramId);
         try {
             $remote = $this->lifecycle->subscription((string) $binding->reference);
@@ -65,17 +75,51 @@ final readonly class ReadFreeTrial
                 || parse_url($remote->subscriptionUrl, PHP_URL_PASS) !== null)) {
                 throw new RuntimeException('Trial credentials unavailable.');
             }
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // No response body, URL, provider key or exception chain leaves this action.
+            if ($monitoring) {
+                if ($exception instanceof ConnectionException) {
+                    throw new RuntimeException('Trial provider connection failed.');
+                }
+                if ($exception instanceof RequestException) {
+                    throw new RuntimeException('Trial provider request failed.', $exception->response->status());
+                }
+                if ($exception instanceof UnexpectedValueException || in_array($exception->getMessage(), [
+                    'Invalid trial expiry.',
+                    'Trial provider tuple changed.',
+                    'Remote user is not owned by this SkyNetwork reference.',
+                    'Subscription is not active or linked.',
+                ], true)) {
+                    throw new RuntimeException('Trial provider verification failed.');
+                }
+            }
+
             throw new RuntimeException('Trial status is unavailable.');
         }
-        $this->identity->handle($userId, $telegramId);
+        $this->assertReadAccess($userId, $telegramId, $monitoring);
         $fresh = $this->binding($userId, $telegramId);
         if ($fresh != $binding) {
-            throw new AuthorizationException;
+            throw new AuthorizationException('Trial binding verification failed.');
         }
 
         return $credentials ? $remote->subscriptionUrl : $status;
+    }
+
+    private function assertReadAccess(int $userId, int $telegramId, bool $monitoring): void
+    {
+        if (! $monitoring) {
+            $this->identity->handle($userId, $telegramId);
+
+            return;
+        }
+
+        // Monitoring verifies ownership, not admission eligibility. Never use
+        // this path for a new reservation or for returning connection secrets.
+        $owner = User::query()->find($userId);
+        if ($owner === null || ! $owner->is_active || $telegramId < 1
+            || ! $owner->telegramAccount()->where('telegram_user_id', $telegramId)->exists()) {
+            throw new AuthorizationException('Trial owner verification failed.');
+        }
     }
 
     private function binding(int $userId, int $telegramId): object
@@ -88,7 +132,7 @@ final readonly class ReadFreeTrial
             ->select('trial.id', 'trial.state', 'trial.expires_at', 'trial.internal_squad_uuid',
                 'trial.provisioning_subscription_id', 'sub.reference', 'sub.remote_user_id')->first();
         if ($row === null || $row->reference !== ProvisionFreeTrial::reference((int) $row->id)) {
-            throw new AuthorizationException;
+            throw new AuthorizationException('Trial binding verification failed.');
         }
 
         return $row;
