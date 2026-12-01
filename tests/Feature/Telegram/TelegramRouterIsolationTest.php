@@ -397,14 +397,15 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     // ARI-04C: private readiness and supervised replacement handoff.
     $expected['ADMIN'][] = 'callback:ari8:ready:{id}:{page}';
     $expected['ADMIN'][] = 'callback:ari8:r:{id}:{uuid}';
-    // ARI-03C2: Admin-only staged coordination, one step per confirmation.
+    // ARI-03: one automatic Node/DNS flow; stale versioned callbacks are read-only.
     foreach ([
         'status:{id}:{page}',
+        'continue:{id}:{page}:{operationId}', 'reconcile:{id}:{page}:{operationId}',
         'plan:{id}:{page}:{operationId}:{version}', 'plan:{id}:{page}',
         'prepare:{id}:{page}',
         'continue:{id}:{page}:{operationId}:{version}', 'continue:{id}:{page}',
-        'step:{id}:{page}:{index}:{operationId}:{version}', 'step:{id}:{page}:{index}',
         'reconcile:{id}:{page}:{operationId}:{version}', 'reconcile:{id}:{page}',
+        'step:{id}:{page}:{index}:{operationId}:{version}', 'step:{id}:{page}:{index}',
         'verify-manual:{id}:{page}:{operationId}:{version}',
         'accept:{id}:{page}:{operationId}:{version}', 'accept:{id}:{page}',
     ] as $name) {
@@ -470,8 +471,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(422)
-        ->and(count(array_unique($legacy)))->toBe(422);
+        ->and(count($legacy))->toBe(424)
+        ->and(count(array_unique($legacy)))->toBe(424);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

@@ -135,7 +135,7 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * Return only Node UUIDs and management addresses for v3 peer-IP collision checks.
+     * Return Node UUIDs and management addresses for peer-IP collision checks.
      * Peer names, status, ports and configuration do not participate in this inventory.
      *
      * @return list<array{uuid:string,address:string}>
@@ -215,7 +215,7 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * Read a v3 endpoint with an optional display-only name.
+     * Read a management endpoint with an optional display-only name.
      *
      * @return array{uuid:string,address:string,port:int,name:string}
      */
@@ -238,7 +238,7 @@ final readonly class ManageAdminNodes
      * Set the selected Node's management IPv4 after its caller verifies the
      * replacement target and DNS ownership.
      *
-     * ARI-03 v3 may opt into the minimal UUID/address/port identity. Existing
+     * ARI-03 uses the minimal UUID/address/port identity. Existing
      * address-only replacement workflows keep their full snapshot validation.
      *
      * @param  array{uuid:string,name?:string,address:string,port:int,connected?:bool,disabled?:bool,profileUuid?:string,inboundUuids?:list<string>}  $expected
