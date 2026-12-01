@@ -126,7 +126,8 @@ final readonly class CoordinateAdminArianetIpv4
             }
 
             $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
-            if ($node['address'] !== $report['nodeAddress'] || $node['port'] !== 2222) {
+            if ($node['uuid'] !== strtolower($identity['nodeUuid'])
+                || $node['address'] !== $report['nodeAddress'] || $node['port'] !== 2222) {
                 throw new RuntimeException('Node management endpoint changed after dependency review.');
             }
             $this->nodes->validateManagementIpv4($actorId, $new);
