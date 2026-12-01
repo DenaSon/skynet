@@ -9,7 +9,6 @@ use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -541,12 +540,14 @@ it('continues Node and DNS after the one-time Arianet Cloud write gate is disabl
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });
 
-it('retires old v1 and v2 checkpoints without replaying them when a new preview is prepared', function (int $version): void {
+it('retires old v1 and v2 checkpoints without replaying them when a new preview is prepared', function (?int $version): void {
     $root = ari8Ready();
     $api = ari8Provider();
     $api->cloudIp = ARI8_OLD;
     DB::table('arianet_cloud_ipv4_changes')->update([
-        'coordination_state' => json_encode(['version' => $version, 'stage' => 'awaiting_client_test']),
+        'coordination_state' => $version === null
+            ? null
+            : json_encode(['version' => $version, 'stage' => 'awaiting_client_test']),
     ]);
     config()->set('services.arianet_cloud.writes_enabled', true);
     $prepared = app(ChangeAdminArianetIpv4::class)->prepare($root['user']->id, ARI8_SERVER);
@@ -558,7 +559,7 @@ it('retires old v1 and v2 checkpoints without replaying them when a new preview 
         ->and($rows[1]->status)->toBe('prepared')
         ->and($rows[1]->active_server_id)->toBe(ARI8_SERVER)
         ->and($prepared['token'])->toHaveLength(24);
-})->with([1, 2]);
+})->with([1, 2, null]);
 
 it('shows one continuation action and no manual client-acceptance gate in private Rich RTL', function (): void {
     $root = ari8Ready();

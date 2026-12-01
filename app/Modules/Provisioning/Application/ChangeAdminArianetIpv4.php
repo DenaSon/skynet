@@ -509,7 +509,9 @@ final readonly class ChangeAdminArianetIpv4
     private static function isLegacyCoordination(?string $state): bool
     {
         if ($state === null) {
-            return false;
+            // A v2 operation could be awaiting coordination before its plan
+            // was ever written. New operations always have an explicit mode.
+            return true;
         }
         $decoded = json_decode($state, true);
 
