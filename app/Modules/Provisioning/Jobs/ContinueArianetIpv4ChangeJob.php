@@ -101,7 +101,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
     private static function reasonCode(Throwable $exception): string
     {
         return match ($exception->getMessage()) {
-            'Cloud DNS/Node coordination writes are disabled in this environment.' => 'coordination_write_gate_disabled',
+            'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
             'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
             'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
             'Node identity changed during coordination.' => 'node_identity_changed',
