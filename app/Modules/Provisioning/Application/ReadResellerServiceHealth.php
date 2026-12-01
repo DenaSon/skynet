@@ -55,6 +55,11 @@ final readonly class ReadResellerServiceHealth
         $labels = $this->labels->forOrders($buyerId, array_map(
             static fn (SubscriptionSummary $item): int => $item->orderId, $page->items,
         ));
+        $activeOrderIds = array_values(array_map(
+            static fn (SubscriptionSummary $item): int => $item->orderId,
+            array_filter($page->items, static fn (SubscriptionSummary $item): bool => $item->status === 'active'),
+        ));
+        $usages = $this->usage->forHealthPage($viewer, $activeOrderIds);
         $rows = [];
         $active = $expired = $attention = $unknown = $expiringSoon = 0;
 
@@ -62,11 +67,10 @@ final readonly class ReadResellerServiceHealth
             $status = '⚪ نامشخص';
             $action = '';
             $remainingSeconds = null;
-            if ($item->status === 'active') {
+            if (isset($usages[$item->orderId])) {
                 try {
-                    // Existing owner-verified GET rechecks identity after reading RW.
-                    // Never emit the remote credential, username or raw provider body.
-                    $live = $this->usage->handle($viewer, $item->orderId);
+                    // The bounded read returns only verified, credential-free usage.
+                    $live = $usages[$item->orderId];
                     $secondsToExpiry = (new DateTimeImmutable($live->expireAt))->getTimestamp() - time();
                     $remainingBytes = max(0, $live->limitBytes - $live->usedBytes);
 

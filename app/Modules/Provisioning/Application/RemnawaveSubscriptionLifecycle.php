@@ -271,6 +271,56 @@ final class RemnawaveSubscriptionLifecycle
     }
 
     /**
+     * Read a bounded set of previously owner-verified local references.
+     * Recheck the local mapping and verify the same provider identity marker
+     * as subscription(). The caller must reauthorize before returning data.
+     *
+     * @param  list<string>  $references
+     * @return array<string, RemnawaveUserSnapshot>
+     */
+    public function subscriptions(array $references): array
+    {
+        if (count($references) > 6) {
+            throw new InvalidArgumentException('Too many subscriptions.');
+        }
+
+        if ($references === []) {
+            return [];
+        }
+
+        $valid = [];
+        foreach ($references as $reference) {
+            try {
+                self::assertReference($reference);
+                $valid[] = $reference;
+            } catch (InvalidArgumentException) {
+                // An invalid local reference cannot be queried.
+            }
+        }
+
+        $rows = DB::table('provisioning_subscriptions')->whereIn('reference', $valid)
+            ->where('state', 'active')->whereNotNull('remote_user_id')
+            ->get(['reference', 'remote_user_id']);
+        $ids = [];
+        foreach ($rows as $row) {
+            if (is_numeric($row->remote_user_id) && (int) $row->remote_user_id > 0) {
+                $ids[(string) $row->reference] = (int) $row->remote_user_id;
+            }
+        }
+
+        $remoteUsers = $this->api()->byIds(array_values(array_unique($ids)));
+        $results = [];
+        foreach ($ids as $reference => $id) {
+            $remote = $remoteUsers[$id] ?? null;
+            if ($remote !== null && self::matchesIdentity($reference, $remote->username, $remote->description)) {
+                $results[$reference] = $remote;
+            }
+        }
+
+        return $results;
+    }
+
+    /**
      * Read-only reconciliation after an uncertain CREATE. Never reissues POST.
      * Requires the remote username AND ownership marker to match.
      */

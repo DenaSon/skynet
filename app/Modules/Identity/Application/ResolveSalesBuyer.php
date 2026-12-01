@@ -20,6 +20,11 @@ final class ResolveSalesBuyer
             && ! app(AdminCapabilityAccess::class)->isOperator($user);
     }
 
+    /**
+     * Read current role and active status from the database, never memoized.
+     *
+     * @phpstan-impure
+     */
     public function isReseller(int $userId): bool
     {
         $user = User::query()->find($userId);

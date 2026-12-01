@@ -15,6 +15,15 @@ final readonly class GetSubscriptionUsage
 {
     public function __construct(private ActiveSubscriptionAccess $access) {}
 
+    /**
+     * @param  list<int>  $orderIds
+     * @return array<int, SubscriptionUsage>
+     */
+    public function forHealthPage(SubscriptionViewer $viewer, array $orderIds): array
+    {
+        return $this->access->usagePage($viewer, $orderIds);
+    }
+
     public function handle(SubscriptionViewer $viewer, int $orderId): SubscriptionUsage
     {
         return $this->access->read(
