@@ -16,7 +16,6 @@ final readonly class ListResellerBuilders
 {
     public function __construct(
         private ResolveSalesBuyer $buyers,
-        private ListVisiblePlans $plans,
         private CalculatePlanQuote $quotes,
     ) {}
 
@@ -36,23 +35,9 @@ final readonly class ListResellerBuilders
         }
 
         try {
-            $plan = $this->plans->find($buyerId, $planId);
-            $this->assertAvailable($buyerId, $plan);
-
-            return $plan;
+            return $this->quotes->forPreview($buyerId, $planId, 'builder')['plan'];
         } catch (ValidationException) {
             throw ValidationException::withMessages(['plan' => 'Builder not available to this reseller.']);
         }
-    }
-
-    private function assertAvailable(int $buyerId, PlanSummary $plan): void
-    {
-        if ($plan->mode !== 'builder' || $plan->audience !== 'reseller') {
-            throw ValidationException::withMessages(['plan' => 'Builder not available to this reseller.']);
-        }
-
-        // The published formula must clear its minimum selling floor
-        // for at least the maximum legal configuration.
-        $this->quotes->handle($buyerId, $plan->id, $plan->maxDays, $plan->maxGb);
     }
 }
