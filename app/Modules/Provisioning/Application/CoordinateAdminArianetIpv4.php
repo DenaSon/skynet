@@ -150,7 +150,9 @@ final readonly class CoordinateAdminArianetIpv4
                 $this->nodes->validateRegistrationIdentity($actorId, (string) ($node['name'] ?? ''), $new);
             }
             $inventory = $this->hosts->replacementInventory($actorId);
-            $peers = $this->nodes->replacementAddresses($actorId);
+            $peers = $version === 3
+                ? $this->nodes->managementEndpoints($actorId)
+                : $this->nodes->replacementAddresses($actorId);
             $nodeChanged = $version === 3
                 ? self::nodeIdentity($node) !== self::nodeIdentity($report['nodeSnapshot'])
                 : self::legacyNodeIdentity($node) !== self::legacyNodeIdentity($report['nodeSnapshot']);
@@ -550,7 +552,7 @@ final readonly class CoordinateAdminArianetIpv4
                 $state['steps'],
                 static fn (array $step): bool => $step['kind'] === 'dns',
             ), 'name'));
-            foreach ($this->nodes->replacementAddresses($actorId) as $peer) {
+            foreach ($this->nodes->managementEndpoints($actorId) as $peer) {
                 if ($peer['uuid'] === $state['node']['uuid']) {
                     continue;
                 }
