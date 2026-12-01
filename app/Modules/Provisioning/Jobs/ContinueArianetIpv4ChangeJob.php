@@ -40,10 +40,12 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
     {
         try {
             $row = $changes->status($this->actorId, $this->serverId);
-            if ($row === null || $row['id'] !== $this->operationId || ! $row['owner'] || ! $row['automatic']) {
+            if ($row === null || $row['id'] !== $this->operationId || ! $row['owner']) {
                 return;
             }
 
+            // Even a legacy accepted Cloud action must be reconciled by GET.
+            // Only automatic checkpoints may continue into Node/DNS writes.
             if ($row['status'] === 'accepted') {
                 $row = $changes->reconcile($this->actorId, $this->serverId, $this->operationId);
                 if ($row['status'] === 'accepted') {
@@ -53,7 +55,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                 }
             }
 
-            if ($row['status'] !== 'awaiting_coordination') {
+            if ($row['status'] !== 'awaiting_coordination' || ! $row['automatic']) {
                 return;
             }
 

@@ -640,3 +640,28 @@ it('does not repeat the Cloud IPv4 POST when the continuation job is resumed', f
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });
+
+it('GET-reconciles a legacy accepted Cloud action but never resumes its old Node/DNS plan', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'status' => 'accepted',
+        'coordination_state' => null,
+    ]);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $operationId = (int) DB::table('arianet_cloud_ipv4_changes')->value('id');
+
+    (new ContinueArianetIpv4ChangeJob($root['user']->id, ARI8_SERVER, $operationId))
+        ->handle($changes, $coordination);
+
+    $row = $changes->status($root['user']->id, ARI8_SERVER);
+    expect($row['status'])->toBe('awaiting_coordination')
+        ->and($row['automatic'])->toBeFalse()
+        ->and($row['active'])->toBeTrue()
+        ->and($api->mutations)->toBe([])
+        ->and($api->cloudPosts)->toBe(0);
+});
+
