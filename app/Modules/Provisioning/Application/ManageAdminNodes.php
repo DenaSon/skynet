@@ -49,10 +49,10 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * ARI-03: read-only endpoint inventory for Cloud-to-Node matching.
-     * Mutable Node labels and status fields are intentionally not required.
+     * ARI-02B: validated read-only Node identities and management addresses
+     * for Cloud-to-Node matching. No DNS inference and no Remnawave writes.
      *
-     * @return list<array{uuid:string,address:string,port:int}>
+     * @return list<array{uuid:string,name:string,address:string,connected:bool,disabled:bool}>
      */
     public function cloudLinkCandidates(int $actorId): array
     {
@@ -62,28 +62,45 @@ final readonly class ManageAdminNodes
             throw new UnexpectedValueException('Node inventory exceeds the bounded Cloud link view.');
         }
 
-        return array_map(static fn (array $node): array => self::managementEndpointFromNode($node), $nodes);
+        $result = [];
+        foreach ($nodes as $node) {
+            $result[] = $this->cloudLinkIdentity($node);
+        }
+
+        return $result;
     }
 
     /**
-     * Read the selected endpoint and an optional display label. Name and
-     * connection status do not participate in Node identity or eligibility.
-     *
-     * @return array{uuid:string,name:string,address:string,port:int}
+     * @return array{uuid:string,name:string,address:string,connected:bool,disabled:bool}
      */
     public function cloudLinkNode(int $actorId, string $uuid): array
     {
         $this->access->handle($actorId);
-        $uuid = self::uuid($uuid);
-        $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
-        $endpoint = self::managementEndpointFromNode($node);
-        if ($endpoint['uuid'] !== $uuid) {
+        $node = (new RemnawaveNodesApi($this->factory->make()))->one(self::uuid($uuid));
+        $identity = $this->cloudLinkIdentity($node);
+        if ($identity['uuid'] !== strtolower($uuid)) {
             throw new UnexpectedValueException('Cloud link Node identity mismatch.');
         }
 
-        $name = $node['name'] ?? null;
+        return $identity;
+    }
 
-        return $endpoint + ['name' => is_string($name) && self::label($name, 80) ? $name : 'Node'];
+    /**
+     * @param  array<string,mixed>  $node
+     * @return array{uuid:string,name:string,address:string,connected:bool,disabled:bool}
+     */
+    private function cloudLinkIdentity(array $node): array
+    {
+        $safe = $this->safeNode($node);
+        $address = $node['address'] ?? null;
+        if (! is_string($address) || trim($address) === '' || trim($address) !== $address
+            || strlen($address) > 253
+            || (filter_var($address, FILTER_VALIDATE_IP) === false
+                && filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)) {
+            throw new UnexpectedValueException('Invalid Cloud link Node address.');
+        }
+
+        return $safe + ['address' => $address];
     }
 
     /**
