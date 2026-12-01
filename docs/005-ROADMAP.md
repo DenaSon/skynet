@@ -1,3 +1,9 @@
+## Reseller performance — approved scope (2026-12-01)
+
+Operator-approved revised sequence: PERF-01 wallet/home; PERF-02 customer search/list; PERF-03 redundant identity reads; PERF-04 Redis/navigation acknowledgment; PERF-05 catalog/builder; PERF-06 bounded read-only provider requests; PERF-07 renewal duplication; PERF-08 sales report queries. No separate measurement phase, new monitoring, dependency, persistent balance/price cache, new locks, schema changes or direct Mini App/Livewire changes. Shared Application improvements may benefit both interfaces. Keep existing financial locking, idempotency, ownership, authorization and fresh checks at mutation/network boundaries. One independently tested PR per phase; skip unnecessary changes.
+
+PERF-01: read-only ledger aggregation in one query; balance-only reads in Sales Home/account and checkout; existing wallets are looked up without an insert, missing wallets retain safe initialization. Full wallet history remains unchanged, write/locked balance paths retain their existing locking and wallet creation semantics. Regression coverage for fresh balance, access denial, history, existing-wallet lookup and real settlement debit; CI and production acceptance remain separate.
+
 ## WIDGET-01A — private Admin Node monitoring widget (2026-12-01)
 
 Operator-approved pilot after Nutgram 4.53.4 / Laravel integration 1.8.0 (PR #673). Add an optional private Super Admin snapshot using the existing ReadAdminNodeMetrics action and Admin-only callback; preserve the current rich/native monitoring and every action. Protected, non-shared widget; five visible nodes, actual global and per-node online counts, cached TCP status and receipt time; no public state, widget queries, webhook changes, migrations, new dependencies or provider writes. Unavailable data is not zero. Source CI and real Telegram client acceptance remain separate; WIDGET-01B (in-widget refresh) requires successful real rendering and separate approval.

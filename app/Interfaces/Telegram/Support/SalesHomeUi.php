@@ -110,7 +110,7 @@ final readonly class SalesHomeUi
         if ($hasWallet) {
             try {
                 $walletLine = "\n💰 اعتبار من: <b>"
-                    .TelegramUi::toman($this->wallets->handle($actor->userId)->balanceRials).' تومان</b>';
+                    .TelegramUi::toman($this->wallets->balanceRials($actor->userId)).' تومان</b>';
             } catch (Throwable) {
                 $walletLine = "\n💰 اعتبار من: فعلاً در دسترس نیست";
             }
@@ -544,7 +544,7 @@ final readonly class SalesHomeUi
         if (in_array('member', $actor->roles, true) || in_array('reseller', $actor->roles, true)) {
             $label = 'اعتبار من';
             try {
-                $balance = "\n💼 {$label}: <b>".TelegramUi::toman($this->wallets->handle($actor->userId)->balanceRials).' تومان</b>';
+                $balance = "\n💼 {$label}: <b>".TelegramUi::toman($this->wallets->balanceRials($actor->userId)).' تومان</b>';
                 $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_WALLET, callback_data: 'sales:wallet'));
             } catch (Throwable) {
                 $balance = "\n💼 {$label}: فعلاً در دسترس نیست";

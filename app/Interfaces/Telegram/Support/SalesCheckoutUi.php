@@ -441,7 +441,7 @@ final readonly class SalesCheckoutUi
             return null;
         }
         try {
-            return $this->wallets->handle($buyer)->balanceRials;
+            return $this->wallets->balanceRials($buyer);
         } catch (AuthorizationException) {
             return null;
         }
