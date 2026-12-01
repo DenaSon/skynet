@@ -177,7 +177,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         } catch (Throwable) {
             $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
         }
-        if (self::hasLegacyNodeSnapshot($node) && ($node['disabled'] ?? false) === true) {
+        if (self::hasLegacyNodeSnapshot($node) && $node['disabled'] === true) {
             $issues[] = 'نود مرتبط غیرفعال است.';
         }
         if ($node['port'] !== 2222) {
