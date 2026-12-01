@@ -1,3 +1,7 @@
+## Admin system logs — 2026-12-01
+
+Trusted Super Admin only, private Admin Bot Control Panel → «گزارش‌های سیستم». Read the configured single Laravel log from the last 512 KiB, at most 200 complete records, newest first (five per page), severity filters, refresh, detail and sanitized recent-log document. Never send raw structured context or stack arguments; omit sensitive messages and redact URL/token patterns. Unknown free-text secrets cannot be guaranteed detectable; keep secrets out of application logging. No raw file, database, queue, dependency, log configuration or business-action changes. Rich RTL primary with native HTML fallback. Source CI and actual Telegram/Production log access remain separate acceptance gates.
+
 ## Admin bank-review amount shortcuts (2026-11-30)
 
 On the existing private Admin Bot receipt-review amount step, keep free-text Toman entry and add fixed shortcuts. Purchase receipts show **125,000**, **275,000**, **65,000**, **175,000** and **525,000 toman**, in that order; wallet top-up receipts show **1,000,000** then **750,000 toman**. Button captions contain only the amount. A selection is accepted only from the active matching Admin review stage and is passed through the same amount parsing and exact order/top-up comparison as manual text. Mismatches remain blocked and retain the shortcuts for correction. No automatic approval, price/checkout change, ledger write or change to the existing final reference and one-use approval is introduced.

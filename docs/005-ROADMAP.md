@@ -1,3 +1,7 @@
+## Admin system logs — 2026-12-01
+
+Trusted Super Admin only, private Admin Bot Control Panel → «گزارش‌های سیستم». Read the configured single Laravel log from the last 512 KiB, at most 200 complete records, newest first (five per page), severity filters, refresh, detail and sanitized recent-log document. Never send raw structured context or stack arguments; omit sensitive messages and redact URL/token patterns. Unknown free-text secrets cannot be guaranteed detectable; keep secrets out of application logging. No raw file, database, queue, dependency, log configuration or business-action changes. Rich RTL primary with native HTML fallback. Source CI and actual Telegram/Production log access remain separate acceptance gates.
+
 ## Reseller performance — approved scope (2026-12-01)
 
 Operator-approved revised sequence: PERF-01 wallet/home; PERF-02 customer search/list; PERF-03 redundant identity reads; PERF-04 Redis/navigation acknowledgment; PERF-05 catalog/builder; PERF-06 bounded read-only provider requests; PERF-07 renewal duplication; PERF-08 sales report queries. No separate measurement phase, new monitoring, dependency, persistent balance/price cache, new locks, schema changes or direct Mini App/Livewire changes. Shared Application improvements may benefit both interfaces. Keep existing financial locking, idempotency, ownership, authorization and fresh checks at mutation/network boundaries. One independently tested PR per phase; skip unnecessary changes.
