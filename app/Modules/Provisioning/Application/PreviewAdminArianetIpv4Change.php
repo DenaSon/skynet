@@ -69,7 +69,7 @@ final readonly class PreviewAdminArianetIpv4Change
         $link = $this->links->linked($actorId, $serverId);
         $nodesAvailable = true;
         try {
-            $candidates = $this->nodes->cloudLinkCandidates($actorId);
+            $candidates = $this->nodes->managementEndpoints($actorId);
         } catch (Throwable) {
             $candidates = [];
             $nodesAvailable = false;
@@ -153,7 +153,7 @@ final readonly class PreviewAdminArianetIpv4Change
         if ($selected !== null) {
             $nodeUuid = $selected['node']['uuid'];
             try {
-                $node = $this->nodes->cloudLinkNode($actorId, $nodeUuid);
+                $node = $this->nodes->managementEndpointNode($actorId, $nodeUuid);
                 if ($selected['source'] === 'direct_ip') {
                     $nodeState = 'ip_match';
                 } elseif ($selected['source'] === 'cloudflare_dns') {
