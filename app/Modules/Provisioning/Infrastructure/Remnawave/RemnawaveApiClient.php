@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Infrastructure\Remnawave;
 
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Version-pinned, transport-only Remnawave HTTP client.
@@ -150,6 +152,61 @@ final readonly class RemnawaveApiClient
 
         $response = $request->send($operation['method'], rtrim($this->baseUrl, '/').$path, $options);
 
+        return $this->successfulBody($response);
+    }
+
+    /**
+     * Only the mapped numeric-user GET is pooled. No general-purpose batch
+     * transport, retries, arbitrary URLs or provider writes.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array<mixed>|string|null>
+     */
+    public function getUsersByIds(array $ids): array
+    {
+        if (count($ids) > 6) {
+            throw new InvalidArgumentException('Too many Remnawave user reads.');
+        }
+        foreach ($ids as $id) {
+            if ($id < 1) {
+                throw new InvalidArgumentException('Remnawave numeric user ID must be positive.');
+            }
+        }
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $path = RemnawaveOperationCatalog::OPERATIONS['UsersController_getUserById']['path'];
+        $responses = Http::pool(function (Pool $pool) use ($ids, $path): void {
+            foreach (array_unique($ids) as $id) {
+                $pool->as((string) $id)->acceptJson()->withToken($this->apiToken)
+                    ->timeout($this->timeoutSeconds)->connectTimeout(min(5, $this->timeoutSeconds))
+                    ->withOptions(['allow_redirects' => false])
+                    ->get(rtrim($this->baseUrl, '/').str_replace('{userId}', (string) $id, $path));
+            }
+        }, concurrency: 3);
+
+        $results = [];
+        foreach ($ids as $id) {
+            $response = $responses[$id] ?? null;
+            if (! $response instanceof Response) {
+                continue;
+            }
+
+            try {
+                $results[$id] = $this->successfulBody($response);
+            } catch (Throwable) {
+                // A failed individual GET is absent, never a successful snapshot.
+            }
+        }
+
+        return $results;
+    }
+
+    /** @return array<mixed>|string|null */
+    private function successfulBody(Response $response): array|string|null
+    {
         // Do not forward bearer tokens to a redirect target.
         if ($response->redirect()) {
             throw new RuntimeException('Unexpected Remnawave API redirect.');

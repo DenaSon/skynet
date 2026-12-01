@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Infrastructure\Remnawave;
 
 use InvalidArgumentException;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -24,6 +25,27 @@ final readonly class RemnawaveUsersApi
     public function byId(int $id): RemnawaveUserSnapshot
     {
         return $this->user('UsersController_getUserById', ['userId' => self::id($id)]);
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array<int, RemnawaveUserSnapshot>
+     */
+    public function byIds(array $ids): array
+    {
+        $users = [];
+        foreach ($this->client->getUsersByIds($ids) as $id => $body) {
+            try {
+                $user = RemnawaveUserSnapshot::fromResponse($this->responseObject($body));
+                if ($user->id === $id) {
+                    $users[$id] = $user;
+                }
+            } catch (Throwable) {
+                // Malformed individual responses are unknown.
+            }
+        }
+
+        return $users;
     }
 
     public function byUsername(string $username): RemnawaveUserSnapshot
@@ -222,8 +244,15 @@ final readonly class RemnawaveUsersApi
      */
     private function object(string $operation, array $path = [], array $query = [], ?array $body = null): array
     {
-        $data = $this->client->call($operation, pathParameters: $path, query: $query, body: $body);
+        return $this->responseObject($this->client->call($operation, pathParameters: $path, query: $query, body: $body));
+    }
 
+    /**
+     * @param  array<mixed>|string|null  $data
+     * @return array<string, mixed>
+     */
+    private function responseObject(array|string|null $data): array
+    {
         if (! is_array($data)
             || ! isset($data['response'])
             || ! is_array($data['response'])

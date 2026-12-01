@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Provisioning\Application\GetSubscriptionUsage;
 use App\Modules\Provisioning\Application\ReadResellerServiceHealth;
 use App\Modules\Sales\Application\CalculateQuote;
 use App\Modules\Sales\Application\ConfigureProduct;
@@ -181,6 +182,62 @@ it('reports expired, imminent expiration and failed provider reads without guess
         ->and($r['unknown'])->toBe(1)
         ->and(implode(' ', array_column($r['rows'], 'action')))->toContain('انقضا در ۷ روز');
     Http::assertSentCount(3);
+});
+
+it('isolates failed pooled GETs and rejects changed or foreign bindings without exposing credentials', function (): void {
+    $buyer = rshUser();
+    $other = rshUser();
+    $good = rshOrder($buyer);
+    $failure = rshOrder($buyer);
+    $spoofed = rshOrder($buyer);
+    $changed = rshOrder($buyer);
+    $foreign = rshOrder($other);
+    rshBot($buyer, 981027);
+
+    Http::fake(function ($request) use ($good, $failure, $spoofed, $changed) {
+        $id = (int) basename($request->url()) - 2300;
+        if ($id === $failure) {
+            return Http::response([], 503);
+        }
+        if ($id === $spoofed) {
+            return Http::response(['response' => rshRemote($spoofed, ['description' => 'foreign marker'])]);
+        }
+        if ($id === $changed) {
+            DB::table('sales_orders')->where('id', $changed)->update(['status' => 'refunded']);
+
+            return Http::response(['response' => rshRemote($changed)]);
+        }
+
+        return Http::response(['response' => rshRemote($good)]);
+    });
+
+    $usage = app(GetSubscriptionUsage::class)->forHealthPage(
+        SubscriptionViewer::telegram(981027), [$good, $failure, $spoofed, $changed, $foreign],
+    );
+    expect(array_keys($usage))->toBe([$good])
+        ->and($usage[$good]->status)->toBe('ACTIVE')
+        ->and(json_encode($usage, JSON_THROW_ON_ERROR))->not->toContain('private-health.test');
+    Http::assertSentCount(4);
+    Http::assertNotSent(static fn ($request): bool => str_ends_with($request->url(), '/'.($foreign + 2300)));
+
+    expect(fn () => app(GetSubscriptionUsage::class)->forHealthPage(SubscriptionViewer::telegram(981027), range(1, 7)))
+        ->toThrow(InvalidArgumentException::class);
+    Http::assertSentCount(4);
+});
+
+it('reauthorizes the reseller identity after the pooled provider reads', function (): void {
+    $buyer = rshUser();
+    $owned = rshOrder($buyer);
+    rshBot($buyer, 981028);
+    Http::fake(function () use ($buyer, $owned) {
+        $buyer->syncRoles(['member']);
+
+        return Http::response(['response' => rshRemote($owned)]);
+    });
+
+    expect(fn () => app(ReadResellerServiceHealth::class)->handle(SubscriptionViewer::telegram(981028)))
+        ->toThrow(AuthorizationException::class);
+    Http::assertSentCount(1);
 });
 
 it('bounds remote checks to six latest services and keeps unauthorized users and groups out', function (): void {
