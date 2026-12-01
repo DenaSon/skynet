@@ -700,9 +700,15 @@ final readonly class CoordinateAdminArianetIpv4
      * @param array<string,mixed> $state
      * @return array<string,mixed>
      */
+    /**
+     * @phpstan-assert-if-true array{name:string,disabled:bool,profileUuid:string,inboundUuids:array<array-key,mixed>,...} $node
+     */
     private static function hasLegacyNodeSnapshot(array $node): bool
     {
-        return array_key_exists('profileUuid', $node) && array_key_exists('inboundUuids', $node);
+        return is_string($node['name'] ?? null)
+            && is_bool($node['disabled'] ?? null)
+            && is_string($node['profileUuid'] ?? null)
+            && is_array($node['inboundUuids'] ?? null);
     }
 
     private static function legacyNodeIdentity(array $state): array
