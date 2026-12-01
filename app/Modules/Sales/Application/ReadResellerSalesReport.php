@@ -38,24 +38,28 @@ final readonly class ReadResellerSalesReport
             ->join('sales_orders as orders', 'orders.id', '=', 'payment.sales_order_id')
             ->leftJoin('sales_renewal_orders as renewal', 'renewal.sales_order_id', '=', 'orders.id')
             ->where('orders.buyer_user_id', $buyerId)
-            ->where('payment.settled_at', '<', $until)
-            ->selectRaw('payment.amount_rials as amount_rials, payment.settled_at as settled_at, CASE WHEN renewal.sales_order_id IS NULL THEN 0 ELSE 1 END as renewed');
+            ->where('payment.settled_at', '<', $until);
 
         $wallet = DB::table('sales_order_settlements as payment')
             ->join('sales_orders as orders', 'orders.id', '=', 'payment.sales_order_id')
             ->leftJoin('sales_renewal_orders as renewal', 'renewal.sales_order_id', '=', 'orders.id')
             ->where('orders.buyer_user_id', $buyerId)
             ->where('orders.status', '!=', 'refunded')
-            ->where('payment.settled_at', '<', $until)
-            ->selectRaw('payment.amount_rials as amount_rials, payment.settled_at as settled_at, CASE WHEN renewal.sales_order_id IS NULL THEN 0 ELSE 1 END as renewed');
+            ->where('payment.settled_at', '<', $until);
 
         if ($from !== null) {
             $bank->where('payment.settled_at', '>=', $from);
             $wallet->where('payment.settled_at', '>=', $from);
         }
 
+        // Each payment source produces one aggregate row, rather than
+        // materializing all of the reseller's settlements in the UNION.
+        $aggregate = 'COUNT(*) as transactions, COALESCE(SUM(payment.amount_rials), 0) as revenue_rials, COUNT(renewal.sales_order_id) as renewals, MIN(payment.settled_at) as first_settled_at';
+        $bank->selectRaw($aggregate);
+        $wallet->selectRaw($aggregate);
+
         $totals = DB::query()->fromSub($bank->unionAll($wallet), 'settled')
-            ->selectRaw('COUNT(*) as transactions, COALESCE(SUM(amount_rials), 0) as revenue_rials, COALESCE(SUM(renewed), 0) as renewals, MIN(settled_at) as first_settled_at')
+            ->selectRaw('SUM(transactions) as transactions, SUM(revenue_rials) as revenue_rials, SUM(renewals) as renewals, MIN(first_settled_at) as first_settled_at')
             ->first();
         $transactions = (int) ($totals->transactions ?? 0);
         $renewals = (int) ($totals->renewals ?? 0);
@@ -64,12 +68,16 @@ final readonly class ReadResellerSalesReport
             ? Carbon::parse($firstSettledAt, 'UTC')->timezone('Asia/Tehran')->format('Y-m-d')
             : ($from ?? $today)->copy()->timezone('Asia/Tehran')->format('Y-m-d');
 
+        // Both linked-service and pending counters are current, not limited
+        // to the settlement window. The link and label keys are unique per order.
         $services = DB::table('sales_orders as orders')
-            ->join('provisioning_order_links as links', 'links.sales_order_id', '=', 'orders.id')
-            ->leftJoin('sales_service_customer_labels as customer', 'customer.sales_order_id', '=', 'orders.id')
+            ->leftJoin('provisioning_order_links as links', 'links.sales_order_id', '=', 'orders.id')
+            ->leftJoin('sales_service_customer_labels as customer', 'customer.sales_order_id', '=', 'links.sales_order_id')
             ->where('orders.buyer_user_id', $buyerId)
-            ->whereIn('orders.status', ['paid', 'fulfilled'])
-            ->selectRaw('COUNT(*) as services, SUM(CASE WHEN customer.label IS NOT NULL THEN 1 ELSE 0 END) as named')
+            ->whereIn('orders.status', ['paid', 'fulfilled', 'pending_payment'])
+            ->selectRaw("SUM(CASE WHEN orders.status IN ('paid', 'fulfilled') AND links.sales_order_id IS NOT NULL THEN 1 ELSE 0 END) as services")
+            ->selectRaw("SUM(CASE WHEN orders.status IN ('paid', 'fulfilled') AND customer.label IS NOT NULL THEN 1 ELSE 0 END) as named")
+            ->selectRaw("SUM(CASE WHEN orders.status = 'pending_payment' THEN 1 ELSE 0 END) as pending")
             ->first();
 
         return [
@@ -78,8 +86,7 @@ final readonly class ReadResellerSalesReport
             'to' => $today->format('Y-m-d'),
             'services' => (int) ($services->services ?? 0),
             'namedServices' => (int) ($services->named ?? 0),
-            'pending' => (int) DB::table('sales_orders')
-                ->where('buyer_user_id', $buyerId)->where('status', 'pending_payment')->count(),
+            'pending' => (int) ($services->pending ?? 0),
             'sales' => $transactions - $renewals,
             'renewals' => $renewals,
             'transactions' => $transactions,
