@@ -46,10 +46,15 @@ final class LogSanitizer
         foreach ([
             'order_id' => 'سفارش', 'user_id' => 'کاربر', 'topup_id' => 'شارژ',
             'claim_id' => 'رسید', 'trial_id' => 'سرویس آزمایشی',
+            'operation_id' => 'عملیات', 'server_id' => 'سرور', 'purchase_id' => 'خرید سرور',
         ] as $key => $label) {
             if (is_int($context[$key] ?? null) && $context[$key] > 0) {
                 $parts[] = $label.': #'.$context[$key];
             }
+        }
+        $target = $context['target_id'] ?? null;
+        if (CriticalOperationLog::validTarget($target)) {
+            $parts[] = 'شناسه مقصد: '.$target;
         }
         $status = $context['http_status'] ?? null;
         if (is_int($status) && $status >= 400 && $status <= 599) {

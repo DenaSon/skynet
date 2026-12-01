@@ -10,10 +10,10 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -153,10 +153,10 @@ final readonly class ChangeAdminArianetIpv4
             if ($row !== null && self::isAutomatic($row->coordination_state)) {
                 try {
                     ContinueArianetIpv4ChangeJob::dispatch($actorId, $serverId, (int) $row->id);
-                } catch (Throwable) {
+                } catch (Throwable $exception) {
                     // Cloud already accepted the one-shot request. Queue failure
                     // must not change its result; the same journal can be resumed.
-                    Log::warning('IPv4 continuation could not be queued.', ['operation_id' => (int) $row->id]);
+                    CriticalOperationLog::failure('ipv4_change', 'queue_dispatch', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
                 }
             }
         }
@@ -187,19 +187,23 @@ final readonly class ChangeAdminArianetIpv4
             $this->updateStatus((int) $row->id, 'accepted', $receipt['action_id']);
 
             return ['status' => 'accepted', 'actionId' => $receipt['action_id']];
-        } catch (ArianetCloudWriteRejected) {
+        } catch (ArianetCloudWriteRejected $exception) {
             DB::table(self::TABLE)->where('id', $row->id)->where('status', 'reserved')->update([
                 'status' => 'failed', 'active_server_id' => null, 'updated_at' => now(),
             ]);
 
+            CriticalOperationLog::failure('ipv4_change', 'cloud_write', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
+
             return ['status' => 'failed', 'actionId' => null];
-        } catch (ArianetCloudWriteUncertain) {
+        } catch (ArianetCloudWriteUncertain $exception) {
             $this->updateStatus((int) $row->id, 'uncertain');
+            CriticalOperationLog::failure('ipv4_change', 'cloud_write', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
 
             return ['status' => 'uncertain', 'actionId' => null];
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // Unexpected failures after reservation still require review.
             $this->updateStatus((int) $row->id, 'needs_review');
+            CriticalOperationLog::failure('ipv4_change', 'cloud_write', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
 
             return ['status' => 'needs_review', 'actionId' => null];
         }
@@ -310,6 +314,7 @@ final readonly class ChangeAdminArianetIpv4
                 DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
                     'status' => 'needs_review', 'updated_at' => now(),
                 ]);
+                CriticalOperationLog::failure('ipv4_change', 'cloud_result', ['operation_id' => (int) $freshRow->id, 'server_id' => $serverId], new RuntimeException('Cloud action reported failure.'));
             } elseif (! in_array($action['status'] ?? null, ['running', 'pending', 'queued'], true)) {
                 throw new RuntimeException('Cloud action state is unknown; manual review required.');
             }

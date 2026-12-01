@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -427,10 +428,16 @@ final readonly class CoordinateAdminArianetIpv4
 
             $this->assertStepAtNewIp($actorId, $state, $index);
             $this->completeStep((int) $row->id, $serverId, $state, $index, $claimedJson);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // The durable uncertain checkpoint prevents a second PATCH.
             // The operator can reconcile this exact target using GET only.
-            throw new RuntimeException('Provider outcome requires GET reconciliation; do not repeat.');
+            $step = $state['steps'][$index];
+            $node = $step['kind'] === 'node';
+            CriticalOperationLog::failure('ipv4_change', $node ? 'node_address' : 'dns_update', [
+                'operation_id' => (int) $row->id, 'server_id' => $serverId,
+            ], $exception, $node ? $state['node']['uuid'] : $step['record']['id']);
+
+            throw new RuntimeException('Provider outcome requires GET reconciliation; do not repeat.', 0, $exception);
         }
     }
 
