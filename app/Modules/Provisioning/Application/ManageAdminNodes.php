@@ -210,17 +210,22 @@ final readonly class ManageAdminNodes
      * Set the selected Node's management IPv4 after its caller verifies the
      * replacement target and DNS ownership.
      *
-     * ARI-03 v3 uses the minimal UUID/address/port snapshot. Other workflows
-     * keep the full replacement identity and its existing validation.
+     * ARI-03 v3 may opt into the minimal UUID/address/port identity. Existing
+     * address-only replacement workflows keep their full snapshot validation.
      *
      * @param array{uuid:string,name?:string,address:string,port:int,connected?:bool,disabled?:bool,profileUuid?:string,inboundUuids?:list<string>} $expected
      * @return array<string,mixed>
      */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): array
-    {
+    public function updateReplacementAddress(
+        int $actorId,
+        array $expected,
+        string $address,
+        bool $addressOnly = false,
+        bool $managementEndpointOnly = false,
+    ): array {
         $this->access->handle($actorId);
         $this->authorizeWrite($actorId);
-        if ($addressOnly) {
+        if ($managementEndpointOnly) {
             $this->validateManagementIpv4($actorId, $address);
             if (! self::validManagementAddress($expected['address'])
                 || $expected['port'] < 1 || $expected['port'] > 65535) {
@@ -237,14 +242,16 @@ final readonly class ManageAdminNodes
         ];
 
         return Cache::lock('nodes:mutation', 60)->block(1, function () use (
-            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly,
+            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly, $managementEndpointOnly,
         ): array {
-            $current = $addressOnly
+            $current = $managementEndpointOnly
                 ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
                 : $this->replacementSnapshot($actorId, $expectedUuid);
-            if ($addressOnly
+            if ($managementEndpointOnly
                 ? $current !== $expectedEndpoint
-                : self::replacementIdentity($current) !== self::replacementIdentity($expected)) {
+                : ($addressOnly
+                    ? $current['address'] !== $expected['address']
+                    : self::replacementIdentity($current) !== self::replacementIdentity($expected))) {
                 throw ValidationException::withMessages(['node' => 'Node changed since replacement preview.']);
             }
 
@@ -261,14 +268,14 @@ final readonly class ManageAdminNodes
                 throw new UnexpectedValueException('Node address update identity could not be verified.');
             }
 
-            $updated = $addressOnly
+            $updated = $managementEndpointOnly
                 ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
                 : $this->replacementSnapshot($actorId, $expectedUuid);
-            $verified = $addressOnly
+            $verified = $managementEndpointOnly
                 ? $updated === [...$expectedEndpoint, 'address' => $address]
                 : ($updated['address'] === $address
-                    && self::replacementIdentity($updated, includeAddress: false)
-                        === self::replacementIdentity($expected, includeAddress: false));
+                    && ($addressOnly || self::replacementIdentity($updated, includeAddress: false)
+                        === self::replacementIdentity($expected, includeAddress: false)));
             if (! $verified) {
                 throw new UnexpectedValueException('Node address update changed protected configuration.');
             }
