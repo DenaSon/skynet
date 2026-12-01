@@ -125,7 +125,6 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('Cloud IPv4 or linked Node changed.');
             }
 
-            /** @var array<string,mixed> $node */
             if ($version === 3) {
                 $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
                 $changedEndpointFields = [];
@@ -144,10 +143,10 @@ final readonly class CoordinateAdminArianetIpv4
                 $this->nodes->validateManagementIpv4($actorId, $new);
             } else {
                 $node = $this->nodes->replacementSnapshot($actorId, $identity['nodeUuid']);
-                if ($node['address'] !== $report['nodeAddress'] || ($node['disabled'] ?? false) || $node['port'] !== 2222) {
+                if ($node['address'] !== $report['nodeAddress'] || $node['disabled'] || $node['port'] !== 2222) {
                     throw new RuntimeException('Node changed after dependency review.');
                 }
-                $this->nodes->validateRegistrationIdentity($actorId, (string) ($node['name'] ?? ''), $new);
+                $this->nodes->validateRegistrationIdentity($actorId, $node['name'], $new);
             }
             $inventory = $this->hosts->replacementInventory($actorId);
             $peers = $version === 3
@@ -183,11 +182,9 @@ final readonly class CoordinateAdminArianetIpv4
                 $explicit = $current !== null && $current['nodes'] === [$node['uuid']];
                 $legacyConfigMatches = $version === 3;
                 if ($version !== 3) {
-                    $nodeProfileUuid = $node['profileUuid'] ?? null;
-                    $nodeInboundUuids = $node['inboundUuids'] ?? null;
-                    $legacyConfigMatches = is_string($nodeProfileUuid) && is_array($nodeInboundUuids)
-                        && $current !== null && $current['profileUuid'] === $nodeProfileUuid
-                        && in_array($current['inboundUuid'], $nodeInboundUuids, true);
+                    $legacyConfigMatches = $current !== null
+                        && $current['profileUuid'] === $node['profileUuid']
+                        && in_array($current['inboundUuid'], $node['inboundUuids'], true);
                 }
                 $sameNodeDomain = $current !== null && $current['nodes'] === []
                     && ($host['domainMatched'] ?? false) === true
@@ -207,9 +204,7 @@ final readonly class CoordinateAdminArianetIpv4
             $targetRecordIds = array_column(array_column($steps, 'record'), 'id');
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
-            $nodeName = $version === 3
-                ? $report['nodeName']
-                : (is_string($node['name'] ?? null) ? $node['name'] : $report['nodeName']);
+            $nodeName = $version === 3 ? $report['nodeName'] : $node['name'];
             if ($version === 3) {
                 $node['name'] = $nodeName;
             }
