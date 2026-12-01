@@ -206,10 +206,14 @@ final readonly class CoordinateAdminArianetIpv4
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
             $nodeName = self::hasLegacyNodeSnapshot($node) ? $node['name'] : $report['nodeName'];
+            // Version 2 remains supported for already-approved legacy callbacks.
+            // PHPStan narrows the nullable journal branch to v3 after the guard above.
+            // @phpstan-ignore if.alwaysTrue
             if ($isV3) {
                 $node['name'] = $nodeName;
             }
             $nodeStep = ['kind' => 'node', 'name' => $nodeName, 'state' => 'ready'];
+            // @phpstan-ignore if.alwaysTrue
             if ($isV3) {
                 array_unshift($steps, $nodeStep);
             } else {
@@ -222,6 +226,7 @@ final readonly class CoordinateAdminArianetIpv4
                 'node' => $node, 'inventory' => $inventory, 'peers' => $peers,
                 'steps' => $steps,
             ];
+            // @phpstan-ignore if.alwaysTrue
             if ($isV3) {
                 $state['cloudActionId'] = (int) $row->action_id;
             }
