@@ -569,7 +569,13 @@ final readonly class ChangeAdminArianetIpv4
         ], JSON_THROW_ON_ERROR));
     }
 
-    /** Match a saved scope, including the historical full-snapshot hash. */
+    /**
+     * Match a saved scope, including the historical full-snapshot hash.
+     *
+     * @param  array<string,mixed>  $node
+     * @param  array<mixed>  $dns
+     * @param  array<mixed>  $hosts
+     */
     public static function matchesScope(string $expected, array $node, array $dns, array $hosts): bool
     {
         if (hash_equals($expected, self::scopeHash($node, $dns, $hosts))) {
