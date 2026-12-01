@@ -148,7 +148,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
         if ($minimalNodeIdentity && $node['uuid'] !== strtolower($uuid)) {
             throw new RuntimeException('Node identity changed during coordination: uuid');
         }
-        $allNodes = $this->nodes->replacementAddresses($actorId);
+        $allNodes = $minimalNodeIdentity
+            ? $this->nodes->managementEndpoints($actorId)
+            : $this->nodes->replacementAddresses($actorId);
         $allHosts = $this->hosts->replacementInventory($actorId);
         $nodeName = $minimalNodeIdentity
             ? (is_string($cloud['node']['name'] ?? null) ? $cloud['node']['name'] : 'Node')
