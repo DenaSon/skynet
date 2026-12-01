@@ -283,6 +283,9 @@ $bot->onCallbackQueryData('host1:cancel', function (Nutgram $bot): void {
 $bot->onCallbackQueryData('host2:prepare:{uuid}:{mode}', function (Nutgram $bot, string $uuid, string $mode): void {
     app(AdminHostOperationsUi::class)->prepare($bot, $uuid, $mode);
 });
+$bot->onCallbackQueryData('host2:remark:{token}:{country}', function (Nutgram $bot, string $token, string $country): void {
+    app(AdminHostOperationsUi::class)->remark($bot, $token, $country);
+});
 $bot->onCallbackQueryData('host2:apply:{token}', function (Nutgram $bot, string $token): void {
     app(AdminHostOperationsUi::class)->apply($bot, $token);
 });

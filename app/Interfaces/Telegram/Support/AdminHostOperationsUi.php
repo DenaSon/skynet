@@ -31,7 +31,7 @@ final readonly class AdminHostOperationsUi
         if ($root === null) {
             return;
         }
-        if (! in_array($mode, ['edit', 'enable', 'disable', 'delete'], true)) {
+        if (! in_array($mode, ['edit', 'remark', 'enable', 'disable', 'delete'], true)) {
             $this->render($bot, 'این عملیات معتبر نیست.', $this->back());
 
             return;
@@ -59,6 +59,14 @@ final readonly class AdminHostOperationsUi
             Cache::forget(TelegramBotContext::current()->cacheKey($prefix.$root));
         }
         $state = ['stage' => $mode === 'edit' ? 'edit' : 'preview', 'mode' => $mode, 'host' => $host];
+        if ($mode === 'remark') {
+            $state['stage'] = 'country';
+            $state['token'] = bin2hex(random_bytes(16));
+            $this->store($root, $state);
+            $this->render($bot, "تغییر ریمارک هاست\n\nریمارک فعلی:\n".$host['remark']."\n\nکشور جدید را انتخاب کنید یا ریمارک را دستی وارد کنید.", $this->remarkKeyboard($state['token']));
+
+            return;
+        }
         if ($mode === 'edit') {
             $this->store($root, $state);
             $this->render($bot,
@@ -76,6 +84,82 @@ final readonly class AdminHostOperationsUi
         $this->preview($bot, $state);
     }
 
+    public function remark(Nutgram $bot, string $token, string $country): void
+    {
+        $root = $this->root($bot);
+        if ($root === null) {
+            return;
+        }
+        $state = $this->draft($root);
+        if (($state['mode'] ?? null) !== 'remark' || ($state['stage'] ?? null) !== 'country'
+            || ! is_string($state['token'] ?? null) || ! hash_equals($state['token'], $token)) {
+            $this->render($bot, 'این مرحله منقضی شده است.', $this->back());
+
+            return;
+        }
+        if (config('services.remnawave.writes_enabled') !== true) {
+            $this->render($bot, 'تغییرات هاست‌ها فعلاً غیرفعال است.', $this->hostBack($state['host']['uuid']));
+
+            return;
+        }
+        if ($country === 'manual') {
+            $state['stage'] = 'manual';
+            $this->store($root, $state);
+            $this->render($bot, "ریمارک جدید را وارد کنید:\n\n".$state['host']['remark'], $this->cancelKeyboard());
+
+            return;
+        }
+        try {
+            $remark = ManageAdminHosts::remarkForCountry($state['host']['remark'], $country);
+        } catch (ValidationException) {
+            $this->render($bot, 'تغییر خودکار برای این ریمارک ممکن نیست. از ورود دستی استفاده کنید.', $this->remarkKeyboard($token));
+
+            return;
+        }
+        $this->remarkPreview($bot, $root, $state, $remark);
+    }
+
+    /** @param array<string,mixed> $state */
+    private function remarkPreview(Nutgram $bot, int $root, array $state, string $remark): void
+    {
+        if ($remark === $state['host']['remark']) {
+            $keyboard = $state['stage'] === 'country'
+                ? $this->remarkKeyboard($state['token'])
+                : $this->cancelKeyboard();
+            $this->render($bot, 'ریمارک تغییری نکرده است.', $keyboard);
+
+            return;
+        }
+        $state['fields'] = ['remark' => $remark];
+        $state['stage'] = 'preview';
+        $state['token'] = bin2hex(random_bytes(16));
+        $this->store($root, $state);
+        $this->preview($bot, $state);
+    }
+
+    private function remarkKeyboard(string $token): InlineKeyboardMarkup
+    {
+        $labels = [
+            'TR' => 'ترکیه',
+            'FI' => 'فنلاند',
+            'DE' => 'آلمان',
+            'NL' => 'هلند',
+            'FR' => 'فرانسه',
+        ];
+        $keyboard = InlineKeyboardMarkup::make();
+        foreach (array_chunk(ManageAdminHosts::REMARK_COUNTRIES, 2, true) as $countries) {
+            $buttons = [];
+            foreach ($countries as $code => $flag) {
+                $buttons[] = InlineKeyboardButton::make($flag.' '.$labels[$code], callback_data: 'host2:remark:'.$token.':'.$code);
+            }
+            $keyboard->addRow(...$buttons);
+        }
+
+        return $keyboard
+            ->addRow(InlineKeyboardButton::make('✏️ ورود دستی', callback_data: 'host2:remark:'.$token.':manual'))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'host2:cancel'));
+    }
+
     public function text(Nutgram $bot, string $input): bool
     {
         $root = $this->rootSilent($bot);
@@ -83,6 +167,23 @@ final readonly class AdminHostOperationsUi
             return false;
         }
         $state = $this->draft($root);
+        if (($state['mode'] ?? null) === 'remark' && ($state['stage'] ?? null) === 'manual') {
+            if (config('services.remnawave.writes_enabled') !== true) {
+                $this->render($bot, 'تغییرات هاست‌ها فعلاً غیرفعال است.', $this->cancelKeyboard());
+
+                return true;
+            }
+            try {
+                ManageAdminHosts::validateRemark($input);
+            } catch (ValidationException) {
+                $this->render($bot, 'ریمارک معتبر نیست. متن غیرخالی تا ۱۲۰ کاراکتر وارد کنید.', $this->cancelKeyboard());
+
+                return true;
+            }
+            $this->remarkPreview($bot, $root, $state, $input);
+
+            return true;
+        }
         if (($state['stage'] ?? null) !== 'edit' || ($state['mode'] ?? null) !== 'edit') {
             return false;
         }
@@ -149,6 +250,12 @@ final readonly class AdminHostOperationsUi
             return;
         }
         try {
+            if ($state['mode'] === 'remark') {
+                $this->hosts->updateRemark($root, $state['host']['uuid'], $state['host']['remark'], $state['fields']['remark']);
+                $this->render($bot, "✅ ریمارک با موفقیت تغییر کرد.\n\n".$state['fields']['remark'], $this->hostBack($state['host']['uuid']));
+
+                return;
+            }
             $this->hosts->change($root, $state['host']['uuid'], $state['mode'], $state['host'], $state['fields'] ?? []);
             $this->render($bot, "✅ درخواست تغییر ثبت شد.\n\nوضعیت جدید را از فهرست هاست‌ها بررسی کنید.",
                 $this->hostBack($state['host']['uuid']));
@@ -180,6 +287,16 @@ final readonly class AdminHostOperationsUi
     {
         $host = $state['host'];
         $mode = $state['mode'];
+        if ($mode === 'remark') {
+            $this->render($bot,
+                "پیش‌نمایش تغییر ریمارک\n\nفعلی:\n".$host['remark']."\n\nجدید:\n".$state['fields']['remark'],
+                InlineKeyboardMarkup::make()
+                    ->addRow(InlineKeyboardButton::make('✅ تأیید و اعمال', callback_data: 'host2:apply:'.$state['token']))
+                    ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'host2:cancel')),
+            );
+
+            return;
+        }
         $action = match ($mode) {
             'edit' => 'ویرایش مشخصات',
             'enable' => 'فعال‌سازی',

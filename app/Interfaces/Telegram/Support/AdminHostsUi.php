@@ -124,6 +124,7 @@ final readonly class AdminHostsUi
         $keyboard = InlineKeyboardMarkup::make();
         if (config('services.remnawave.writes_enabled') === true) {
             $keyboard->addRow(InlineKeyboardButton::make('✏️ ویرایش', callback_data: 'host2:prepare:'.$host['uuid'].':edit'));
+            $keyboard->addRow(InlineKeyboardButton::make('تغییر ریمارک', callback_data: 'host2:prepare:'.$host['uuid'].':remark'));
             if ($host['disabled'] !== null) {
                 $mode = $host['disabled'] ? 'enable' : 'disable';
                 $keyboard->addRow(InlineKeyboardButton::make(

@@ -398,3 +398,97 @@ it('never retries an uncertain remark PATCH', function (): void {
     expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))->toThrow(RequestException::class, 'HTTP request returned status code 504');
     expect(host02Mutations())->toBe(1);
 });
+
+it('previews and verifies a country remark change using the existing one-shot confirmation', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $raw = host02Raw();
+    $raw['remark'] = '🇩🇪 DE-02 · REALITY · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}';
+    $new = '🇫🇮 FI-02 · REALITY · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}';
+    Http::fake(static function (Request $r) use (&$raw) {
+        if ($r->method() === 'PATCH' && $r->url() === 'https://host02.test/api/hosts') {
+            $raw['remark'] = $r->data()['remark'];
+
+            return Http::response(['response' => $raw]);
+        }
+        if ($r->method() === 'GET' && $r->url() === 'https://host02.test/api/hosts/'.HOST02_A) {
+            return Http::response(['response' => $raw]);
+        }
+
+        return Http::response(['message' => 'unexpected'], 404);
+    });
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('host1:view:'.HOST02_A)->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply()->assertCalled('editMessageText');
+    $choice = Cache::get($key);
+    expect($choice['stage'])->toBe('country');
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':FI')->reply()->assertCalled('editMessageText');
+    $preview = Cache::get($key);
+    expect($preview['stage'])->toBe('preview')
+        ->and($preview['fields'])->toBe(['remark' => $new])
+        ->and(host02Mutations())->toBe(0);
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
+    expect(Cache::get($key))->toBeNull()
+        ->and($raw['remark'])->toBe($new)
+        ->and(host02Mutations())->toBe(1);
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'PATCH'
+        && $r->data() === ['uuid' => HOST02_A, 'remark' => $new]);
+});
+
+it('supports manual remarks, preserves the full text and rejects invalid input before preview', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    host02Fake();
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply();
+    $choice = Cache::get($key);
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':FI')->reply();
+    expect(Cache::get($key)['stage'])->toBe('country');
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':manual')->reply();
+    expect(Cache::get($key)['stage'])->toBe('manual');
+    $bot->hearText(str_repeat('آ', 121))->reply();
+    expect(Cache::get($key)['stage'])->toBe('manual');
+    $long = '🇫🇮 FI-02 · '.str_repeat('آ', 90).' | {{DAYS_LEFT}}';
+    $bot->hearText($long)->reply()->assertCalled('sendMessage');
+    $preview = Cache::get($key);
+    expect($preview['stage'])->toBe('preview')
+        ->and($preview['fields'])->toBe(['remark' => $long]);
+    $bot->hearCallbackQueryData('host2:cancel')->reply();
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
+    expect(Cache::get($key))->toBeNull()
+        ->and(host02Mutations())->toBe(0);
+});
+
+it('binds country selection to the current host draft and denies writes after permission changes', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    host02Fake();
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply();
+    $old = Cache::get($key);
+    $bot->hearCallbackQueryData('host2:prepare:'.HOST02_B.':remark')->reply();
+    $current = Cache::get($key);
+    $bot->hearCallbackQueryData('host2:remark:'.$old['token'].':manual')->reply();
+    expect(Cache::get($key))->toBe($current);
+    $bot->hearCallbackQueryData('host2:remark:'.$current['token'].':manual')->reply();
+    $bot->hearText('New remark')->reply();
+    $preview = Cache::get($key);
+    config()->set('services.remnawave.writes_enabled', false);
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
+    expect(host02Mutations())->toBe(0);
+});
+
+it('does not expose remark writes to other roles or groups', function (): void {
+    $root = host02User();
+    host02User(958002, false);
+    config()->set('services.remnawave.writes_enabled', true);
+    host02Fake();
+    host02Bot(958002)->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply();
+    host02Bot(958001, false)->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply()->assertNoReply();
+    expect(Cache::get('host02:draft:'.$root->id))->toBeNull();
+    Http::assertNothingSent();
+});
