@@ -329,7 +329,7 @@ final readonly class CoordinateAdminArianetIpv4
      * Atomically claim the step before the remote request. The claim is a
      * database compare-and-set, not a lock held during provider I/O.
      *
-     * @param array<string,mixed> $state
+     * @param  array<string,mixed>  $state
      */
     private function executeClaimedStep(
         int $actorId,

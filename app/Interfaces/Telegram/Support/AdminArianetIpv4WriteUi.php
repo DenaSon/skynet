@@ -174,7 +174,7 @@ final readonly class AdminArianetIpv4WriteUi
         }
         if ($row['status'] === 'accepted' && $row['automatic'] && $row['owner']) {
             $buttons->addRow(InlineKeyboardButton::make('🔄 ادامه تعویض IP',
-                callback_data: 'ari7:continue:'.$id.':'.$page.':'.$row['id']'));
+                callback_data: 'ari7:continue:'.$id.':'.$page.':'.$row['id']));
         }
         if (in_array($row['status'], ['reserved', 'uncertain', 'needs_review', 'accepted'], true)) {
             $buttons->addRow(InlineKeyboardButton::make('بررسی دستی نتیجه',

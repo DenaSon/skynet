@@ -6,6 +6,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
+use App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -283,7 +284,8 @@ function ari8Payload(NutgramRequest $request): array
 }
 
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
-function ari8Automatic(?callable $beforeApply = null): array {
+function ari8Automatic(?callable $beforeApply = null): array
+{
     $root = ari8Ready();
     $actor = $root['user']->id;
     DB::table('arianet_cloud_ipv4_changes')->delete();
