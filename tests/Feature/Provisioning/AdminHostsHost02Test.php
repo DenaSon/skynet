@@ -492,3 +492,105 @@ it('does not expose remark writes to other roles or groups', function (): void {
     expect(Cache::get('host02:draft:'.$root->id))->toBeNull();
     Http::assertNothingSent();
 });
+
+it('changes only exclusive Node Hosts with one reviewed country selection', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $node = '550e8400-e29b-41d4-a716-446655440095';
+    $peer = '550e8400-e29b-41d4-a716-446655440096';
+    $second = '550e8400-e29b-41d4-a716-446655440097';
+    $unassigned = '550e8400-e29b-41d4-a716-446655440098';
+    $rows = [
+        [...host02Raw(), 'remark' => '🇩🇪 DE-02 · REALITY', 'nodes' => [$node]],
+        [...host02Raw($second), 'remark' => '🇩🇪 DE-02 · SS', 'nodes' => [$node]],
+        [...host02Raw(HOST02_B), 'remark' => '🇩🇪 DE-03 · SS', 'nodes' => [$node, $peer]],
+        [...host02Raw($unassigned), 'remark' => '🇩🇪 DE-04 · SS', 'nodes' => []],
+    ];
+    Http::fake(static function (Request $r) use (&$rows) {
+        if ($r->method() === 'GET' && $r->url() === 'https://host02.test/api/hosts') {
+            return Http::response(['response' => $rows]);
+        }
+        foreach ($rows as $i => $row) {
+            if ($r->method() === 'GET' && $r->url() === 'https://host02.test/api/hosts/'.$row['uuid']) {
+                return Http::response(['response' => $row]);
+            }
+            if ($r->method() === 'PATCH' && $r->url() === 'https://host02.test/api/hosts' && $r['uuid'] === $row['uuid']) {
+                $rows[$i]['remark'] = $r['remark'];
+
+                return Http::response(['response' => $rows[$i]]);
+            }
+        }
+
+        return Http::response(['message' => 'unexpected'], 404);
+    });
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('node1:remarks:'.$node)->reply()->assertCalled('editMessageText');
+    $choice = Cache::get($key);
+    expect($choice['hosts'])->toHaveCount(2)->and($choice['shared'])->toBe(1);
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':FI')->reply()->assertCalled('editMessageText');
+    $preview = Cache::get($key);
+    expect($preview['changes'])->toHaveCount(2)
+        ->and(host02Mutations())->toBe(0);
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
+    expect(Cache::get($key))->toBeNull()
+        ->and(host02Mutations())->toBe(2)
+        ->and($rows[0]['remark'])->toBe('🇫🇮 FI-02 · REALITY')
+        ->and($rows[1]['remark'])->toBe('🇫🇮 FI-02 · SS')
+        ->and($rows[2]['remark'])->toBe('🇩🇪 DE-03 · SS')
+        ->and($rows[3]['remark'])->toBe('🇩🇪 DE-04 · SS');
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'PATCH'
+        && $r->data() === ['uuid' => HOST02_A, 'remark' => '🇫🇮 FI-02 · REALITY']);
+});
+
+it('skips Hosts whose ownership or remark changes after review', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $node = '550e8400-e29b-41d4-a716-446655440095';
+    $peer = '550e8400-e29b-41d4-a716-446655440096';
+    host02Fake([
+        [...host02Raw(), 'nodes' => [$node, $peer]],
+        [...host02Raw(HOST02_B), 'remark' => 'Changed', 'nodes' => [$node]],
+    ]);
+    $results = app(ManageAdminHosts::class)->updateNodeRemarks($root->id, $node, [
+        ['uuid' => HOST02_A, 'remark' => 'Alpha', 'newRemark' => 'New Alpha'],
+        ['uuid' => HOST02_B, 'remark' => 'Beta', 'newRemark' => 'New Beta'],
+    ]);
+    expect($results)->toBe([HOST02_A => 'skipped', HOST02_B => 'skipped'])
+        ->and(host02Mutations())->toBe(0);
+});
+
+it('stops the batch after an uncertain write without retrying or sending remaining changes', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $node = '550e8400-e29b-41d4-a716-446655440095';
+    host02Fake([
+        [...host02Raw(), 'nodes' => [$node]],
+        [...host02Raw(HOST02_B), 'nodes' => [$node]],
+    ], uncertain: true);
+    $results = app(ManageAdminHosts::class)->updateNodeRemarks($root->id, $node, [
+        ['uuid' => HOST02_A, 'remark' => 'Alpha', 'newRemark' => 'New Alpha'],
+        ['uuid' => HOST02_B, 'remark' => 'Beta', 'newRemark' => 'New Beta'],
+    ]);
+    expect($results)->toBe([HOST02_A => 'unverified', HOST02_B => 'not_attempted'])
+        ->and(host02Mutations())->toBe(1);
+});
+
+it('denies Node remark writes with the gate disabled and cancels previews without mutation', function (): void {
+    $root = host02User();
+    $node = '550e8400-e29b-41d4-a716-446655440095';
+    host02Fake([[...host02Raw(), 'remark' => '🇩🇪 DE-02 · SS', 'nodes' => [$node]]]);
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('node1:remarks:'.$node)->reply();
+    Http::assertNothingSent();
+    config()->set('services.remnawave.writes_enabled', true);
+    $bot->hearCallbackQueryData('node1:remarks:'.$node)->reply();
+    $choice = Cache::get($key);
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':FI')->reply();
+    $preview = Cache::get($key);
+    $bot->hearCallbackQueryData('host2:cancel')->reply();
+    $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
+    expect(Cache::get($key))->toBeNull()->and(host02Mutations())->toBe(0);
+});

@@ -131,6 +131,7 @@ final readonly class AdminNodesUi
         $keyboard = InlineKeyboardMarkup::make();
         if (config('services.remnawave.writes_enabled') === true) {
             $keyboard->addRow(InlineKeyboardButton::make('✏️ ویرایش مشخصات', callback_data: 'node2:prepare:'.$node['uuid'].':edit'));
+            $keyboard->addRow(InlineKeyboardButton::make('تغییر ریمارک هاست‌ها', callback_data: 'node1:remarks:'.$node['uuid']));
             $keyboard->addRow(InlineKeyboardButton::make(
                 $node['disabled'] ? '▶️ فعال‌سازی' : '⏸️ غیرفعال‌سازی',
                 callback_data: 'node2:prepare:'.$node['uuid'].($node['disabled'] ? ':enable' : ':disable'),

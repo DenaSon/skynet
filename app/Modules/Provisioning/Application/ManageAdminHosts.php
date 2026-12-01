@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -244,6 +245,52 @@ final readonly class ManageAdminHosts
                 throw new UnexpectedValueException('Host remark update could not be verified.');
             }
         });
+    }
+
+    /**
+     * Apply the reviewed country changes only to Hosts still exclusively assigned
+     * to this Node. Do not compare unrelated inventory or endpoint fields.
+     *
+     * @param  list<array{uuid:string,remark:string,newRemark:string}>  $changes
+     * @return array<string,string>
+     */
+    public function updateNodeRemarks(int $actorId, string $nodeUuid, array $changes): array
+    {
+        $this->authorizeWrite($actorId);
+        $nodeUuid = self::uuid($nodeUuid);
+        $owned = [];
+        foreach ($this->assignedToNode($actorId, $nodeUuid) as $host) {
+            if ($host['nodes'] === [$nodeUuid]) {
+                $owned[$host['uuid']] = true;
+            }
+        }
+
+        $results = [];
+        $stopped = false;
+        foreach ($changes as $change) {
+            $uuid = $change['uuid'];
+            if ($stopped) {
+                $results[$uuid] = 'not_attempted';
+
+                continue;
+            }
+            if (! isset($owned[$uuid])) {
+                $results[$uuid] = 'skipped';
+
+                continue;
+            }
+            try {
+                $this->updateRemark($actorId, $uuid, $change['remark'], $change['newRemark']);
+                $results[$uuid] = 'verified';
+            } catch (ValidationException) {
+                $results[$uuid] = 'skipped';
+            } catch (Throwable) {
+                $results[$uuid] = 'unverified';
+                $stopped = true;
+            }
+        }
+
+        return $results;
     }
 
     public function validateIdentity(int $actorId, string $remark, string $address, int $port): void
