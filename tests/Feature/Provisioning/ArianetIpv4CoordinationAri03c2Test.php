@@ -1022,6 +1022,36 @@ it('ignores mutable Node metadata while coordinating only its management endpoin
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
 });
 
+it('blocks a changed Node management IP before any provider mutation', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->node['address'] = 'other.coreflare.ir';
+
+    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
+        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: address')
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+});
+
+it('blocks a changed Node UUID before any provider mutation', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->node['uuid'] = ARI8_PEER;
+
+    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
+        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: uuid')
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+});
+
 it('blocks a changed Node management port before any provider mutation', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job, 'id' => $id] = ari8Automatic();
