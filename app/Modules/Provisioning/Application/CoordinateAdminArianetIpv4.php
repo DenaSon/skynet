@@ -6,6 +6,9 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Support\CriticalOperationLog;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -82,6 +85,7 @@ final readonly class CoordinateAdminArianetIpv4
                 'kind' => $step['kind'],
                 'name' => $step['name'],
                 'state' => $step['state'],
+                'targetId' => $step['kind'] === 'node' ? $state['node']['uuid'] : $step['record']['id'],
             ], $state['steps']),
             'next' => $this->next($state),
         ];
@@ -284,10 +288,9 @@ final readonly class CoordinateAdminArianetIpv4
     /** @param array<string,mixed> $state */
     private function savePlan(object $row, int $serverId, array $state): void
     {
-        $updated = DB::table(self::TABLE)->where('id', $row->id)
+        $updated = $this->checkpoint(DB::table(self::TABLE)->where('id', $row->id)
             ->where('status', 'awaiting_coordination')
-            ->where('active_server_id', $serverId)
-            ->where('coordination_state', $row->coordination_state)
+            ->where('active_server_id', $serverId), $row->coordination_state)
             ->update(['coordination_state' => self::encode($state), 'updated_at' => now()]);
         if ($updated !== 1) {
             throw new RuntimeException('IPv4 coordination was prepared by another request.');
@@ -295,15 +298,17 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /**
-     * Process every ready step in one queue execution. The full dependency
-     * audit runs once; each write then checks only its exact target.
+     * Process ready steps with one scoped audit. A worker may yield between
+     * verified steps to avoid spending the remaining timeout on another write.
+     * Return false only when a safe continuation is still required.
      */
     public function continueDns(
         int $actorId,
         int $serverId,
         ?int $expectedOperationId = null,
         bool $preflightAlreadyVerified = false,
-    ): void {
+        ?float $stopBefore = null,
+    ): bool {
         $this->access->handle($actorId);
         if (! $this->enabled()) {
             throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
@@ -312,7 +317,7 @@ final readonly class CoordinateAdminArianetIpv4
         [$row, $state] = $this->load($serverId, $actorId);
         $this->assertExpectedOperation($row, $expectedOperationId);
         if ($state['stage'] === 'completed') {
-            return;
+            return true;
         }
         if (! in_array($state['stage'], ['ready', 'applying'], true)) {
             throw new RuntimeException('IPv4 coordination is not ready to continue.');
@@ -320,7 +325,7 @@ final readonly class CoordinateAdminArianetIpv4
 
         $index = $this->next($state);
         if ($index === null || $state['steps'][$index]['state'] === 'uncertain') {
-            return;
+            return true;
         }
 
         if ($preflightAlreadyVerified) {
@@ -330,8 +335,11 @@ final readonly class CoordinateAdminArianetIpv4
         }
 
         while (($index = $this->next($state)) !== null) {
+            if ($stopBefore !== null && microtime(true) >= $stopBefore) {
+                return false;
+            }
             if ($state['steps'][$index]['state'] === 'uncertain') {
-                return;
+                return true;
             }
             if ($state['steps'][$index]['state'] !== 'ready') {
                 throw new RuntimeException('The next IPv4 step is not executable.');
@@ -339,11 +347,13 @@ final readonly class CoordinateAdminArianetIpv4
 
             $this->executeClaimedStep($actorId, $serverId, $row, $state, $index);
             if (DB::table(self::TABLE)->where('id', $row->id)->value('status') === 'completed') {
-                return;
+                return true;
             }
             [$row, $state] = $this->load($serverId, $actorId);
             $this->assertExpectedOperation($row, $expectedOperationId);
         }
+
+        return true;
     }
 
     /** GET-only recovery for a step whose provider result was uncertain. */
@@ -389,29 +399,34 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('This IPv4 step was already claimed or is not next.');
         }
 
-        $this->assertCurrentStep($actorId, $state, $index);
-        $state['stage'] = 'applying';
-        $state['steps'][$index]['state'] = 'uncertain';
-        $claimedJson = self::encode($state);
-
-        $claimed = DB::table(self::TABLE)->where('id', $row->id)
-            ->where('status', 'awaiting_coordination')
-            ->where('active_server_id', $serverId)
-            ->where('coordination_state', $row->coordination_state)
-            ->update(['coordination_state' => $claimedJson, 'updated_at' => now()]);
-        if ($claimed !== 1) {
-            throw new RuntimeException('This IPv4 step was claimed by another request.');
-        }
+        $step = $state['steps'][$index];
+        $node = $step['kind'] === 'node';
+        $claimedJson = null;
+        // The shared action invokes this inside its existing resource lock,
+        // after all target reads and immediately before the provider write.
+        $claim = function () use ($row, $serverId, $state, $index, &$claimedJson): void {
+            $state['stage'] = 'applying';
+            $state['steps'][$index]['state'] = 'uncertain';
+            $json = self::encode($state);
+            $claimed = $this->checkpoint(DB::table(self::TABLE)->where('id', $row->id)
+                ->where('status', 'awaiting_coordination')
+                ->where('active_server_id', $serverId), $row->coordination_state)
+                ->update(['coordination_state' => $json, 'updated_at' => now()]);
+            if ($claimed !== 1) {
+                throw new RuntimeException('This IPv4 step was claimed by another request.');
+            }
+            $claimedJson = $json;
+        };
 
         try {
-            $step = $state['steps'][$index];
-            if ($step['kind'] === 'node') {
+            if ($node) {
                 $this->nodes->updateReplacementAddress(
                     $actorId,
                     $state['node'],
                     $state['newIp'],
                     addressOnly: true,
                     managementEndpointOnly: true,
+                    beforeChange: $claim,
                 );
             } else {
                 $this->dns->changeA(
@@ -421,25 +436,49 @@ final readonly class CoordinateAdminArianetIpv4
                     $step['record'],
                     $state['newIp'],
                     $step['record']['proxied'],
+                    beforeChange: $claim,
                     requireUniqueHostname: true,
                     compareTargetOnly: true,
                     reportFailure: false,
                 );
             }
 
-            $this->assertStepAtNewIp($actorId, $state, $index);
+            // Both shared actions already verify their exact target after PATCH.
+            // A second outer GET adds latency without new evidence.
+            if ($claimedJson === null) {
+                throw new RuntimeException('IPv4 step returned without a write claim.');
+            }
             $this->completeStep((int) $row->id, $serverId, $state, $index, $claimedJson);
         } catch (Throwable $exception) {
-            // The durable uncertain checkpoint prevents a second PATCH.
-            // The operator can reconcile this exact target using GET only.
-            $step = $state['steps'][$index];
-            $node = $step['kind'] === 'node';
+            if ($claimedJson === null && self::retryableReadFailure($exception)) {
+                throw $exception;
+            }
             CriticalOperationLog::failure('ipv4_change', $node ? 'node_address' : 'dns_update', [
                 'operation_id' => (int) $row->id, 'server_id' => $serverId,
             ], $exception, $node ? $state['node']['uuid'] : $step['record']['id']);
 
+            if ($claimedJson === null) {
+                throw new RuntimeException('IPv4 target verification failed before write.', 0, $exception);
+            }
+
+            // The durable checkpoint forbids replay, including after a failed verification GET.
             throw new RuntimeException('Provider outcome requires GET reconciliation; do not repeat.', 0, $exception);
         }
+    }
+
+    /** Only unclaimed reads/lock contention can be retried by the worker. */
+    public static function retryableReadFailure(Throwable $exception): bool
+    {
+        $status = CriticalOperationLog::providerHttpStatus($exception);
+
+        return $exception instanceof ConnectionException
+            || $exception instanceof LockTimeoutException
+            || $status === 429
+            || ($status !== null && $status >= 500)
+            || in_array($exception->getMessage(), [
+                'Arianet Cloud connection failed.',
+                'New IPv4 is not independently verified.',
+            ], true);
     }
 
     /** Full but narrowly scoped audit, executed once before the write sequence. */
@@ -535,33 +574,6 @@ final readonly class CoordinateAdminArianetIpv4
         }
     }
 
-    private function assertCurrentStep(int $actorId, array $state, int $index): void
-    {
-        $step = $state['steps'][$index];
-        if ($step['kind'] === 'node') {
-            $current = $this->nodes->managementEndpointSnapshot($actorId, $state['node']['uuid']);
-            if (self::nodeIdentity($current) !== self::nodeIdentity($state['node'])) {
-                throw new RuntimeException('Selected Node management endpoint changed before update.');
-            }
-            $this->nodes->validateManagementIpv4($actorId, $state['newIp']);
-
-            return;
-        }
-
-        if ($step['kind'] !== 'dns') {
-            throw new RuntimeException('Unsupported IPv4 coordination step.');
-        }
-
-        $current = $this->dns->oneUniqueA($actorId, $step['zoneId'], $step['zone'], $step['record']['id']);
-        if ($current['id'] !== $step['record']['id']
-            || $current['name'] !== $step['record']['name']
-            || $current['type'] !== 'A'
-            || $current['content'] !== $state['oldIp']
-            || $current['proxied'] !== $step['record']['proxied']) {
-            throw new RuntimeException('Selected DNS record changed before update.');
-        }
-    }
-
     private function assertStepAtNewIp(int $actorId, array $state, int $index): void
     {
         $step = $state['steps'][$index];
@@ -601,10 +613,9 @@ final readonly class CoordinateAdminArianetIpv4
         $terminal = $this->next($state) === null;
         $state['stage'] = $terminal ? 'completed' : 'applying';
 
-        $updated = DB::table(self::TABLE)->where('id', $rowId)
+        $updated = $this->checkpoint(DB::table(self::TABLE)->where('id', $rowId)
             ->where('status', 'awaiting_coordination')
-            ->where('active_server_id', $serverId)
-            ->where('coordination_state', $claimedJson)
+            ->where('active_server_id', $serverId), $claimedJson)
             ->update([
                 'status' => $terminal ? 'completed' : 'awaiting_coordination',
                 'active_server_id' => $terminal ? null : $serverId,
@@ -614,6 +625,18 @@ final readonly class CoordinateAdminArianetIpv4
         if ($updated !== 1) {
             throw new RuntimeException('Verified IPv4 step could not be committed to its journal.');
         }
+    }
+
+    /** MySQL stores normalized JSON; compare JSON values rather than serialized text. */
+    private function checkpoint(Builder $query, ?string $expected): Builder
+    {
+        if ($expected === null) {
+            return $query->whereNull('coordination_state');
+        }
+
+        return DB::connection()->getDriverName() === 'mysql'
+            ? $query->whereRaw('coordination_state = CAST(? AS JSON)', [$expected])
+            : $query->where('coordination_state', $expected);
     }
 
     private function expectedNode(array $state): array

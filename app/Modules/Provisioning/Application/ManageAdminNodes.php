@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
 use App\Support\CriticalOperationLog;
+use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -252,6 +253,7 @@ final readonly class ManageAdminNodes
         string $address,
         bool $addressOnly = false,
         bool $managementEndpointOnly = false,
+        ?Closure $beforeChange = null,
     ): array {
         $this->access->handle($actorId);
         $this->authorizeWrite($actorId);
@@ -272,7 +274,7 @@ final readonly class ManageAdminNodes
         ];
 
         return Cache::lock('nodes:mutation', 60)->block(1, function () use (
-            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly, $managementEndpointOnly,
+            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly, $managementEndpointOnly, $beforeChange,
         ): array {
             $current = $managementEndpointOnly
                 ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
@@ -292,7 +294,11 @@ final readonly class ManageAdminNodes
             }
 
             $this->authorizeWrite($actorId);
-            $response = (new RemnawaveNodesApi($this->factory->make()))->update($expectedUuid, ['address' => $address]);
+            $api = new RemnawaveNodesApi($this->factory->make());
+            if ($beforeChange !== null) {
+                $beforeChange();
+            }
+            $response = $api->update($expectedUuid, ['address' => $address]);
             if (! self::uuidValid($response['uuid'] ?? null)
                 || strtolower($response['uuid']) !== $expectedUuid) {
                 throw new UnexpectedValueException('Node address update identity could not be verified.');
