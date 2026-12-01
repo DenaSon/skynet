@@ -6,13 +6,13 @@ namespace App\Modules\Trial\Jobs;
 
 use App\Modules\Provisioning\Jobs\ProviderQueueConnection;
 use App\Modules\Trial\Application\ProvisionFreeTrial;
+use App\Support\CriticalOperationLog;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
 use Throwable;
 
 final class ProvisionFreeTrialJob implements ShouldBeUnique, ShouldQueue
@@ -39,8 +39,10 @@ final class ProvisionFreeTrialJob implements ShouldBeUnique, ShouldQueue
     {
         try {
             $provision->handle($this->trialId);
-        } catch (Throwable) {
-            Log::warning('Trial activation unavailable.', ['trial_id' => $this->trialId]);
+        } catch (Throwable $exception) {
+            if (! CriticalOperationLog::expected($exception)) {
+                CriticalOperationLog::failure('trial_activation', 'preflight', ['trial_id' => $this->trialId], $exception);
+            }
         }
     }
 }

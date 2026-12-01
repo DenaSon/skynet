@@ -270,9 +270,12 @@ it('leaves a failed provider PATCH in needs_review without automatic retry or ex
         ->and(DB::table('provisioning_operations')->where('state', 'needs_review')->count())->toBe(1)
         ->and(DB::table('billing_journals')->count())->toBe(0);
     Http::assertSentCount(2);
-    Log::shouldHaveReceived('warning')->with(
-        'denagate_live.reseller_status_needs_review', ['order_id' => $d['order']],
-    )->once();
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.subscription_status', [
+        'stage' => 'disable', 'reason_code' => 'provider_unavailable',
+        'http_status' => 503, 'order_id' => $d['order'], 'user_id' => $d['buyer']->id,
+    ]);
+    Log::shouldHaveReceived('error')->once();
+    Log::shouldNotHaveReceived('warning');
 });
 
 it('reads the database toggle dynamically and ignores the retired environment flag', function (): void {
@@ -334,9 +337,8 @@ it('rejects a queued provider job when the super admin has since disabled the se
     Http::assertNothingSent();
     expect(DB::table('provisioning_operations')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0);
-    Log::shouldHaveReceived('warning')->with(
-        'denagate_live.reseller_status_needs_review', ['order_id' => $d['order']],
-    )->once();
+    Log::shouldNotHaveReceived('error');
+    Log::shouldNotHaveReceived('warning');
 });
 
 it('clears status confirmation and cached authority before leaving a service', function (string $navigation, array $args): void {

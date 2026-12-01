@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Jobs;
 
 use App\Modules\Provisioning\Application\ManageFulfilledSubscriptionStatus;
+use App\Support\CriticalOperationLog;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /** One explicit request; no retry on ambiguous remote status updates. */
@@ -53,11 +53,13 @@ final class ChangeFulfilledSubscriptionStatusJob implements ShouldBeUnique, Shou
             } else {
                 $statuses->change($this->actorId, $this->orderId, $this->mode, $this->operationKey, $this->reasonCode ?? null);
             }
-        } catch (Throwable) {
-            // Never log provider responses, subscription credentials or exceptions.
-            Log::warning('Subscription status outcome needs operator review.', [
-                'order_id' => $this->orderId,
-            ]);
+        } catch (Throwable $exception) {
+            if (! CriticalOperationLog::expected($exception)) {
+                $stage = in_array($this->mode, ['enable', 'disable'], true) ? $this->mode : 'reconcile';
+                CriticalOperationLog::failure('subscription_status', $stage, [
+                    'order_id' => $this->orderId,
+                ], $exception);
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Telegram\Processing\TelegramBotContacts;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Interfaces\Telegram\Processing\TelegramUpdateReceipts;
+use App\Support\CriticalOperationLog;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
@@ -147,12 +148,14 @@ final class TelegramWebhookController
                 ];
             }
 
-            Log::warning('Telegram update processing failed', [
-                'bot_key' => $context->key,
-                'update_id' => $updateId,
-                'exception_type' => $exception::class,
-                ...$telegramError,
-            ]);
+            if (! CriticalOperationLog::reported($exception)) {
+                Log::warning('Telegram update processing failed', [
+                    'bot_key' => $context->key,
+                    'update_id' => $updateId,
+                    'exception_type' => $exception::class,
+                    ...$telegramError,
+                ]);
+            }
 
             return response('Update processing failed.', 500);
         }

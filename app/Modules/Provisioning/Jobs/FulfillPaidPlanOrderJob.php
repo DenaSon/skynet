@@ -11,6 +11,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\FulfillPaidPlanOrder;
 use App\Modules\Provisioning\Application\FulfillPaidRenewalOrder;
+use App\Support\CriticalOperationLog;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -18,7 +19,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /** One-order worker for authorized bank review, wallet settlement or recovery. */
@@ -60,6 +61,7 @@ final class FulfillPaidPlanOrderJob implements ShouldBeUnique, ShouldQueue
 
     public function handle(FulfillPaidPlanOrder $fulfill, AssertCatalogManagementAccess $access, ?VerifyWalletOrderDebit $wallet = null, ?FulfillPaidRenewalOrder $renewals = null): void
     {
+        $event = 'activation';
         try {
             if ($this->actorId > 0) {
                 $access->handle($this->actorId);
@@ -101,6 +103,7 @@ final class FulfillPaidPlanOrderJob implements ShouldBeUnique, ShouldQueue
             }
             $renewal = DB::table('sales_renewal_orders')->where('sales_order_id', $this->orderId)->exists();
             if ($renewal) {
+                $event = 'renewal';
                 $handler = $renewals ?? app(FulfillPaidRenewalOrder::class);
                 if ($this->reconcile) {
                     $handler->reconcile($this->orderId);
@@ -117,12 +120,13 @@ final class FulfillPaidPlanOrderJob implements ShouldBeUnique, ShouldQueue
                 }
                 $fulfill->handle($this->orderId);
             }
-        } catch (Throwable) {
-            // Do not fail/retry and never log remote response bodies, bearer
-            // credentials, connection URLs, banking records or exception chains.
-            Log::warning('Fulfillment outcome needs operator inspection.', [
-                'order_id' => $this->orderId,
-            ]);
+        } catch (Throwable $exception) {
+            if (! CriticalOperationLog::expected($exception)
+                || ($event === 'renewal' && $exception instanceof ValidationException && isset($exception->errors()['plan']))) {
+                CriticalOperationLog::failure($event, $this->reconcile ? 'reconcile' : 'preflight', [
+                    'order_id' => $this->orderId,
+                ], $exception);
+            }
         }
     }
 }

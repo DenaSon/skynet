@@ -13,6 +13,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
@@ -78,11 +79,17 @@ it('retains rejected or uncertain CREATE outcomes and never automatically replay
     $member = $this->trialMember();
     $id = app(ReserveFreeTrial::class)->handle($member->id, 9210001, 9210001, '+989123456789');
     $this->trialProviderStatus = $status;
+    Log::spy();
     app(ProvisionFreeTrial::class)->handle($id);
     app(ProvisionFreeTrial::class)->handle($id);
     expect(DB::table('trial_claims')->find($id)->state)->toBe('needs_review')
         ->and(DB::table('provisioning_operations')->value('state'))->toBe('needs_review');
     Http::assertSentCount(1);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_activation', [
+        'stage' => 'provider_create',
+        'reason_code' => $status >= 500 ? 'provider_unavailable' : 'provider_rejected',
+        'http_status' => $status, 'user_id' => $member->id, 'trial_id' => $id,
+    ]);
     $this->artisan('sales:trials:dispatch')->assertSuccessful();
     Queue::assertNotPushed(ProvisionFreeTrialJob::class);
 })->with([400, 503]);

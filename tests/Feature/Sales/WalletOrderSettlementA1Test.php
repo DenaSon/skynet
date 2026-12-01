@@ -18,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
@@ -120,8 +121,10 @@ it('rejects missing funds and never mutates the order or creates an outbox row',
     $id = a1Order($buyer);
     config()->set('sales.wallet_settlement_enabled', true);
 
+    Log::spy();
     expect(fn () => app(SettleWalletOrder::class)->handle(SubscriptionViewer::telegram(951004), $id))
         ->toThrow(ValidationException::class);
+    Log::shouldNotHaveReceived('error');
 
     expect(DB::table('sales_orders')->where('id', $id)->value('status'))->toBe('pending_payment')
         ->and(DB::table('sales_order_settlements')->count())->toBe(0)
@@ -181,10 +184,14 @@ it('refuses an externally marked paid order without a genuine journal and outbox
 
     DB::table('sales_orders')->where('id', $id)->update(['status' => 'paid']);
 
+    Log::spy();
     expect(fn () => app(SettleWalletOrder::class)->handle(SubscriptionViewer::telegram(951008), $id))
         ->toThrow(ValidationException::class)
         ->and(DB::table('billing_journals')->where('kind', 'purchase')->count())->toBe(0)
         ->and(DB::table('sales_fulfillment_outbox')->count())->toBe(0);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.wallet_purchase', [
+        'stage' => 'settlement', 'reason_code' => 'integrity_failure', 'order_id' => $id,
+    ]);
 });
 
 it('rolls back wallet debit and paid transition if the outbox cannot be inserted', function (): void {
@@ -202,8 +209,12 @@ it('rolls back wallet debit and paid transition if the outbox cannot be inserted
         'updated_at' => now(),
     ]);
 
+    Log::spy();
     expect(fn () => app(SettleWalletOrder::class)->handle(SubscriptionViewer::telegram(951009), $id))
         ->toThrow(QueryException::class);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.wallet_purchase', [
+        'stage' => 'settlement', 'reason_code' => 'database_failure', 'order_id' => $id,
+    ]);
 
     expect(DB::table('sales_orders')->where('id', $id)->value('status'))->toBe('pending_payment')
         ->and(app(ViewWallet::class)->handle($buyer->id)->balanceRials)->toBe(1_000_000)

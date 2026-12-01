@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Identity\Application\AdminCapabilityAccess;
 use App\Modules\Identity\Application\AssertBillingAccess;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Support\CriticalOperationLog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -47,53 +48,56 @@ final readonly class ReverseUnusedWalletTopup
             throw ValidationException::withMessages(['reason' => 'A correction reason (1–200 characters) is required.']);
         }
 
-        return DB::transaction(function () use ($operatorId, $userId, $topupId, $expectedBalanceRials, $reason): int {
-            $state = $this->inspect($operatorId, $userId, $topupId);
-            if (! $state['eligible'] || $state['balance_rials'] !== $expectedBalanceRials) {
-                throw ValidationException::withMessages(['topup' => 'Reversal is not safe or the wallet has changed.']);
-            }
+        return CriticalOperationLog::financial(
+            'wallet_reversal', 'reversal', ['topup_id' => $topupId, 'user_id' => $userId],
+            fn (): int => DB::transaction(function () use ($operatorId, $userId, $topupId, $expectedBalanceRials, $reason): int {
+                $state = $this->inspect($operatorId, $userId, $topupId);
+                if (! $state['eligible'] || $state['balance_rials'] !== $expectedBalanceRials) {
+                    throw ValidationException::withMessages(['topup' => 'Reversal is not safe or the wallet has changed.']);
+                }
 
-            $walletId = (int) DB::table('billing_wallets')->where('user_id', $userId)->value('id');
-            $amount = $state['amount_rials'];
-            $journalId = (int) DB::table('billing_journals')->insertGetId([
-                'wallet_id' => $walletId,
-                'kind' => 'topup_reversal',
-                'idempotency_key' => 'topup_reversal:'.$topupId,
-                'created_at' => now(),
-            ]);
-
-            // Reverse the *original* double-entry journal without deleting evidence.
-            // Invalid cash-in and the customer's associated liability both decrease.
-            DB::table('billing_postings')->insert([
-                [
-                    'journal_id' => $journalId, 'wallet_id' => $walletId,
-                    'account_code' => 'wallet_liability', 'side' => 'debit',
-                    'amount_rials' => $amount,
-                ],
-                [
-                    'journal_id' => $journalId, 'wallet_id' => null,
-                    'account_code' => 'cash_clearing', 'side' => 'credit',
-                    'amount_rials' => $amount,
-                ],
-            ]);
-
-            $changed = DB::table('billing_topups')->where('id', $topupId)
-                ->where('status', 'approved')->whereNull('reversal_journal_id')
-                ->update([
-                    'status' => 'voided',
-                    'reversal_reason' => $reason,
-                    'reversed_by' => $operatorId,
-                    'reversed_at' => now(),
-                    'reversal_journal_id' => $journalId,
-                    'updated_at' => now(),
+                $walletId = (int) DB::table('billing_wallets')->where('user_id', $userId)->value('id');
+                $amount = $state['amount_rials'];
+                $journalId = (int) DB::table('billing_journals')->insertGetId([
+                    'wallet_id' => $walletId,
+                    'kind' => 'topup_reversal',
+                    'idempotency_key' => 'topup_reversal:'.$topupId,
+                    'created_at' => now(),
                 ]);
 
-            if ($changed !== 1) {
-                throw ValidationException::withMessages(['topup' => 'Topup changed before correction.']);
-            }
+                // Reverse the *original* double-entry journal without deleting evidence.
+                // Invalid cash-in and the customer's associated liability both decrease.
+                DB::table('billing_postings')->insert([
+                    [
+                        'journal_id' => $journalId, 'wallet_id' => $walletId,
+                        'account_code' => 'wallet_liability', 'side' => 'debit',
+                        'amount_rials' => $amount,
+                    ],
+                    [
+                        'journal_id' => $journalId, 'wallet_id' => null,
+                        'account_code' => 'cash_clearing', 'side' => 'credit',
+                        'amount_rials' => $amount,
+                    ],
+                ]);
 
-            return $journalId;
-        }, 3);
+                $changed = DB::table('billing_topups')->where('id', $topupId)
+                    ->where('status', 'approved')->whereNull('reversal_journal_id')
+                    ->update([
+                        'status' => 'voided',
+                        'reversal_reason' => $reason,
+                        'reversed_by' => $operatorId,
+                        'reversed_at' => now(),
+                        'reversal_journal_id' => $journalId,
+                        'updated_at' => now(),
+                    ]);
+
+                if ($changed !== 1) {
+                    throw ValidationException::withMessages(['topup' => 'Topup changed before correction.']);
+                }
+
+                return $journalId;
+            }, 3),
+        );
     }
 
     /**

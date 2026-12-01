@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Application;
 
+use App\Support\CriticalOperationLog;
+
 /** Never export raw context, payloads, SQL or stack arguments to Telegram. */
 final class LogSanitizer
 {
@@ -21,6 +23,48 @@ final class LogSanitizer
         $message = preg_replace('/[[:cntrl:]]/u', ' ', $message) ?? '';
 
         return mb_substr(trim($message), 0, 900);
+    }
+
+    /**
+     * Only the exact internal event and known context values are projected.
+     * Never pass unknown keys, arbitrary text, exception messages or JSON through.
+     *
+     * @return array{message:string,detail:string}|null
+     */
+    public static function operation(string $line): ?array
+    {
+        if (preg_match('/\Adenagate\.operation\.([a-z_]+) (\{.*\})(?: \[\])?\s*\z/D', $line, $match) !== 1
+            || ! isset(CriticalOperationLog::EVENTS[$match[1]])) {
+            return null;
+        }
+        $context = json_decode($match[2], true);
+        if (! is_array($context)) {
+            return null;
+        }
+
+        $parts = [];
+        foreach ([
+            'order_id' => 'سفارش', 'user_id' => 'کاربر', 'topup_id' => 'شارژ',
+            'claim_id' => 'رسید', 'trial_id' => 'سرویس آزمایشی',
+        ] as $key => $label) {
+            if (is_int($context[$key] ?? null) && $context[$key] > 0) {
+                $parts[] = $label.': #'.$context[$key];
+            }
+        }
+        $status = $context['http_status'] ?? null;
+        if (is_int($status) && $status >= 400 && $status <= 599) {
+            $parts[] = 'کد پاسخ: '.$status;
+        }
+        $stage = $context['stage'] ?? null;
+        if (is_string($stage) && isset(CriticalOperationLog::STAGES[$stage])) {
+            $parts[] = 'مرحله: '.CriticalOperationLog::STAGES[$stage];
+        }
+        $reason = $context['reason_code'] ?? null;
+        if (is_string($reason) && isset(CriticalOperationLog::REASONS[$reason])) {
+            $parts[] = 'علت: '.CriticalOperationLog::REASONS[$reason];
+        }
+
+        return ['message' => CriticalOperationLog::EVENTS[$match[1]], 'detail' => implode("\n", $parts)];
     }
 
     /** Keep only ordinary PHP stack frame names, never arguments or raw continuation lines. */

@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Application;
 use App\Modules\Identity\Application\AdminCapabilityAccess;
 use App\Modules\Identity\Application\AssertBillingAccess;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Support\CriticalOperationLog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -47,36 +48,39 @@ final readonly class CreditVerifiedAdminBankTopup
             throw ValidationException::withMessages(['reason' => 'A concise reason is required.']);
         }
 
-        return DB::transaction(function () use ($actorId, $customerId, $amountRials, $reference, $reason): int {
-            // Recheck immediately before the write, including allowlist revocation.
-            $this->access->reviewer($actorId);
-            $customer = User::query()->find($customerId);
-            if ($customer === null || ! $customer->is_active
-                || app(AdminCapabilityAccess::class)->isOperator($customer)) {
-                throw new AuthorizationException;
-            }
-            $walletId = $this->wallets->customerWalletId($customerId);
-            DB::table('billing_wallets')->where('id', $walletId)->lockForUpdate()->first();
+        return CriticalOperationLog::financial(
+            'admin_credit', 'credit', ['user_id' => $customerId],
+            fn (): int => DB::transaction(function () use ($actorId, $customerId, $amountRials, $reference, $reason): int {
+                // Recheck immediately before the write, including allowlist revocation.
+                $this->access->reviewer($actorId);
+                $customer = User::query()->find($customerId);
+                if ($customer === null || ! $customer->is_active
+                    || app(AdminCapabilityAccess::class)->isOperator($customer)) {
+                    throw new AuthorizationException;
+                }
+                $walletId = $this->wallets->customerWalletId($customerId);
+                DB::table('billing_wallets')->where('id', $walletId)->lockForUpdate()->first();
 
-            // The reference-derived request key and globally unique bank-reference
-            // claim both protect against repeated callbacks and concurrent submissions.
-            $topupId = (int) DB::table('billing_topups')->insertGetId([
-                'wallet_id' => $walletId,
-                'request_key' => 'admin:bank:'.hash('sha256', $reference),
-                'amount_rials' => $amountRials,
-                'status' => 'submitted',
-                'payment_reference' => $reference,
-                'origin' => 'admin_verified_bank',
-                'admin_reason' => $reason,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+                // The reference-derived request key and globally unique bank-reference
+                // claim both protect against repeated callbacks and concurrent submissions.
+                $topupId = (int) DB::table('billing_topups')->insertGetId([
+                    'wallet_id' => $walletId,
+                    'request_key' => 'admin:bank:'.hash('sha256', $reference),
+                    'amount_rials' => $amountRials,
+                    'status' => 'submitted',
+                    'payment_reference' => $reference,
+                    'origin' => 'admin_verified_bank',
+                    'admin_reason' => $reason,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
 
-            // Writes the shared bank claim, immutable verified receipt, balanced
-            // postings, reviewed_by/reviewed_at and approval in this transaction.
-            $this->review->handle($actorId, $topupId, true, $reference, $amountRials);
+                // Writes the shared bank claim, immutable verified receipt, balanced
+                // postings, reviewed_by/reviewed_at and approval in this transaction.
+                $this->review->handle($actorId, $topupId, true, $reference, $amountRials);
 
-            return $topupId;
-        }, 3);
+                return $topupId;
+            }, 3),
+        );
     }
 }
