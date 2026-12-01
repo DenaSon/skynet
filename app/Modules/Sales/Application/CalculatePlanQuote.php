@@ -23,9 +23,37 @@ final readonly class CalculatePlanQuote
         // attempt; never trust a Nutgram callback or previously returned DTO.
         $plan = $this->plans->find($buyerId, $planId);
 
+        return $this->quoteForPlan($buyerId, $plan, $durationDays, $trafficGb);
+    }
+
+    /**
+     * Fresh single-plan discovery. The preview and its plan use the same
+     * authorized record; builders must still have a valid maximum selection.
+     * Never accept a caller-supplied plan or replace checkout revalidation.
+     *
+     * @return array{plan:PlanSummary,quote:PlanPriceQuote}
+     */
+    public function forPreview(int $buyerId, int $planId, string $mode): array
+    {
+        $plan = $this->plans->find($buyerId, $planId);
+        if ($mode === 'preset' && $plan->mode === 'preset' && $plan->durationDays !== null) {
+            $days = $plan->durationDays;
+            $gb = $plan->trafficGb;
+        } elseif ($mode === 'builder' && $plan->mode === 'builder' && $plan->audience === 'reseller') {
+            $days = $plan->maxDays;
+            $gb = $plan->maxGb;
+        } else {
+            throw ValidationException::withMessages(['plan' => 'Plan not available for preview.']);
+        }
+
+        return ['plan' => $plan, 'quote' => $this->quoteForPlan($buyerId, $plan, $days, $gb)];
+    }
+
+    private function quoteForPlan(int $buyerId, PlanSummary $plan, int $durationDays, ?int $trafficGb): PlanPriceQuote
+    {
         $this->validateSelection($plan, $durationDays, $trafficGb);
 
-        $price = DB::table('sales_plan_prices')->where('plan_id', $planId)
+        $price = DB::table('sales_plan_prices')->where('plan_id', $plan->id)
             ->where('status', 'active')->first();
 
         return $this->quoteFromPrice($buyerId, $plan, $durationDays, $trafficGb, $price);

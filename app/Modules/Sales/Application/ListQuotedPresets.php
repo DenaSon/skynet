@@ -14,10 +14,7 @@ use Illuminate\Validation\ValidationException;
  */
 final readonly class ListQuotedPresets
 {
-    public function __construct(
-        private ListVisiblePlans $plans,
-        private CalculatePlanQuote $quotes,
-    ) {}
+    public function __construct(private CalculatePlanQuote $quotes) {}
 
     /** @return list<QuotedPreset> */
     public function handle(int $buyerId): array
@@ -37,22 +34,11 @@ final readonly class ListQuotedPresets
     public function find(int $buyerId, int $planId): QuotedPreset
     {
         try {
-            return $this->quotePreset($buyerId, $this->plans->find($buyerId, $planId));
+            $entry = $this->quotes->forPreview($buyerId, $planId, 'preset');
+
+            return new QuotedPreset($entry['plan'], $entry['quote']);
         } catch (ValidationException) {
             throw ValidationException::withMessages(['plan' => 'This plan is unavailable for preview.']);
         }
-    }
-
-    private function quotePreset(int $buyerId, PlanSummary $plan): QuotedPreset
-    {
-        if ($plan->mode !== 'preset' || $plan->durationDays === null) {
-            throw ValidationException::withMessages(['plan' => 'This plan is unavailable for preview.']);
-        }
-
-        $quote = $this->quotes->handle(
-            $buyerId, $plan->id, $plan->durationDays, $plan->trafficGb,
-        );
-
-        return new QuotedPreset($plan, $quote);
     }
 }

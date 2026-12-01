@@ -9,6 +9,8 @@ use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\ConfigureRate;
 use App\Modules\Sales\Application\CreatePendingOrder;
 use App\Modules\Sales\Application\CreatePendingPlanOrder;
+use App\Modules\Sales\Application\ListQuotedPresets;
+use App\Modules\Sales\Application\ListResellerBuilders;
 use App\Modules\Sales\Application\ManagePlanPricing;
 use App\Modules\Sales\Application\ManagePlans;
 use App\Modules\Sales\Application\PlanDefinition;
@@ -100,6 +102,58 @@ it('calculates fixed public and single reseller-discounted preset prices in inte
         ->and($partner->pricingMethod)->toBe('fixed')
         ->and($partner->planRevision)->toBe(2)
         ->and($partner->pricingRevision)->toBe(2);
+});
+
+it('reads each single-plan preview once and retains current buyer pricing and builder availability', function (): void {
+    $root = b12Root();
+    $buyer = User::factory()->create();
+    $buyer->assignRole('reseller');
+    $preset = b12Plan($root, 'preview-preset');
+    $builder = b12Plan($root, 'preview-builder', 'hybrid', 'builder', 'reseller');
+    $unlimited = b12Plan($root, 'preview-unlimited', 'time', 'preset', 'both');
+    b12Publish($root, $preset, b12Price('fixed', 300_001, 0, 0, 0, 7));
+    b12Publish($root, $builder, b12Price());
+    b12Publish($root, $unlimited, b12Price('fixed', 300_000, 0, 0, 0, 10));
+
+    $presets = app(ListQuotedPresets::class);
+    $builders = app(ListResellerBuilders::class);
+    $calculator = app(CalculatePlanQuote::class);
+    foreach ([
+        fn () => $presets->find($buyer->id, $preset),
+        fn () => $builders->find($buyer->id, $builder),
+        fn () => $presets->find($buyer->id, $unlimited),
+    ] as $preview) {
+        $connection = DB::connection();
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+        try {
+            $preview();
+            $queries = $connection->getQueryLog();
+        } finally {
+            $connection->disableQueryLog();
+            $connection->flushQueryLog();
+        }
+
+        $sql = array_map(static fn (array $query): string => strtolower($query['query']), $queries);
+        expect(array_filter($sql, static fn (string $query): bool => str_contains($query, 'sales_plans')))->toHaveCount(1)
+            ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'sales_plan_prices')))->toHaveCount(1);
+    }
+
+    expect($presets->find($buyer->id, $preset)->quote)->toEqual($calculator->handle($buyer->id, $preset, 30, 30))
+        ->and($presets->find($buyer->id, $unlimited)->quote)->toEqual($calculator->handle($buyer->id, $unlimited, 30, null))
+        ->and($builders->find($buyer->id, $builder)->id)->toBe($builder)
+        ->and(fn () => $presets->find($buyer->id, $builder))->toThrow(ValidationException::class)
+        ->and(fn () => $builders->find($buyer->id, $preset))->toThrow(ValidationException::class);
+
+    $buyer->syncRoles(['member']);
+    expect($presets->find($buyer->id, $preset)->quote->totalPriceRials)->toBe(300_001)
+        ->and(fn () => $builders->find($buyer->id, $builder))->toThrow(AuthorizationException::class);
+
+    DB::table('sales_plan_prices')->where('plan_id', $preset)->update(['status' => 'draft']);
+    expect(fn () => $presets->find($buyer->id, $preset))->toThrow(ValidationException::class);
+
+    $buyer->forceFill(['is_active' => false])->save();
+    expect(fn () => $presets->find($buyer->id, $unlimited))->toThrow(AuthorizationException::class);
 });
 
 it('calculates reseller-only flexible volume and duration without floating point', function (): void {
