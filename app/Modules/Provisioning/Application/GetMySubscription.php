@@ -19,4 +19,13 @@ final readonly class GetMySubscription
     {
         return $this->subscriptions->detail($this->authorize->userId($viewer), $orderId);
     }
+
+    /**
+     * @param  list<int>  $orderIds
+     * @return list<SubscriptionSummary>
+     */
+    public function summaries(SubscriptionViewer $viewer, array $orderIds): array
+    {
+        return $this->subscriptions->summariesForOrders($this->authorize->userId($viewer), $orderIds);
+    }
 }

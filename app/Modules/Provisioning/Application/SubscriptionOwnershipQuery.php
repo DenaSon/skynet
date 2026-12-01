@@ -56,13 +56,26 @@ final readonly class SubscriptionOwnershipQuery
         $hasNext = count($ids) > $limit;
         $ids = array_slice($ids, 0, $limit);
 
-        $orders = $ids === [] ? [] : $this->orders->findMany($buyerId, $ids);
-        $states = $this->statesFor($orders);
-        $items = array_map(fn (OrderDetails $order): SubscriptionSummary => $this->summary($order, $states[$order->id] ?? null), $orders);
+        $items = $ids === [] ? [] : $this->summariesForOrders($buyerId, $ids);
 
         $last = $ids === [] ? null : $ids[count($ids) - 1];
 
         return new SubscriptionCursorPage($items, $hasNext ? $last : null);
+    }
+
+    /**
+     * Read local summaries in requested order, with fresh owner checks and
+     * bounded IDs. No provider mapping is read until all orders are authorized.
+     *
+     * @param  list<int>  $orderIds
+     * @return list<SubscriptionSummary>
+     */
+    public function summariesForOrders(int $buyerId, array $orderIds): array
+    {
+        $orders = $this->orders->findMany($buyerId, $orderIds);
+        $states = $this->statesFor($orders);
+
+        return array_map(fn (OrderDetails $order): SubscriptionSummary => $this->summary($order, $states[$order->id] ?? null), $orders);
     }
 
     /** @return array{total:int, activeRecorded:int, needsReview:int} */
