@@ -92,6 +92,11 @@ final class TelegramWebhookController
             return response('Update in progress.', 503)->header('Retry-After', '5');
         }
 
+        $completed = false;
+        if ($sales) {
+            MeasureSalesPerformance::start($request);
+        }
+
         try {
             if ($denix && $this->isBusinessUpdate($request)) {
                 $businessIntake->handle($request);
@@ -116,6 +121,7 @@ final class TelegramWebhookController
             }
 
             $receipts->processed($updateId, $context->key);
+            $completed = true;
         } catch (Throwable $exception) {
             $receipts->failed($updateId, $context->key);
 
@@ -155,6 +161,10 @@ final class TelegramWebhookController
             ]);
 
             return response('Update processing failed.', 500);
+        } finally {
+            if ($sales) {
+                MeasureSalesPerformance::finish($request, $completed);
+            }
         }
 
         return response()->noContent();
