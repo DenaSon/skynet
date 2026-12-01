@@ -414,7 +414,11 @@ final readonly class InspectAdminArianetIpv4Dependencies
         try {
             $snapshot = $this->dns->replacementRecord($actorId, $hostname);
             $record = $snapshot['record'];
-            $dnsSnapshots[$record['id']] = $snapshot;
+            $recordId = $record['id'] ?? null;
+            if (! is_string($recordId) || preg_match('/\A[a-f0-9]{32}\z/D', $recordId) !== 1) {
+                throw new RuntimeException('Invalid DNS record identity.');
+            }
+            $dnsSnapshots[$recordId] = $snapshot;
             if ($record['content'] !== $oldIp) {
                 $issues[] = 'یک رکورد DNS به IPv4 قبلی سرور اشاره نمی‌کند.';
             }
