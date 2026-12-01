@@ -27,7 +27,6 @@ const ARI8_NODE = '550e8400-e29b-41d4-a716-446655440181';
 const ARI8_PEER = '550e8400-e29b-41d4-a716-446655440182';
 const ARI8_PROFILE = '550e8400-e29b-41d4-a716-446655440183';
 const ARI8_INBOUND = '550e8400-e29b-41d4-a716-446655440184';
-const ARI8_INBOUND_2 = '550e8400-e29b-41d4-a716-446655440189';
 const ARI8_DOMAIN_HOST = '550e8400-e29b-41d4-a716-446655440185';
 const ARI8_DIRECT_HOST = '550e8400-e29b-41d4-a716-446655440186';
 const ARI8_PEER_HOST = '550e8400-e29b-41d4-a716-446655440187';
@@ -811,7 +810,7 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
 });
 
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
-function ari8Automatic(bool $multipleInbounds = false): array
+function ari8Automatic(?callable $beforeApply = null): array
 {
     $root = ari8Ready();
     $actor = $root['user']->id;
@@ -822,13 +821,13 @@ function ari8Automatic(bool $multipleInbounds = false): array
     $api = ari8Provider();
     $api->cloudIp = ARI8_OLD;
     $api->node['address'] = ARI8_OLD;
-    if ($multipleInbounds) {
-        $api->node['configProfile']['activeInbounds'][] = ['uuid' => ARI8_INBOUND_2];
-    }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
     $prepared = $changes->prepare($actor, ARI8_SERVER);
     expect($api->cloudPosts)->toBe(0);
+    if ($beforeApply !== null) {
+        $beforeApply($api);
+    }
     $changes->apply($actor, ARI8_SERVER, $prepared['token']);
     $id = $changes->status($actor, ARI8_SERVER)['id'];
     Queue::assertPushed(ContinueArianetIpv4ChangeJob::class,
@@ -996,37 +995,73 @@ it('uses a single confirmation to wait for Cloud then update the Node before DNS
     expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
 });
 
-it('treats active Node inbound UUIDs as an unordered set during v3 continuation', function (): void {
-    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic(multipleInbounds: true);
-
-    $api->cloudIp = ARI8_NEW;
-    $api->cloudActionStatus = 'success';
-    $job->handle($changes, $coordination);
-
-    $api->node['configProfile']['activeInbounds'] = array_reverse($api->node['configProfile']['activeInbounds']);
-    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
-
-    expect($api->node['address'])->toBe(ARI8_NEW)
-        ->and($api->record['content'])->toBe(ARI8_NEW)
-        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
-        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->cloudPosts)->toBe(1);
-});
-
-it('reports only changed Node identity field names when a confirmed Node changes before execution', function (): void {
+it('ignores mutable Node metadata while coordinating only its management endpoint', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job, 'id' => $id] = ari8Automatic();
 
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
     $job->handle($changes, $coordination);
-    $api->node['name'] = 'Changed Node';
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+
+    $api->node['name'] = 'Renamed in Remnawave';
+    $api->node['isConnected'] = false;
+    $api->node['isDisabled'] = true;
+    $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
+    $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
+
+    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
+        ->and($api->cloudPosts)->toBe(1);
+
+    $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
+});
+
+it('blocks a changed Node management port before any provider mutation', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->node['port'] = 2223;
 
     expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
-        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: name')
+        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: port')
         ->and($api->mutations)->toBe([])
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+});
+
+it('keeps the confirmation valid when only mutable Node metadata changes', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic(static function (object $api): void {
+        $api->node['name'] = 'Renamed before confirmation';
+        $api->node['isConnected'] = false;
+        $api->node['isDisabled'] = true;
+        $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
+        $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
+    });
+
+    expect($api->cloudPosts)->toBe(1)
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted');
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
+        ->and($api->mutations)->toBe([]);
+
+    $job->handle($changes, $coordination);
+    $job->handle($changes, $coordination);
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
 });
 
 it('continues verified Node and DNS writes after the Arianet write gate is disabled', function (): void {
@@ -1057,12 +1092,12 @@ it('continues verified Node and DNS writes after the Arianet write gate is disab
         ->and(config('services.arianet_cloud.writes_enabled'))->toBeFalse();
 });
 
-it('does not send an automatic write when the confirmed Node identity changes', function (): void {
+it('does not continue when the confirmed Node UUID changes', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job] = ari8Automatic();
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
-    $api->node['name'] = 'Changed Node';
+    $api->node['uuid'] = ARI8_PEER;
     $job->handle($changes, $coordination);
     expect($api->cloudPosts)->toBe(1)
         ->and($api->mutations)->toBe([])
