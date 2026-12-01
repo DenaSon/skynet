@@ -267,15 +267,16 @@ it('logs a failed owner binding separately and never infers completion from a ba
 
     expect(app(TrialEndMonitor::class)->scan())->toBe(0)
         ->and(DB::table('trial_claims')->find($id)->state)->toBe('active');
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_monitoring', [
+    Log::shouldHaveReceived('error')->with('denagate.operation.trial_monitoring', [
         'stage' => 'provider_read', 'reason_code' => 'trial_provider_unverified',
         'user_id' => $member->id, 'trial_id' => $id,
-    ]);
+    ])->once();
     $member->telegramAccount()->update(['telegram_user_id' => 9210009]);
     expect(app(TrialEndMonitor::class)->scan())->toBe(0);
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_monitoring', [
+    Log::shouldHaveReceived('error')->with('denagate.operation.trial_monitoring', [
         'stage' => 'provider_read', 'reason_code' => 'trial_owner_unverified',
         'user_id' => $member->id, 'trial_id' => $id,
-    ]);
+    ])->once();
+    Log::shouldHaveReceived('error')->twice();
     expect(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
 });
