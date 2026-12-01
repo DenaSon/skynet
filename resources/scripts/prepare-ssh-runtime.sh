@@ -22,6 +22,12 @@ getent group www-data >/dev/null
 chown www:www-data "$LOG_DIR"
 chmod 2775 "$LOG_DIR"
 
+# A newly mounted volume is empty. Create the single-channel log without
+# truncating an existing file, before repairing ownership for both users.
+if [ ! -e "$LOG_DIR/laravel.log" ] && [ ! -L "$LOG_DIR/laravel.log" ]; then
+    (umask 0002; set -C; : > "$LOG_DIR/laravel.log") || [ -f "$LOG_DIR/laravel.log" ]
+fi
+
 for logfile in "$LOG_DIR"/laravel*.log; do
     [ -e "$logfile" ] || [ -L "$logfile" ] || continue
     if [ -L "$logfile" ] || [ ! -f "$logfile" ]; then
