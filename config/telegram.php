@@ -5,6 +5,8 @@ return [
     // Never accept webhooks unless it is configured.
     'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
     'bot_username' => env('TELEGRAM_BOT_USERNAME'),
+    // Deployment-only pilot switch; keep disabled until Telegram permits real widget delivery.
+    'admin_node_widget_enabled' => false,
     'sales' => [
         'enabled' => env('TELEGRAM_SALES_ENABLED', false),
         'token' => env('TELEGRAM_SALES_TOKEN'),

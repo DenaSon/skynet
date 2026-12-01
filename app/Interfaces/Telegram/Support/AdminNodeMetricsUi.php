@@ -52,7 +52,6 @@ final readonly class AdminNodeMetricsUi
 
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی آمار', callback_data: 'metrics:refresh'))
-            ->addRow(InlineKeyboardButton::make('نمای تعاملی نودها', callback_data: 'metrics:widget'))
             ->addRow(InlineKeyboardButton::make('📈 گزارش مصرف', callback_data: 'metrics:range:7'))
             ->addRow(InlineKeyboardButton::make('🖥️ مدیریت نودها', callback_data: 'node1:list:1'))
             ->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'))
@@ -60,6 +59,10 @@ final readonly class AdminNodeMetricsUi
                 $simple ? '✨ نمای جدید' : '📝 نمای ساده',
                 callback_data: $simple ? 'metrics:refresh' : 'metrics:simple',
             ));
+
+        if (config('telegram.admin_node_widget_enabled', false) === true) {
+            $keyboard->addRow(InlineKeyboardButton::make('نمای تعاملی نودها', callback_data: 'metrics:widget'));
+        }
 
         if ($snapshot['state'] !== 'available') {
             $message = "📊 مانیتورینگ سرورها\n\nاطلاعات فعلاً در دسترس نیست. اتصال پنل را بررسی کنید و دوباره تلاش کنید.";
@@ -121,6 +124,13 @@ final readonly class AdminNodeMetricsUi
     /** WIDGET-01A: a private, protected, read-only snapshot; no widget requests. */
     public function showWidget(Nutgram $bot): void
     {
+        if (config('telegram.admin_node_widget_enabled', false) !== true) {
+            // Old inline keyboards remain usable without attempting widget delivery.
+            $this->show($bot);
+
+            return;
+        }
+
         $telegramId = $this->private->id($bot);
         if ($telegramId === null) {
             return;

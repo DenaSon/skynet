@@ -284,6 +284,7 @@ it('shows the latest endpoint-bound TCP observation in both Rich and native moni
 });
 
 it('sends an optional protected non-shared Node widget using the existing read-only snapshot', function (): void {
+    config()->set('telegram.admin_node_widget_enabled', true);
     met01Root();
     met01Fake();
 
@@ -314,6 +315,7 @@ it('sends an optional protected non-shared Node widget using the existing read-o
 });
 
 it('denies Node widget access for groups and non-root actors before provider reads', function (): void {
+    config()->set('telegram.admin_node_widget_enabled', true);
     met01Root();
     met01Root(954002, false);
     met01Fake();
@@ -325,6 +327,7 @@ it('denies Node widget access for groups and non-root actors before provider rea
 });
 
 it('keeps Node widget unavailable data distinct from a zero inventory', function (): void {
+    config()->set('telegram.admin_node_widget_enabled', true);
     met01Root();
     met01Fake(nodes: false);
 
@@ -334,4 +337,42 @@ it('keeps Node widget unavailable data distinct from a zero inventory', function
 
     Http::assertSentCount(1);
     met01AssertOnlyGets();
+});
+
+it('hides the paused Node widget from monitoring and routes old buttons to the existing view', function (): void {
+    expect(config('telegram.admin_node_widget_enabled'))->toBeFalse();
+    met01Root();
+    met01Fake();
+
+    met01Bot()->hearText('/metrics')->reply()
+        ->assertCalled('sendRichMessage', 1)
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $data = json_encode(FakeNutgram::getActualData($request), JSON_THROW_ON_ERROR);
+
+            return ! str_contains($data, 'metrics:widget')
+                && str_contains($data, 'metrics:refresh')
+                && str_contains($data, 'metrics:range:7')
+                && str_contains($data, 'node1:list:1')
+                && str_contains($data, 'menu:admin:servers')
+                && str_contains($data, 'metrics:simple');
+        }, index: 0);
+
+    met01Bot()->hearCallbackQueryData('metrics:widget')->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertCalled('editMessageText')
+        ->assertCalled('sendWidget', 0);
+
+    Http::assertSentCount(12);
+    met01AssertOnlyGets();
+});
+
+it('preserves access checks for old Node widget buttons while the pilot is paused', function (): void {
+    met01Root();
+    met01Root(954002, false);
+    met01Fake();
+
+    met01Bot(954001, false)->hearCallbackQueryData('metrics:widget')->reply()->assertNoReply();
+    met01Bot(954002)->hearCallbackQueryData('metrics:widget')->reply()->assertCalled('sendWidget', 0);
+
+    Http::assertNothingSent();
 });
