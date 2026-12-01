@@ -283,24 +283,6 @@ final readonly class CoordinateAdminArianetIpv4
         }
     }
 
-    /** Execute one step directly; the normal queue uses continueDns(). */
-    public function executeNext(
-        int $actorId,
-        int $serverId,
-        int $index,
-        ?int $expectedOperationId = null,
-    ): void {
-        $this->access->handle($actorId);
-        if (! $this->enabled()) {
-            throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
-        }
-
-        [$row, $state] = $this->load($serverId, $actorId);
-        $this->assertExpectedOperation($row, $expectedOperationId);
-        $this->assertCloudAndInventory($actorId, $serverId, $state);
-        $this->executeClaimedStep($actorId, $serverId, $row, $state, $index);
-    }
-
     /** GET-only recovery for a step whose provider result was uncertain. */
     public function reconcile(
         int $actorId,
