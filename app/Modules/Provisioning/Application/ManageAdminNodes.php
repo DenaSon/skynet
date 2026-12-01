@@ -135,10 +135,10 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * Return only the management endpoints used by ARI-03 v3 identity and
-     * peer-IP collision checks. Node labels, status and configuration are ignored.
+     * Return only Node UUIDs and management addresses for v3 peer-IP collision checks.
+     * Peer names, status, ports and configuration do not participate in this inventory.
      *
-     * @return list<array{uuid:string,address:string,port:int}>
+     * @return list<array{uuid:string,address:string}>
      */
     public function managementEndpoints(int $actorId): array
     {
@@ -148,7 +148,7 @@ final readonly class ManageAdminNodes
             throw new UnexpectedValueException('Node inventory exceeds the bounded management endpoint view.');
         }
 
-        return array_map(static fn (array $node): array => self::managementEndpointFromNode($node), $nodes);
+        return array_map(static fn (array $node): array => self::managementAddressFromNode($node), $nodes);
     }
 
     /**
@@ -540,20 +540,33 @@ final readonly class ManageAdminNodes
 
     /**
      * @param array<string,mixed> $node
+     * @return array{uuid:string,address:string}
+     */
+    private static function managementAddressFromNode(array $node): array
+    {
+        $uuid = $node['uuid'] ?? null;
+        $address = $node['address'] ?? null;
+        if (! is_string($uuid) || ! self::uuidValid($uuid)
+            || ! is_string($address) || ! self::validManagementAddress($address)) {
+            throw new UnexpectedValueException('Node management address is incomplete.');
+        }
+
+        return ['uuid' => strtolower($uuid), 'address' => $address];
+    }
+
+    /**
+     * @param array<string,mixed> $node
      * @return array{uuid:string,address:string,port:int}
      */
     private static function managementEndpointFromNode(array $node): array
     {
-        $uuid = $node['uuid'] ?? null;
-        $address = $node['address'] ?? null;
+        $endpoint = self::managementAddressFromNode($node);
         $port = $node['port'] ?? null;
-        if (! is_string($uuid) || ! self::uuidValid($uuid)
-            || ! is_string($address) || ! self::validManagementAddress($address)
-            || ! is_int($port) || $port < 1 || $port > 65535) {
-            throw new UnexpectedValueException('Node management endpoint is incomplete.');
+        if (! is_int($port) || $port < 1 || $port > 65535) {
+            throw new UnexpectedValueException('Node management port is incomplete.');
         }
 
-        return ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
+        return $endpoint + ['port' => $port];
     }
 
     private static function validManagementAddress(mixed $address): bool
