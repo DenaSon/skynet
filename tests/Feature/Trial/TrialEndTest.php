@@ -9,10 +9,15 @@ use App\Interfaces\Telegram\Notifications\TrialEndMonitor;
 use App\Modules\Trial\Application\EndFreeTrial;
 use App\Modules\Trial\Application\ProvisionFreeTrial;
 use App\Modules\Trial\Application\ReadFreeTrial;
+use App\Modules\Trial\Application\ReserveFreeTrial;
 use App\Settings\OperationalSettings;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\Support\FreeTrialFixtures;
 
 uses(RefreshDatabase::class, FreeTrialFixtures::class);
@@ -186,4 +191,91 @@ it('retries a known Telegram 429 rejection without duplicating an accepted notic
     $worker->handle(app(TelegramNotificationSender::class));
     expect($this->trialTelegramAttempts)->toBe(2)
         ->and(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('sent');
+});
+
+it('ends an existing trial after a role or permission change without granting new trial access', function (string $identity, string $endReason): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    if ($identity === 'permission') {
+        $member->givePermissionTo(Permission::findOrCreate('trial.fixture.extra', 'web'));
+    } else {
+        $member->syncRoles([Role::findOrCreate($identity, 'web')]);
+    }
+
+    $reads = app(ReadFreeTrial::class);
+    expect(fn () => app(ReserveFreeTrial::class)->assertEligible($member->id, 9210001))->toThrow(AuthorizationException::class)
+        ->and(fn () => $reads->find($member->id, 9210001))->toThrow(AuthorizationException::class)
+        ->and(fn () => $reads->connection($member->id, 9210001))->toThrow(AuthorizationException::class);
+    expect($reads->monitorStatus($member->id, 9210001)->ended())->toBeFalse();
+
+    if ($endReason === 'time') {
+        $this->travel(2)->hours();
+    } else {
+        $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES;
+    }
+
+    Log::spy();
+    $monitor = app(TrialEndMonitor::class);
+    expect($monitor->scan())->toBe(1)
+        ->and($monitor->scan())->toBe(0)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('ended')
+        ->and(DB::table('trial_claims')->find($id)->end_reason)->toBe($endReason);
+    $delivery = DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->sole();
+    $worker = new DispatchTelegramNotification((int) $delivery->id);
+    $worker->handle(app(TelegramNotificationSender::class));
+    $worker->handle(app(TelegramNotificationSender::class));
+    expect($this->trialTelegramAttempts)->toBe(1)
+        ->and(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('sent')
+        ->and(DB::table('trial_claims')->find($id)->end_notice_sent_at)->not->toBeNull();
+    Log::shouldNotHaveReceived('error');
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'trial-panel.test') && $request->method() === 'PATCH');
+    expect(DB::table('sales_orders')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('trial_claims')->count())->toBe(1);
+})->with([
+    ['reseller', 'time'],
+    ['reseller', 'traffic'],
+    ['admin', 'time'],
+    ['super-admin', 'time'],
+    ['permission', 'traffic'],
+]);
+
+it('still rejects mismatched or inactive existing trial owners before provider reads', function (): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $other = $this->trialMember(9210002);
+    $this->travel(2)->hours();
+    $reads = app(ReadFreeTrial::class);
+    expect(fn () => $reads->monitorStatus($member->id, 9210002))->toThrow(AuthorizationException::class)
+        ->and(fn () => $reads->monitorStatus($other->id, 9210002))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(EndFreeTrial::class)->handle($other->id, 9210001))->toThrow(AuthorizationException::class);
+    $member->forceFill(['is_active' => false])->save();
+    expect(fn () => $reads->monitorStatus($member->id, 9210001))->toThrow(AuthorizationException::class);
+    expect(DB::table('trial_claims')->find($id)->state)->toBe('active')
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
+    Http::assertSentCount(1);
+});
+
+it('logs a failed owner binding separately and never infers completion from a bad provider tuple', function (): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $this->travel(2)->hours();
+    $this->trialRemote['trafficLimitBytes']++;
+    Log::spy();
+
+    expect(app(TrialEndMonitor::class)->scan())->toBe(0)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('active');
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_monitoring', [
+        'stage' => 'provider_read', 'reason_code' => 'trial_provider_unverified',
+        'user_id' => $member->id, 'trial_id' => $id,
+    ]);
+    $member->telegramAccount()->update(['telegram_user_id' => 9210009]);
+    expect(app(TrialEndMonitor::class)->scan())->toBe(0);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_monitoring', [
+        'stage' => 'provider_read', 'reason_code' => 'trial_owner_unverified',
+        'user_id' => $member->id, 'trial_id' => $id,
+    ]);
+    expect(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
 });

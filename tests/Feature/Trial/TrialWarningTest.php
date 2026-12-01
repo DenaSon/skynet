@@ -6,12 +6,14 @@ use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
 use App\Interfaces\Telegram\Notifications\TelegramNotificationSender;
 use App\Interfaces\Telegram\Notifications\TrialEndMonitor;
 use App\Interfaces\Telegram\Notifications\TrialWarningNotifications;
+use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Trial\Application\ProvisionFreeTrial;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Spatie\Permission\Models\Role;
 use Tests\Support\FreeTrialFixtures;
 
 uses(RefreshDatabase::class, FreeTrialFixtures::class);
@@ -89,7 +91,11 @@ it('does not warn on disabled or unknown provider data and logs safe evidence fo
     Log::spy();
     $this->trialProviderStatus = 503;
     app(TrialEndMonitor::class)->scan();
-    Log::shouldHaveReceived('warning')->with('Trial monitoring unavailable.', ['trial_id' => $this->claimId])->once();
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.trial_monitoring', [
+        'stage' => 'provider_read', 'reason_code' => 'provider_unavailable', 'http_status' => 503,
+        'user_id' => (int) DB::table('trial_claims')->where('id', $this->claimId)->value('user_id'),
+        'trial_id' => $this->claimId,
+    ]);
     $this->trialProviderStatus = 200;
     $this->trialRemote['status'] = 'DISABLED';
     app(TrialEndMonitor::class)->scan();
@@ -124,4 +130,21 @@ it('provides read-only safe diagnosis including failed outbox deliveries', funct
     expect(DB::table('trial_claims')->find($this->claimId)->state)->toBe('active')
         ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
     $this->artisan('sales:trials:inspect', ['id' => 'invalid'])->assertFailed();
+});
+
+it('continues monitoring and delivers a pending warning to the same owner after promotion to reseller', function (): void {
+    $owner = User::query()->findOrFail((int) DB::table('trial_claims')->where('id', $this->claimId)->value('user_id'));
+    $owner->syncRoles([Role::findOrCreate('reseller', 'web')]);
+    $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES - 1;
+    $this->travel(115)->minutes();
+    app(TrialEndMonitor::class)->scan();
+    $deliveries = DB::table('telegram_notification_deliveries')->whereIn('event_type', ['TrialExpiring5m', 'TrialLowTraffic'])->get();
+    expect($deliveries)->toHaveCount(2);
+    foreach ($deliveries as $delivery) {
+        (new DispatchTelegramNotification((int) $delivery->id))->handle(app(TelegramNotificationSender::class));
+        expect(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('sent');
+    }
+    expect($this->trialTelegramAttempts)->toBe(2);
+    $this->artisan('sales:trials:inspect', ['id' => $this->claimId])
+        ->expectsOutputToContain('"provider_read":"ok"')->assertSuccessful();
 });

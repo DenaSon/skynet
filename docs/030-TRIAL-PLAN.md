@@ -1,3 +1,7 @@
+## Trial lifecycle owner correction (2026-12-02)
+
+An already activated trial may outlive its owner's ordinary-member role. Monitor, expiry, warning delivery and the read-only inspect command use `ReadFreeTrial::monitorStatus`, checking active user and exact currently linked Telegram ID before/after provider GET, independent of role/permissions. Keep claim owner, immutable reference/provider tuple and fresh binding verification. New reservation, provisioning admission, user-facing status/connection and activation notice retain the existing ordinary-member restrictions. Existing monitor reachability/settings, time/traffic rules, terminal outbox and send fence remain; no remote disable/PATCH, new lock, schema, or provider write. Replace the old generic monitor warning with the existing safe critical-operation log, including trial/user IDs and fixed owner/binding/provider reason or HTTP status, never provider payload/credentials. Real deployment and recheck of the affected trial remain separate from CI.
+
 # TRIAL — DenaGate free evaluation subscription
 
 **Approved scope, 2026-10-26:** one free **2-hour / 250 MiB** evaluation for an active ordinary Sales Bot member without previous paid purchases. No reseller access, renewal, Sales order, Billing journal, referral reward, new CRM, marketing engine or provider webhook. Source/CI completion is separate from live Telegram/Remnawave acceptance and Production rollout.
