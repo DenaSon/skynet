@@ -195,8 +195,8 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 && strtolower($host['address']) === strtolower($nodeAddress);
 
             // A direct-IP Node has no management hostname to compare against.
-            // For a legacy unassigned Host, require both active configuration
-            // membership and independent managed-DNS evidence of the old IP.
+            // For a legacy unassigned Host, require independent managed-DNS
+            // evidence of the old IP and exclude endpoints owned by peer Nodes.
             if ($directNode && $members === [] && ! $possibleLegacy
                 && ! isset($peerAddresses[strtolower($host['address'])])
                 && filter_var($host['address'], FILTER_VALIDATE_IP) === false
