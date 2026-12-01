@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -235,15 +236,22 @@ final readonly class ManageAdminHosts
             }
 
             $this->authorizeWrite($actorId);
-            $this->factory->make()->call('HostsController_updateHost', body: [
-                'uuid' => $uuid,
-                'remark' => $remark,
-            ]);
+            try {
+                $this->factory->make()->call('HostsController_updateHost', body: [
+                    'uuid' => $uuid,
+                    'remark' => $remark,
+                ]);
 
-            $updated = $this->one($actorId, $uuid);
-            if ($updated['remark'] !== $remark) {
-                throw new UnexpectedValueException('Host remark update could not be verified.');
+                $updated = $this->one($actorId, $uuid);
+                if ($updated['remark'] !== $remark) {
+                    throw new UnexpectedValueException('Host remark update could not be verified.');
+                }
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('host_operation', 'remark', [], $exception, $uuid);
+
+                throw $exception;
             }
+
         });
     }
 
@@ -335,24 +343,31 @@ final readonly class ManageAdminHosts
 
             // Created disabled so it cannot silently appear in live customer
             // subscriptions before the operator completes HOST-02 and checks it.
-            $response = $this->factory->make()->call('HostsController_createHost', body: [
-                'inbound' => [
-                    'configProfileUuid' => $profileUuid,
-                    'configProfileInboundUuid' => $inboundUuid,
-                ],
-                'remark' => $remark,
-                'address' => $address,
-                'port' => $port,
-                'isDisabled' => true,
-            ]);
+            try {
+                $response = $this->factory->make()->call('HostsController_createHost', body: [
+                    'inbound' => [
+                        'configProfileUuid' => $profileUuid,
+                        'configProfileInboundUuid' => $inboundUuid,
+                    ],
+                    'remark' => $remark,
+                    'address' => $address,
+                    'port' => $port,
+                    'isDisabled' => true,
+                ]);
 
-            $created = is_array($response) ? ($response['response'] ?? null) : null;
-            if (! is_array($created) || ! self::uuidValid($created['uuid'] ?? null)) {
-                // Do not retry. An ambiguous POST response may mean it succeeded.
-                throw new UnexpectedValueException('Host creation outcome could not be verified.');
+                $created = is_array($response) ? ($response['response'] ?? null) : null;
+                if (! is_array($created) || ! self::uuidValid($created['uuid'] ?? null)) {
+                    // Do not retry. An ambiguous POST response may mean it succeeded.
+                    throw new UnexpectedValueException('Host creation outcome could not be verified.');
+                }
+
+                return strtolower($created['uuid']);
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('host_operation', 'create', [], $exception);
+
+                throw $exception;
             }
 
-            return strtolower($created['uuid']);
         });
     }
 
@@ -401,12 +416,18 @@ final readonly class ManageAdminHosts
             }
             $this->authorizeWrite($actorId);
             $api = $this->factory->make();
-            match ($mode) {
-                'edit' => $api->call('HostsController_updateHost', body: ['uuid' => $uuid, ...$fields]),
-                'enable' => $api->call('HostsBulkActionsController_enableHosts', body: ['uuids' => [$uuid]]),
-                'disable' => $api->call('HostsBulkActionsController_disableHosts', body: ['uuids' => [$uuid]]),
-                'delete' => $api->call('HostsController_deleteHost', pathParameters: ['uuid' => $uuid]),
-            };
+            try {
+                match ($mode) {
+                    'edit' => $api->call('HostsController_updateHost', body: ['uuid' => $uuid, ...$fields]),
+                    'enable' => $api->call('HostsBulkActionsController_enableHosts', body: ['uuids' => [$uuid]]),
+                    'disable' => $api->call('HostsBulkActionsController_disableHosts', body: ['uuids' => [$uuid]]),
+                    'delete' => $api->call('HostsController_deleteHost', pathParameters: ['uuid' => $uuid]),
+                };
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('host_operation', $mode, [], $exception, $uuid);
+
+                throw $exception;
+            }
             // Transport acknowledgement is not proof of client connectivity.
         });
     }
@@ -446,7 +467,14 @@ final readonly class ManageAdminHosts
             $operation = $mode === 'enable'
                 ? 'HostsBulkActionsController_enableHosts'
                 : 'HostsBulkActionsController_disableHosts';
-            $this->factory->make()->call($operation, body: ['uuids' => $uuids]);
+            try {
+                $this->factory->make()->call($operation, body: ['uuids' => $uuids]);
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('host_operation', 'batch', [], $exception);
+
+                throw $exception;
+            }
+
         });
     }
 

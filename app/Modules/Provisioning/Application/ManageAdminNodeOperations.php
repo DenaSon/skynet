@@ -7,9 +7,11 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -73,23 +75,28 @@ final readonly class ManageAdminNodeOperations
 
             // Send at most one request. Any timeout, malformed response or
             // transport failure is uncertain and must never trigger a retry.
-            if ($mode === 'edit') {
-                $response = $api->update($actual['uuid'], $changes);
-                $this->assertIdentity($response, $actual['uuid']);
-            } elseif ($mode === 'enable') {
-                $response = $api->enable($actual['uuid']);
-                $this->assertIdentity($response, $actual['uuid']);
-            } elseif ($mode === 'disable') {
-                $response = $api->disable($actual['uuid']);
-                $this->assertIdentity($response, $actual['uuid']);
-            } elseif ($mode === 'restart') {
-                $api->restart($actual['uuid']);
-            } elseif ($mode === 'reset') {
-                $api->resetTraffic($actual['uuid']);
-            } else {
-                $api->delete($actual['uuid']);
-            }
+            try {
+                if ($mode === 'edit') {
+                    $response = $api->update($actual['uuid'], $changes);
+                    $this->assertIdentity($response, $actual['uuid']);
+                } elseif ($mode === 'enable') {
+                    $response = $api->enable($actual['uuid']);
+                    $this->assertIdentity($response, $actual['uuid']);
+                } elseif ($mode === 'disable') {
+                    $response = $api->disable($actual['uuid']);
+                    $this->assertIdentity($response, $actual['uuid']);
+                } elseif ($mode === 'restart') {
+                    $api->restart($actual['uuid']);
+                } elseif ($mode === 'reset') {
+                    $api->resetTraffic($actual['uuid']);
+                } else {
+                    $api->delete($actual['uuid']);
+                }
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('node_operation', $mode, [], $exception, $actual['uuid']);
 
+                throw $exception;
+            }
             // A 202 or 204 only acknowledges the request; live execution must
             // be confirmed by subsequent panel reads, not this audit entry.
             Log::info('node02.operator_request_accepted', ['actor_id' => $actorId, 'mode' => $mode]);

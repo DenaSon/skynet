@@ -7,8 +7,10 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -485,13 +487,20 @@ final readonly class ManageAdminNodes
                     'activeInbounds' => array_map('strtolower', $chosen),
                 ],
             ];
-            $created = $api->create($data);
+            try {
+                $created = $api->create($data);
 
-            if (! self::uuidValid($created['uuid'] ?? null)) {
-                throw new UnexpectedValueException('Node create outcome is not verifiable.');
+                if (! self::uuidValid($created['uuid'] ?? null)) {
+                    throw new UnexpectedValueException('Node create outcome is not verifiable.');
+                }
+
+                return strtolower($created['uuid']);
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('node_operation', 'create', [], $exception);
+
+                throw $exception;
             }
 
-            return strtolower($created['uuid']);
         });
     }
 

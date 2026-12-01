@@ -7,9 +7,11 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * NODE-03: one confirmed, bounded batch over the existing Remnawave Nodes API.
@@ -91,20 +93,26 @@ final readonly class ManageAdminNodeBatch
 
             $this->authorizeWrite($actorId);
             $api = new RemnawaveNodesApi($this->factory->make());
-            if ($mode === 'reorder') {
-                $positions = [];
-                foreach ($uuids as $index => $uuid) {
-                    $positions[] = ['uuid' => $uuid, 'viewPosition' => $index];
+            try {
+                if ($mode === 'reorder') {
+                    $positions = [];
+                    foreach ($uuids as $index => $uuid) {
+                        $positions[] = ['uuid' => $uuid, 'viewPosition' => $index];
+                    }
+                    $api->reorder($positions);
+                } elseif ($mode === 'restart-all') {
+                    $api->restartAll();
+                } elseif ($mode === 'profile') {
+                    $api->changeProfiles($uuids, $payload['configProfile']);
+                } elseif ($mode === 'update') {
+                    $api->bulkUpdate($uuids, $payload);
+                } else {
+                    $api->bulkAction($uuids, strtoupper($mode === 'reset' ? 'RESET_TRAFFIC' : $mode));
                 }
-                $api->reorder($positions);
-            } elseif ($mode === 'restart-all') {
-                $api->restartAll();
-            } elseif ($mode === 'profile') {
-                $api->changeProfiles($uuids, $payload['configProfile']);
-            } elseif ($mode === 'update') {
-                $api->bulkUpdate($uuids, $payload);
-            } else {
-                $api->bulkAction($uuids, strtoupper($mode === 'reset' ? 'RESET_TRAFFIC' : $mode));
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('node_operation', 'batch', [], $exception);
+
+                throw $exception;
             }
             // A successful HTTP response acknowledges only submission, not changed node state.
             Log::info('node03.batch_request_accepted', ['actor_id' => $actorId, 'mode' => $mode, 'count' => count($uuids)]);

@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\NodeSshInstaller;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use RuntimeException;
@@ -201,12 +202,15 @@ final readonly class ManageNodeInstallation
             InstallRemnawaveNode::dispatch($identifier);
             // Non-secret pointer for returning to the latest setup from Node management.
             Cache::put('nw02:last:'.$actorId, $identifier, now()->addHours(3));
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             Cache::forget('nw02:access:'.$identifier);
             Cache::forget('nw02:status:'.$identifier);
             Cache::forget('nw02:active-host:'.$ip);
             Cache::forget($reservation);
-            throw new RuntimeException('Could not enqueue Node setup.');
+            $failure = new RuntimeException('Could not enqueue Node setup.', 0, $exception);
+            CriticalOperationLog::failure('node_installation', 'queue_dispatch', [], $failure);
+
+            throw $failure;
         }
 
         return $identifier;
@@ -290,6 +294,7 @@ final readonly class ManageNodeInstallation
         if (($state['state'] ?? null) !== 'queued') {
             return;
         }
+        $stage = 'preflight';
         try {
             $this->guard();
             $access = $this->credentials($identifier);
@@ -302,23 +307,29 @@ final readonly class ManageNodeInstallation
             }
             $state['state'] = 'launching';
             $this->persist($identifier, $state);
+            $stage = 'key_generation';
             $response = $this->factory->make()->call('KeygenController_generateKey');
             $secret = is_array($response) ? ($response['response']['secretKey'] ?? null) : null;
             if (! is_string($secret)) {
                 throw new RuntimeException('Invalid keygen API response.');
             }
+            $stage = 'ssh_start';
             $this->installer->start(
                 $access['ip'], $access['port'], $access['username'],
                 $this->credential($access), $access['knownHost'], $secret, $identifier,
                 $access['authMode'] ?? 'password',
             );
+            $stage = 'local_completion';
             $state['state'] = 'started';
             $this->persist($identifier, $state);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // SSH might have started the detached task despite a lost response.
             // Never enqueue the same operation automatically a second time.
             $state['state'] = 'uncertain';
             $this->persist($identifier, $state);
+            if (! CriticalOperationLog::expected($exception)) {
+                CriticalOperationLog::failure('node_installation', $stage, [], $exception);
+            }
         }
     }
 
@@ -342,6 +353,9 @@ final readonly class ManageNodeInstallation
                 if ($remote !== 'unknown') {
                     $state['state'] = $remote;
                     $this->persist($identifier, $state);
+                    if ($remote === 'failed') {
+                        CriticalOperationLog::failure('node_installation', 'install_result', [], new RuntimeException('Node installation reported failure.'));
+                    }
                     if ($remote === 'running') {
                         Cache::forget('nw02:access:'.$identifier);
                     }
