@@ -6,6 +6,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use SergiX44\Nutgram\Handlers\Handler;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -28,9 +29,11 @@ function mb03Registrations(string $path): array
             $this->routes[] = 'command:'.$pattern;
         }
 
-        public function onCallbackQueryData(string $pattern, mixed $handler): void
+        public function onCallbackQueryData(string $pattern, mixed $handler): Handler
         {
             $this->routes[] = 'callback:'.$pattern;
+
+            return new Handler($handler, $pattern);
         }
 
         public function onPhoto(mixed $handler): void

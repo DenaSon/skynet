@@ -835,6 +835,61 @@ function ari8Automatic(): array
         'job' => new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $id), 'id' => $id];
 }
 
+it('handles the automatic continuation button exactly once and preserves the existing Cloud request', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+
+    Queue::fake();
+    $bot = ari8Bot();
+    $bot->hearCallbackQueryData('ari7:continue:'.ARI8_SERVER.':1:'.$id.':3')->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
+            $data = ari8Payload($request);
+            $buttons = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return str_contains($buttons, 'ari7:continue:'.ARI8_SERVER.':1:'.$id.':3');
+        }, index: 1);
+
+    expect($bot)->toBeInstanceOf(FakeNutgram::class);
+    expect($bot->getRequestHistory())->toHaveCount(2);
+    Queue::assertPushed(ContinueArianetIpv4ChangeJob::class, 1);
+    expect($api->cloudPosts)->toBe(1)
+        ->and($api->mutations)->toBe([]);
+});
+
+it('routes each versioned coordination callback only once without falling through to its legacy handler', function (string $action): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+    $operationId = $service->status($root['user']->id, ARI8_SERVER)['operationId'];
+    $callback = 'ari7:'.$action.':'.ARI8_SERVER.':1:'.($action === 'step' ? '0:' : '').($operationId + 1).':2';
+
+    $bot = ari8Bot();
+    $bot->hearCallbackQueryData($callback)->reply();
+
+    expect($bot)->toBeInstanceOf(FakeNutgram::class);
+    expect($bot->getRequestHistory())->toHaveCount(2)
+        ->and($api->mutations)->toBe([]);
+})->with(['plan', 'continue', 'step', 'reconcile', 'accept']);
+
+it('keeps exact legacy coordination callbacks read-only without matching versioned routes', function (string $action): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $callback = 'ari7:'.$action.':'.ARI8_SERVER.':1'.($action === 'step' ? ':0' : '');
+
+    $bot = ari8Bot();
+    $bot->hearCallbackQueryData($callback)->reply();
+
+    expect($bot)->toBeInstanceOf(FakeNutgram::class);
+    expect($bot->getRequestHistory())->toHaveCount(2)
+        ->and($api->mutations)->toBe([])
+        ->and(DB::table('arianet_cloud_ipv4_changes')->where('actor_user_id', $root['user']->id)->value('coordination_state'))->toBeNull();
+})->with(['plan', 'continue', 'step', 'reconcile', 'accept']);
+
 it('verifies manually applied v3 Node and DNS changes through GET-only checks', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job, 'id' => $id] = ari8Automatic();

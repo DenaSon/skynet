@@ -647,45 +647,46 @@ $bot->onCommand('servers', function (Nutgram $bot): void {
 // ARI-03: explicit coordination of verified DNS records and Node management IP.
 $bot->onCallbackQueryData('ari7:status:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 $bot->onCallbackQueryData('ari7:prepare:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 $bot->onCallbackQueryData('ari7:plan:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'plan', $id, $page, null, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId')->whereNumber('version');
 $bot->onCallbackQueryData('ari7:continue:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'continue', $id, $page, null, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId')->whereNumber('version');
 $bot->onCallbackQueryData('ari7:step:{id}:{page}:{index}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $index, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'step', $id, $page, $index, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('index')->whereNumber('operationId')->whereNumber('version');
 $bot->onCallbackQueryData('ari7:reconcile:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'reconcile', $id, $page, null, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId')->whereNumber('version');
 $bot->onCallbackQueryData('ari7:verify-manual:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'verify-manual', $id, $page, null, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId')->whereNumber('version');
 $bot->onCallbackQueryData('ari7:accept:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'accept', $id, $page, null, $operationId, $version);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId')->whereNumber('version');
 
 // Legacy callbacks are intentionally read-only and cannot target a later journal.
+// Numeric constraints prevent Nutgram's default wildcard from swallowing extra colon-separated fields.
 $bot->onCallbackQueryData('ari7:plan:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 $bot->onCallbackQueryData('ari7:continue:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 $bot->onCallbackQueryData('ari7:step:{id}:{page}:{index}', function (Nutgram $bot, string $id, string $page, string $index): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page')->whereNumber('index');
 $bot->onCallbackQueryData('ari7:reconcile:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 $bot->onCallbackQueryData('ari7:accept:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'prepare', $id, $page);
-});
+})->whereNumber('id')->whereNumber('page');
 
 // ARI-03C: root-only GET impact audit of related Nodes, Hosts and DNS.
 $bot->onCallbackQueryData('ari6:impact:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {

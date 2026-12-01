@@ -8,6 +8,8 @@ One final Rich RTL preview with native fallback, one confirmation, then a result
 
 ## ARI-03 — simplified IPv4 change (2026-11-30)
 
+All coordination callback parameters are constrained to numeric fields at routing time so a versioned action cannot also match an older, shorter callback pattern. Legacy buttons remain read-only; existing operation ID/version checks and the one-shot Cloud request are unchanged.
+
 New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation in the normal path. Keep independent client-test acceptance, explicit recovery for uncertain results and legacy plan controls. No internal phase names or GET terminology in new operator copy.
 
 ## ARI-06 — Cloud operations UX (2026-11-24)
