@@ -156,7 +156,7 @@ final readonly class AdminHostOperationsUi
         }
         $lines = ['پیش‌نمایش تغییر ریمارک هاست‌های نود'];
         foreach ($changes as $i => $change) {
-            $lines[] = "\n".($i + 1).". ".$change['remark']."\n→ ".$change['newRemark'];
+            $lines[] = "\n".($i + 1).'. '.$change['remark']."\n→ ".$change['newRemark'];
         }
         $message = implode("\n", $lines).$summary;
         // Never confirm more than can be shown completely in a Telegram message.
@@ -187,7 +187,7 @@ final readonly class AdminHostOperationsUi
                 'unverified' => 'نتیجه نامشخص؛ دوباره ارسال نشد',
                 default => 'انجام نشد',
             };
-            $lines[] = "\n".($i + 1).". ".$change['newRemark']."\n".$status;
+            $lines[] = "\n".($i + 1).'. '.$change['newRemark']."\n".$status;
         }
         $message = implode("\n", $lines).$state['summary'];
         if (strlen(mb_convert_encoding($message, 'UTF-16LE', 'UTF-8')) > 7600) {
