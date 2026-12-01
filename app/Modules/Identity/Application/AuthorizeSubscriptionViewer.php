@@ -13,17 +13,13 @@ use Illuminate\Support\Facades\Auth;
  */
 final readonly class AuthorizeSubscriptionViewer
 {
-    public function __construct(
-        private ResolveTelegramActor $telegram,
-        private ResolveSalesBuyer $buyers,
-    ) {}
+    public function __construct(private ResolveActiveUser $users) {}
 
     public function userId(SubscriptionViewer $viewer): int
     {
         if ($viewer->channel === 'telegram' && $viewer->telegramUserId !== null
             && $viewer->telegramUserId > 0) {
-            $actor = $this->telegram->handle($viewer->telegramUserId);
-            $id = $actor?->userId;
+            return $this->users->forTelegram($viewer->telegramUserId);
         } elseif ($viewer->channel === 'web' && $viewer->telegramUserId === null) {
             $id = Auth::id();
         } else {
@@ -34,10 +30,8 @@ final readonly class AuthorizeSubscriptionViewer
             throw new AuthorizationException;
         }
 
-        // This method checks active state, even when the account is not a reseller.
-        // Role alone never grants access to another buyer's order.
-        $this->buyers->isReseller($id);
-
-        return $id;
+        // This is identity only. Action-specific roles and order ownership
+        // are checked independently by their existing authorization boundaries.
+        return $this->users->handle($id);
     }
 }

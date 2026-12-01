@@ -227,9 +227,15 @@ final readonly class SalesSubscriptionsUi
         }
 
         $item = $details->summary;
-        $resellerId = $this->resellerId($bot);
-        $isOrdinaryMember = $resellerId === null
-            && in_array('member', $this->actors->handle((int) $this->privateUser->id($bot))->roles, true);
+        $actor = $this->actors->handle((int) $this->privateUser->id($bot));
+        if ($actor === null) {
+            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor));
+
+            return;
+        }
+
+        $resellerId = in_array('reseller', $actor->roles, true) ? $actor->userId : null;
+        $isOrdinaryMember = $resellerId === null && in_array('member', $actor->roles, true);
         $customerLabel = $resellerId === null ? null : $this->customerLabels->get($resellerId, $orderId);
         $lines = [
             '<b>📋 '.($customerLabel === null ? TelegramUi::escape($this->clean($item->productName)) : '👤 '.TelegramUi::escape($this->clean($customerLabel))).'</b>',
