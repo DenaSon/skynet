@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Trial\Application;
 
 use App\Interfaces\Telegram\Notifications\TrialNotificationOutbox;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\DB;
 
 /** Provider-verified terminal transition and at-most-one terminal send attempt. */
@@ -19,20 +20,23 @@ final readonly class EndFreeTrial
             return false;
         }
 
-        return DB::transaction(function () use ($live, $userId, $telegramId): bool {
-            $row = DB::table('trial_claims')->where('id', $live->id)->where('user_id', $userId)
-                ->where('telegram_user_id', $telegramId)->lockForUpdate()->first();
-            if ($row === null || $row->state !== 'active') {
-                return false;
-            }
-            DB::table('trial_claims')->where('id', $live->id)->update([
-                'state' => 'ended', 'end_reason' => $live->remainingBytes === 0 ? 'traffic' : 'time',
-                'ended_at' => now(), 'updated_at' => now(),
-            ]);
-            $this->notifications->ended($live->id, $userId);
+        return CriticalOperationLog::financial(
+            'trial_end', 'terminal_update', ['trial_id' => $live->id, 'user_id' => $userId],
+            fn (): bool => DB::transaction(function () use ($live, $userId, $telegramId): bool {
+                $row = DB::table('trial_claims')->where('id', $live->id)->where('user_id', $userId)
+                    ->where('telegram_user_id', $telegramId)->lockForUpdate()->first();
+                if ($row === null || $row->state !== 'active') {
+                    return false;
+                }
+                DB::table('trial_claims')->where('id', $live->id)->update([
+                    'state' => 'ended', 'end_reason' => $live->remainingBytes === 0 ? 'traffic' : 'time',
+                    'ended_at' => now(), 'updated_at' => now(),
+                ]);
+                $this->notifications->ended($live->id, $userId);
 
-            return true;
-        });
+                return true;
+            }),
+        );
     }
 
     /** A read outage happens before the durable send fence, so delivery can retry. */

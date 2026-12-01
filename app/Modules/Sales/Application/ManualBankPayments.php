@@ -12,6 +12,7 @@ use App\Modules\Identity\Application\AuthorizeSubscriptionViewer;
 use App\Modules\Identity\Application\ResolveSalesBuyer;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Provisioning\Application\CheckPlanSquadReadiness;
+use App\Support\CriticalOperationLog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -218,107 +219,110 @@ final readonly class ManualBankPayments
             throw ValidationException::withMessages(['reference' => 'Verified bank reference required.']);
         }
 
-        return DB::transaction(function () use ($rootId, $claimId, $approve, $reference, $verifiedAmountRials): object {
-            $this->access->purchaseReviewer($rootId);
-            // Lock order before claim: the same sequence as photo submission
-            // and wallet settlement, avoiding opposite-order row deadlocks.
-            $snapshot = DB::table('sales_bank_payment_claims')->where('id', $claimId)->first(['sales_order_id']);
+        return CriticalOperationLog::financial(
+            'bank_purchase', 'settlement', ['claim_id' => $claimId],
+            fn (): object => DB::transaction(function () use ($rootId, $claimId, $approve, $reference, $verifiedAmountRials): object {
+                $this->access->purchaseReviewer($rootId);
+                // Lock order before claim: the same sequence as photo submission
+                // and wallet settlement, avoiding opposite-order row deadlocks.
+                $snapshot = DB::table('sales_bank_payment_claims')->where('id', $claimId)->first(['sales_order_id']);
 
-            if ($snapshot === null) {
-                throw ValidationException::withMessages(['claim' => 'Claim unavailable.']);
-            }
-
-            $order = DB::table('sales_orders')->where('id', $snapshot->sales_order_id)->lockForUpdate()->first();
-            $claim = DB::table('sales_bank_payment_claims')->where('id', $claimId)->lockForUpdate()->first();
-
-            if ($claim === null || $claim->status !== 'submitted'
-                || (int) $claim->sales_order_id !== (int) $snapshot->sales_order_id) {
-                throw ValidationException::withMessages(['claim' => 'Claim already reviewed or unavailable.']);
-            }
-
-            if ($order === null || (int) $order->buyer_user_id !== (int) $claim->buyer_user_id
-                || $order->status !== 'pending_payment') {
-                throw ValidationException::withMessages(['order' => 'Order no longer eligible.']);
-            }
-
-            if ($approve) {
-                // The human-entered BANK transaction amount is a mandatory, independent
-                // attestation. Never infer it from the order total or receipt photo.
-                // Block mismatches BEFORE any Billing, Sales or Provider outbox write.
-                if ($verifiedAmountRials === null || $verifiedAmountRials < 1
-                    || $verifiedAmountRials !== (int) $order->total_price_rials) {
-                    throw ValidationException::withMessages(['amount' => 'Verified bank amount must exactly match the order.']);
+                if ($snapshot === null) {
+                    throw ValidationException::withMessages(['claim' => 'Claim unavailable.']);
                 }
 
-                $renewal = DB::table('sales_renewal_orders')->where('sales_order_id', $order->id)->first();
-                if ($renewal !== null && (config('sales.renewal_enabled', false) !== true
-                    || config('sales.auto_fulfillment_enabled') !== true
-                    || config('services.remnawave.writes_enabled') !== true
-                    || config('services.remnawave.squad_bindings_live_verified') !== true)) {
-                    throw ValidationException::withMessages(['renewal' => 'Renewal not ready.']);
+                $order = DB::table('sales_orders')->where('id', $snapshot->sales_order_id)->lockForUpdate()->first();
+                $claim = DB::table('sales_bank_payment_claims')->where('id', $claimId)->lockForUpdate()->first();
+
+                if ($claim === null || $claim->status !== 'submitted'
+                    || (int) $claim->sales_order_id !== (int) $snapshot->sales_order_id) {
+                    throw ValidationException::withMessages(['claim' => 'Claim already reviewed or unavailable.']);
                 }
-                if ($order->plan_id !== null) {
-                    $this->squads->assertOrderReady(
-                        (int) $order->plan_id, (int) $order->plan_revision, (string) $order->internal_squad_uuid,
+
+                if ($order === null || (int) $order->buyer_user_id !== (int) $claim->buyer_user_id
+                    || $order->status !== 'pending_payment') {
+                    throw ValidationException::withMessages(['order' => 'Order no longer eligible.']);
+                }
+
+                if ($approve) {
+                    // The human-entered BANK transaction amount is a mandatory, independent
+                    // attestation. Never infer it from the order total or receipt photo.
+                    // Block mismatches BEFORE any Billing, Sales or Provider outbox write.
+                    if ($verifiedAmountRials === null || $verifiedAmountRials < 1
+                        || $verifiedAmountRials !== (int) $order->total_price_rials) {
+                        throw ValidationException::withMessages(['amount' => 'Verified bank amount must exactly match the order.']);
+                    }
+
+                    $renewal = DB::table('sales_renewal_orders')->where('sales_order_id', $order->id)->first();
+                    if ($renewal !== null && (config('sales.renewal_enabled', false) !== true
+                        || config('sales.auto_fulfillment_enabled') !== true
+                        || config('services.remnawave.writes_enabled') !== true
+                        || config('services.remnawave.squad_bindings_live_verified') !== true)) {
+                        throw ValidationException::withMessages(['renewal' => 'Renewal not ready.']);
+                    }
+                    if ($order->plan_id !== null) {
+                        $this->squads->assertOrderReady(
+                            (int) $order->plan_id, (int) $order->plan_revision, (string) $order->internal_squad_uuid,
+                        );
+                    }
+                    // The financial journal and unique reference are Billing-owned.
+                    // This call is inside the same transaction as the Sales state.
+                    $journalId = $this->bankPayments->handle(
+                        $rootId, (int) $order->id, (int) $order->total_price_rials, $reference,
                     );
+
+                    $settlementId = (int) DB::table('sales_bank_settlements')->insertGetId([
+                        'sales_order_id' => $order->id,
+                        'payment_claim_id' => $claim->id,
+                        'billing_journal_id' => $journalId,
+                        'verified_by' => $rootId,
+                        'payment_reference' => $reference,
+                        'amount_rials' => $order->total_price_rials,
+                        'settled_at' => now(),
+                    ]);
+
+                    $changed = DB::table('sales_orders')->where('id', $order->id)->where('status', 'pending_payment')
+                        ->update(['status' => 'paid', 'updated_at' => now()]);
+
+                    if ($changed !== 1) {
+                        throw ValidationException::withMessages(['order' => 'Order status changed.']);
+                    }
+
+                    DB::table('sales_fulfillment_outbox')->insert([
+                        'sales_order_id' => $order->id,
+                        'event_key' => 'sales-order:'.$order->id.($renewal === null ? ':create' : ':renew'),
+                        'state' => 'pending',
+                        'attempts' => 0,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
                 }
-                // The financial journal and unique reference are Billing-owned.
-                // This call is inside the same transaction as the Sales state.
-                $journalId = $this->bankPayments->handle(
-                    $rootId, (int) $order->id, (int) $order->total_price_rials, $reference,
-                );
 
-                $settlementId = (int) DB::table('sales_bank_settlements')->insertGetId([
-                    'sales_order_id' => $order->id,
-                    'payment_claim_id' => $claim->id,
-                    'billing_journal_id' => $journalId,
-                    'verified_by' => $rootId,
-                    'payment_reference' => $reference,
-                    'amount_rials' => $order->total_price_rials,
-                    'settled_at' => now(),
-                ]);
-
-                $changed = DB::table('sales_orders')->where('id', $order->id)->where('status', 'pending_payment')
-                    ->update(['status' => 'paid', 'updated_at' => now()]);
-
-                if ($changed !== 1) {
-                    throw ValidationException::withMessages(['order' => 'Order status changed.']);
-                }
-
-                DB::table('sales_fulfillment_outbox')->insert([
-                    'sales_order_id' => $order->id,
-                    'event_key' => 'sales-order:'.$order->id.($renewal === null ? ':create' : ':renew'),
-                    'state' => 'pending',
-                    'attempts' => 0,
-                    'created_at' => now(),
+                DB::table('sales_bank_payment_claims')->where('id', $claimId)->update([
+                    'status' => $approve ? 'approved' : 'rejected',
+                    'reviewed_by' => $rootId,
+                    'reviewed_at' => now(),
                     'updated_at' => now(),
                 ]);
-            }
 
-            DB::table('sales_bank_payment_claims')->where('id', $claimId)->update([
-                'status' => $approve ? 'approved' : 'rejected',
-                'reviewed_by' => $rootId,
-                'reviewed_at' => now(),
-                'updated_at' => now(),
-            ]);
+                DB::table('sales_payment_review_audits')->insert([
+                    'payment_claim_id' => $claimId,
+                    'reviewer_user_id' => $rootId,
+                    'decision' => $approve ? 'approved' : 'rejected',
+                    'created_at' => now(),
+                ]);
 
-            DB::table('sales_payment_review_audits')->insert([
-                'payment_claim_id' => $claimId,
-                'reviewer_user_id' => $rootId,
-                'decision' => $approve ? 'approved' : 'rejected',
-                'created_at' => now(),
-            ]);
+                if (Schema::hasTable('telegram_notification_deliveries')) {
+                    $this->notifications->reviewed($claimId, (int) $order->id, (int) $claim->buyer_user_id);
+                }
 
-            if (Schema::hasTable('telegram_notification_deliveries')) {
-                $this->notifications->reviewed($claimId, (int) $order->id, (int) $claim->buyer_user_id);
-            }
-
-            return (object) [
-                'orderId' => (int) $order->id,
-                'buyerUserId' => (int) $claim->buyer_user_id,
-                'approved' => $approve,
-            ];
-        }, 3);
+                return (object) [
+                    'orderId' => (int) $order->id,
+                    'buyerUserId' => (int) $claim->buyer_user_id,
+                    'approved' => $approve,
+                ];
+            }, 3),
+        );
     }
 
     private function enabled(): void
