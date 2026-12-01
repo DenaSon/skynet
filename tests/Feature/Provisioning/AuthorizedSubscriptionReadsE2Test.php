@@ -135,6 +135,50 @@ it('provides owner-scoped paginated local summaries from fresh Telegram identity
     Http::assertNothingSent();
 });
 
+it('reads a bounded owner-scoped batch of local summaries in requested order without per-order queries', function (): void {
+    e2Catalog();
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $viewer = e2Telegram($owner, 770021);
+    $active = e2PaidOrder($owner);
+    $pending = e2Order($owner);
+    $review = e2Order($owner);
+    DB::table('sales_orders')->where('id', $review->id)->update(['status' => 'paid']);
+    e2Link($review->id, 'needs_review', 43);
+    $foreign = e2Order($other);
+    Http::preventStrayRequests();
+    Http::fake();
+
+    $action = app(GetMySubscription::class);
+    $ids = [$review->id, $pending->id, $active->id];
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    try {
+        $summaries = $action->summaries($viewer, $ids);
+        $queries = $connection->getQueryLog();
+    } finally {
+        $connection->disableQueryLog();
+        $connection->flushQueryLog();
+    }
+
+    $sql = array_map(static fn (array $query): string => strtolower($query['query']), $queries);
+    expect(array_column($summaries, 'orderId'))->toBe($ids)
+        ->and(array_column($summaries, 'status'))->toBe(['needs_review', 'pending_payment', 'active'])
+        ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'sales_orders')))->toHaveCount(1)
+        ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'provisioning_order_links')))->toHaveCount(1)
+        ->and($summaries)->toEqual(array_map(static fn (int $id) => $action->handle($viewer, $id)->summary, $ids))
+        ->and($action->summaries($viewer, []))->toBe([])
+        ->and(fn () => $action->summaries($viewer, [$active->id, $foreign->id]))->toThrow(ValidationException::class)
+        ->and(fn () => $action->summaries($viewer, [$active->id, PHP_INT_MAX]))->toThrow(ValidationException::class)
+        ->and(fn () => $action->summaries($viewer, [$active->id, $active->id]))->toThrow(ValidationException::class)
+        ->and(fn () => $action->summaries($viewer, range(1, 51)))->toThrow(ValidationException::class);
+
+    $owner->forceFill(['is_active' => false])->save();
+    expect(fn () => $action->summaries($viewer, $ids))->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
+});
+
 it('reauthorizes every action and blocks forged order IDs and disabled or unlinked actors', function (): void {
     e2Catalog();
     $owner = User::factory()->create();

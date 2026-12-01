@@ -947,12 +947,11 @@ final readonly class SalesSubscriptionsUi
                 return;
             }
 
+            $summaries = $this->details->summaries($viewer, array_column($page['items'], 'orderId'));
             $items = [];
-            foreach ($page['items'] as $row) {
-                // Existing Provisioning read Action freshly rechecks service ownership.
-                $details = $this->details->handle($viewer, $row['orderId']);
+            foreach ($summaries as $index => $summary) {
                 $items[] = [
-                    'orderId' => $row['orderId'], 'name' => $row['label'], 'summary' => $details->summary,
+                    'orderId' => $summary->orderId, 'name' => $page['items'][$index]['label'], 'summary' => $summary,
                 ];
             }
         } catch (Throwable) {
