@@ -422,7 +422,9 @@ final readonly class ManageAdminNodes
     public function validateRegistrationIdentity(int $actorId, string $name, string $address): void
     {
         $this->validateIdentity($actorId, $name, $address);
-        $this->validateManagementIpv4($actorId, $address);
+        if (! self::publicUnicastIpv4($address)) {
+            throw ValidationException::withMessages(['node' => 'A public unicast IPv4 address is required.']);
+        }
     }
 
     /**
