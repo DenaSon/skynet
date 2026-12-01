@@ -664,3 +664,139 @@ it('GET-reconciles a legacy accepted Cloud action but never resumes its old Node
         ->and($api->mutations)->toBe([])
         ->and($api->cloudPosts)->toBe(0);
 });
+
+it('continues a previously confirmed full-snapshot scope without replaying the Cloud request', function (string $mode): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $report = app(InspectAdminArianetIpv4Dependencies::class)
+        ->handle($actor, ARI8_SERVER, minimalNodeIdentity: true);
+    $legacyHash = hash('sha256', json_encode([
+        array_intersect_key($report['nodeSnapshot'], array_flip(['uuid', 'address', 'port'])),
+        $report['dns'],
+        $report['hosts'],
+    ], JSON_THROW_ON_ERROR));
+    expect($legacyHash)->not->toBe(ChangeAdminArianetIpv4::scopeHash(
+        $report['nodeSnapshot'], $report['dns'], $report['hosts'],
+    ));
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'coordination_state' => json_encode([
+            'mode' => $mode,
+            'scopeHash' => $legacyHash,
+            'verifiedActionId' => 88,
+            'verifiedIp' => ARI8_NEW,
+        ], JSON_THROW_ON_ERROR),
+    ]);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $operationId = $changes->status($actor, ARI8_SERVER)['id'];
+
+    (new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $operationId))->handle($changes, $coordination);
+
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(0);
+})->with(['automatic-ipv4-v3', 'automatic-ipv4']);
+
+it('recovers a manually reviewed Cloud change through one new target preview without another Cloud POST', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'coordination_state' => null,
+        'action_id' => null,
+    ]);
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $operationId = $changes->status($actor, ARI8_SERVER)['id'];
+    $job = new ContinueArianetIpv4ChangeJob($actor, ARI8_SERVER, $operationId);
+
+    // A fresh paid preview must not discard this verified, unfinished change.
+    config()->set('services.arianet_cloud.writes_enabled', true);
+    expect(fn () => $changes->prepare($actor, ARI8_SERVER))->toThrow(RuntimeException::class);
+    expect(DB::table('arianet_cloud_ipv4_changes')->count())->toBe(1)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBe(ARI8_SERVER);
+    config()->set('services.arianet_cloud.writes_enabled', false);
+
+    $preview = $coordination->previewRecovery($actor, ARI8_SERVER, $operationId);
+    expect($preview)->toMatchArray(['oldIp' => ARI8_OLD, 'newIp' => ARI8_NEW, 'dns' => ['fr.coreflare.ir']]);
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER))->toBeNull()
+        ->and($api->mutations)->toBe([]);
+
+    expect($coordination->confirmRecovery($actor, ARI8_SERVER, $preview['token']))->toBe($operationId);
+    expect(fn () => $coordination->confirmRecovery($actor, ARI8_SERVER, $preview['token']))->toThrow(RuntimeException::class);
+    $job->handle($changes, $coordination);
+
+    expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(0)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
+});
+
+it('never overwrites a plan prepared after an exceptional recovery preview', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $operationId = $changes->status($actor, ARI8_SERVER)['id'];
+    $preview = $coordination->previewRecovery($actor, ARI8_SERVER, $operationId);
+    $coordination->prepare($actor, ARI8_SERVER, $operationId);
+    expect(fn () => $coordination->confirmRecovery($actor, ARI8_SERVER, $preview['token']))->toThrow(RuntimeException::class);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
+        ->and($api->mutations)->toBe([]);
+});
+
+it('does not block an address-only DNS update when only its revision timestamp changed', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($root['user']->id, ARI8_SERVER);
+
+    $api->record['modified_on'] = '2026-12-01T10:00:00Z';
+    $service->continueDns($root['user']->id, ARI8_SERVER);
+
+    expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});
+
+it('exposes an explicit recovery preview and queues the same operation only after confirmation', function (): void {
+    $root = ari8Ready();
+    $actor = $root['user']->id;
+    $api = ari8Provider();
+    DB::table('arianet_cloud_ipv4_changes')->update([
+        'coordination_state' => null,
+        'action_id' => null,
+    ]);
+    Queue::fake();
+    $changes = app(ChangeAdminArianetIpv4::class);
+    $coordination = app(CoordinateAdminArianetIpv4::class);
+    $operationId = $changes->status($actor, ARI8_SERVER)['id'];
+    $callback = 'ari7:recover:'.ARI8_SERVER.':1:'.$operationId;
+
+    ari8Bot()->hearCallbackQueryData('ari7:status:'.ARI8_SERVER.':1')->reply()
+        ->assertRaw(static fn (NutgramRequest $request): bool => str_contains(
+            json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR), $callback,
+        ), index: 1);
+
+    ari8Bot()->hearCallbackQueryData($callback)->reply()
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $buttons = json_encode(ari8Payload($request)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return str_contains($buttons, 'ari7:recover-confirm:'.ARI8_SERVER.':1:')
+                && str_contains($buttons, '"style":"success"');
+        }, index: 1);
+    Queue::assertNotPushed(ContinueArianetIpv4ChangeJob::class);
+    expect($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER))->toBeNull();
+
+    $preview = $coordination->previewRecovery($actor, ARI8_SERVER, $operationId);
+    ari8Bot()->hearCallbackQueryData('ari7:recover-confirm:'.ARI8_SERVER.':1:'.$preview['token'])->reply();
+    Queue::assertPushed(ContinueArianetIpv4ChangeJob::class,
+        static fn (ContinueArianetIpv4ChangeJob $job): bool => $job->operationId === $operationId
+            && $job->actorId === $actor && $job->serverId === ARI8_SERVER);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
+        ->and($api->mutations)->toBe([])
+        ->and($api->cloudPosts)->toBe(0);
+});

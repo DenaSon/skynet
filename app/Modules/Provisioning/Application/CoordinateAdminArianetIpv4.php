@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -94,6 +95,75 @@ final readonly class CoordinateAdminArianetIpv4
      */
     public function prepare(int $actorId, int $serverId, ?int $expectedOperationId = null): array
     {
+        [$row, $state] = $this->buildPlan($actorId, $serverId, $expectedOperationId);
+        $this->savePlan($row, $serverId, $state);
+
+        return $this->status($actorId, $serverId)
+            ?? throw new RuntimeException('Coordination plan was not saved.');
+    }
+
+    /**
+     * Exceptional recovery only: re-preview the exact targets for an already
+     * verified Cloud IP change. No provider writes or durable reservation.
+     *
+     * @return array{token:string,oldIp:string,newIp:string,node:string,address:string,dns:list<string>}
+     */
+    public function previewRecovery(int $actorId, int $serverId, int $operationId): array
+    {
+        [$row, $state] = $this->buildPlan($actorId, $serverId, $operationId, recovery: true);
+        $token = bin2hex(random_bytes(12));
+        Cache::put('ari7:recovery:'.$actorId.':'.$token, [
+            'operationId' => (int) $row->id,
+            'serverId' => $serverId,
+            'previousState' => $row->coordination_state,
+            'state' => $state,
+        ], now()->addMinutes(5));
+
+        return [
+            'token' => $token,
+            'oldIp' => $state['oldIp'],
+            'newIp' => $state['newIp'],
+            'node' => $state['node']['name'],
+            'address' => $state['node']['address'],
+            'dns' => array_column(array_slice($state['steps'], 1), 'name'),
+        ];
+    }
+
+    /** Consume the exceptional recovery preview; the same queue runs the plan. */
+    public function confirmRecovery(int $actorId, int $serverId, string $token): int
+    {
+        $this->access->handle($actorId);
+        if (! $this->enabled() || preg_match('/\A[a-f0-9]{24}\z/D', $token) !== 1) {
+            throw new RuntimeException('IPv4 recovery confirmation is unavailable.');
+        }
+
+        $draft = Cache::pull('ari7:recovery:'.$actorId.':'.$token);
+        $row = $this->active($serverId);
+        if (! is_array($draft) || ($draft['serverId'] ?? null) !== $serverId
+            || ($draft['operationId'] ?? null) !== (int) $row->id
+            || (int) $row->actor_user_id !== $actorId || $row->status !== 'awaiting_coordination'
+            || ! array_key_exists('previousState', $draft)
+            || $draft['previousState'] !== $row->coordination_state
+            || ! is_array($draft['state'] ?? null)) {
+            throw new RuntimeException('IPv4 recovery preview expired or changed.');
+        }
+
+        $state = $draft['state'];
+        if ($state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4
+            || $state['cloudActionId'] !== ($row->action_id === null ? null : (int) $row->action_id)) {
+            throw new RuntimeException('IPv4 recovery preview expired or changed.');
+        }
+
+        // No lock spans provider calls. If the original queue has already
+        // prepared a plan, this conditional update cannot replace it.
+        $this->savePlan($row, $serverId, $state);
+
+        return (int) $row->id;
+    }
+
+    /** @return array{0:object,1:array<string,mixed>} */
+    private function buildPlan(int $actorId, int $serverId, ?int $expectedOperationId, bool $recovery = false): array
+    {
         $this->access->handle($actorId);
         if (! $this->enabled()) {
             throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
@@ -103,9 +173,16 @@ final readonly class CoordinateAdminArianetIpv4
         $automatic = ChangeAdminArianetIpv4::pendingAutomatic($row->coordination_state);
         if (($expectedOperationId !== null && (int) $row->id !== $expectedOperationId)
             || (int) $row->actor_user_id !== $actorId
-            || $row->status !== 'awaiting_coordination'
-            || $automatic === null
-            || $automatic['verifiedActionId'] === null
+            || $row->status !== 'awaiting_coordination') {
+            throw new RuntimeException('IPv4 coordination is unavailable or already registered.');
+        }
+        if ($recovery) {
+            // Only an unplanned, already reviewed/verified Cloud change is
+            // eligible. Never replay a legacy plan or overwrite any checkpoint.
+            if ($row->coordination_state !== null && $automatic === null) {
+                throw new RuntimeException('IPv4 coordination is already registered.');
+            }
+        } elseif ($automatic === null || $automatic['verifiedActionId'] === null
             || $automatic['verifiedActionId'] < 1
             || $automatic['verifiedActionId'] !== (int) $row->action_id
             || $automatic['verifiedIp'] !== $row->new_ipv4) {
@@ -120,9 +197,9 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('Selected Node or DNS ownership requires review.');
         }
 
-        if (! hash_equals($automatic['scopeHash'], ChangeAdminArianetIpv4::scopeHash(
-            $report['nodeSnapshot'], $report['dns'], $report['hosts'],
-        ))) {
+        if (! $recovery && ! ChangeAdminArianetIpv4::matchesScope(
+            $automatic['scopeHash'], $report['nodeSnapshot'], $report['dns'], $report['hosts'],
+        )) {
             throw new RuntimeException('Selected Node or DNS targets changed; refresh the preview.');
         }
 
@@ -194,9 +271,18 @@ final readonly class CoordinateAdminArianetIpv4
             'node' => $node,
             'hosts' => $targetHosts,
             'steps' => $steps,
-            'cloudActionId' => (int) $row->action_id,
+            'cloudActionId' => $row->action_id === null ? null : (int) $row->action_id,
         ];
+        if ($recovery) {
+            $state['recovery'] = true;
+        }
 
+        return [$row, $state];
+    }
+
+    /** @param array<string,mixed> $state */
+    private function savePlan(object $row, int $serverId, array $state): void
+    {
         $updated = DB::table(self::TABLE)->where('id', $row->id)
             ->where('status', 'awaiting_coordination')
             ->where('active_server_id', $serverId)
@@ -205,9 +291,6 @@ final readonly class CoordinateAdminArianetIpv4
         if ($updated !== 1) {
             throw new RuntimeException('IPv4 coordination was prepared by another request.');
         }
-
-        return $this->status($actorId, $serverId)
-            ?? throw new RuntimeException('Coordination plan was not saved.');
     }
 
     /**
@@ -338,6 +421,7 @@ final readonly class CoordinateAdminArianetIpv4
                     $state['newIp'],
                     $step['record']['proxied'],
                     requireUniqueHostname: true,
+                    compareTargetOnly: true,
                 );
             }
 
@@ -615,9 +699,11 @@ final readonly class CoordinateAdminArianetIpv4
         if ($row->status !== 'awaiting_coordination' || $state === null
             || $state['owner'] !== $actorId || $state['serverId'] !== $serverId
             || $state['oldIp'] !== $row->old_ipv4 || $state['newIp'] !== $row->new_ipv4
-            || ! is_int($state['cloudActionId'] ?? null)
-            || $state['cloudActionId'] < 1
-            || $state['cloudActionId'] !== (int) $row->action_id) {
+            || ! array_key_exists('cloudActionId', $state)
+            || $state['cloudActionId'] !== ($row->action_id === null ? null : (int) $row->action_id)
+            || ($state['cloudActionId'] === null
+                ? ($state['recovery'] ?? false) !== true
+                : $state['cloudActionId'] < 1)) {
             throw new RuntimeException('Operation belongs to another actor or has changed.');
         }
 

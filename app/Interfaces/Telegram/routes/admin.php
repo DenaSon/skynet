@@ -658,6 +658,13 @@ $bot->onCallbackQueryData('ari7:reconcile:{id}:{page}:{operationId}', function (
     app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'reconcile', $id, $page, $operationId);
 })->whereNumber('id')->whereNumber('page')->whereNumber('operationId');
 
+$bot->onCallbackQueryData('ari7:recover:{id}:{page}:{operationId}', function (Nutgram $bot, string $id, string $page, string $operationId): void {
+    app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'recover', $id, $page, $operationId);
+})->whereNumber('id')->whereNumber('page')->whereNumber('operationId');
+$bot->onCallbackQueryData('ari7:recover-confirm:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
+    app(AdminArianetIpv4CoordinationUi::class)->confirmRecovery($bot, $id, $page, $token);
+})->whereNumber('id')->whereNumber('page');
+
 // Stale keyboards only refresh the current status; they cannot authorize writes.
 $bot->onCallbackQueryData('ari7:plan:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
     app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
