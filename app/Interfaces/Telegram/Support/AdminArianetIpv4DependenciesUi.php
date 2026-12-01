@@ -48,7 +48,7 @@ final readonly class AdminArianetIpv4DependenciesUi
             ->addRow(InlineKeyboardButton::make('◀️ پیش‌نمایش IPv4', callback_data: 'ari4:preview:'.$serverId.':'.$page));
 
         try {
-            $report = $this->dependencies->handle($actorId, $serverId, minimalNodeIdentity: true);
+            $report = $this->dependencies->handle($actorId, $serverId);
         } catch (Throwable) {
             $this->render($bot,
                 'دریافت وابستگی‌های اتصال ممکن نیست. تا زمان بررسی کامل، تعویض IP را انجام ندهید.',
