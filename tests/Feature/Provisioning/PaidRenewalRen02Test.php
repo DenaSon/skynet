@@ -20,6 +20,7 @@ use App\Modules\Sales\Application\ManualBankPayments;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
 use App\Modules\Sales\Application\SettleWalletOrder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -184,6 +185,66 @@ it('creates a stable payable renewal order bound to the old subscription without
         ->and(DB::table('sales_order_settlements')->count())->toBe(0);
     Http::assertSent(static fn (Request $r): bool => $r->method() === 'GET');
     Http::assertNotSent(static fn (Request $r): bool => $r->method() !== 'GET');
+});
+
+it('reuses the fresh renewal quote without an intermediate tariff lookup and still checks the locked price', function (): void {
+    $data = ren02Fixture();
+    $remote = ren02Remote($data['source']);
+    $fail = false;
+    ren02Http($remote, $fail);
+
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    try {
+        $order = app(CreatePendingRenewalOrder::class)->handle(
+            SubscriptionViewer::telegram($data['telegram']), $data['source'],
+        );
+        $queries = $connection->getQueryLog();
+    } finally {
+        $connection->disableQueryLog();
+        $connection->flushQueryLog();
+    }
+
+    // Initial quote, draft price lock + revalidation, checkout price lock +
+    // canonical revalidation. No additional intermediate quote.
+    $priceQueries = array_filter($queries, static fn (array $query): bool => str_contains(strtolower($query['query']), 'sales_plan_prices'));
+    expect($priceQueries)->toHaveCount(5)
+        ->and($order->totalPriceRials)->toBe(1_000_000)
+        ->and($order->durationDays)->toBe(30)
+        ->and($order->trafficGb)->toBe(20)
+        ->and($order->status)->toBe('pending_payment')
+        ->and(DB::table('sales_renewal_orders')->count())->toBe(1)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+    Http::assertSentCount(1);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
+});
+
+it('rejects a tariff revision changed after the fresh draft without creating a payable renewal', function (): void {
+    $data = ren02Fixture();
+    $remote = ren02Remote($data['source']);
+    $fail = false;
+    ren02Http($remote, $fail);
+
+    $changed = false;
+    DB::listen(static function (QueryExecuted $query) use ($data, &$changed): void {
+        if (! $changed && str_starts_with(strtolower($query->sql), 'insert')
+            && str_contains($query->sql, 'sales_renewal_drafts')) {
+            $changed = true;
+            DB::table('sales_plan_prices')->where('plan_id', $data['plan'])
+                ->increment('revision');
+        }
+    });
+
+    expect(fn () => app(CreatePendingRenewalOrder::class)->handle(
+        SubscriptionViewer::telegram($data['telegram']), $data['source'],
+    ))->toThrow(ValidationException::class);
+    expect($changed)->toBeTrue()
+        ->and(DB::table('sales_orders')->count())->toBe(1)
+        ->and(DB::table('sales_renewal_orders')->count())->toBe(0)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+    Http::assertSentCount(1);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
 });
 
 it('settles wallet exactly once and sends one absolute renewal UPDATE without CREATE', function (): void {

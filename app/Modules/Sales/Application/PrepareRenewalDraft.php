@@ -31,24 +31,39 @@ final readonly class PrepareRenewalDraft
     public function available(SubscriptionViewer $viewer, int $sourceOrderId): bool
     {
         $buyerId = $this->authorize->userId($viewer);
-        $order = $this->orders->find($buyerId, $sourceOrderId);
 
+        return $this->eligibleSource($this->orders->find($buyerId, $sourceOrderId));
+    }
+
+    private function eligibleSource(OrderDetails $order): bool
+    {
         return $order->status === 'fulfilled' && $order->planId !== null
             && $order->internalSquadUuid !== null
             && DB::table('provisioning_order_links as links')
                 ->join('provisioning_subscriptions as sub', 'sub.id', '=', 'links.provisioning_subscription_id')
-                ->where('links.sales_order_id', $sourceOrderId)
+                ->where('links.sales_order_id', $order->id)
                 ->where('sub.state', 'active')->whereNotNull('sub.remote_user_id')->exists();
     }
 
     public function handle(SubscriptionViewer $viewer, int $sourceOrderId): RenewalDraftPreview
     {
-        if (! $this->available($viewer, $sourceOrderId)) {
+        return $this->prepare($viewer, $sourceOrderId)['preview'];
+    }
+
+    /**
+     * Internal checkout handoff of the freshly prepared, non-payable draft
+     * and its canonical quote. Never accepts an externally supplied quote;
+     * payable order creation must still revalidate under its own row locks.
+     *
+     * @return array{preview:RenewalDraftPreview,quote:PlanPriceQuote}
+     */
+    public function prepare(SubscriptionViewer $viewer, int $sourceOrderId): array
+    {
+        $buyerId = $this->authorize->userId($viewer);
+        $source = $this->orders->find($buyerId, $sourceOrderId);
+        if (! $this->eligibleSource($source)) {
             throw ValidationException::withMessages(['renewal' => 'Service cannot be renewed.']);
         }
-
-        $buyerId = $this->authorize->userId($viewer);
-        $source = $this->orders->findPlan($buyerId, $sourceOrderId);
 
         // The provider read verifies its immutable remote identity and repeats
         // owner/revocation checks *after* the GET, without exposing credentials.
@@ -63,7 +78,7 @@ final readonly class PrepareRenewalDraft
             $buyerId, (int) $source->planId, $source->durationDays, $source->trafficGb,
         );
 
-        return DB::transaction(function () use ($viewer, $buyerId, $sourceOrderId, $source, $quote, $originalSquad): RenewalDraftPreview {
+        $preview = DB::transaction(function () use ($viewer, $buyerId, $sourceOrderId, $source, $quote, $originalSquad): RenewalDraftPreview {
             if ($this->authorize->userId($viewer) !== $buyerId) {
                 throw new AuthorizationException;
             }
@@ -124,5 +139,7 @@ final readonly class PrepareRenewalDraft
                 priceRials: $quote->totalPriceRials,
             );
         }, 3);
+
+        return ['preview' => $preview, 'quote' => $quote];
     }
 }
