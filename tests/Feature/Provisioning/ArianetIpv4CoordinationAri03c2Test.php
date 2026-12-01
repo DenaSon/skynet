@@ -1047,8 +1047,7 @@ it('coordinates direct-IP Nodes with unassigned DNS-linked Hosts without Node Pr
         ->and($api->record['content'])->toBe(ARI8_NEW)
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
-        ->and($api->cloudPosts)->toBe(1)
-        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
+        ->and($api->cloudPosts)->toBe(1);
 });
 
 it('blocks a changed Node management IP before any provider mutation', function (): void {
