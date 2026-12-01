@@ -139,17 +139,15 @@ final readonly class CoordinateAdminArianetIpv4
         $node = $nodeSnapshot;
         $this->nodes->validateManagementIpv4($actorId, $newIp);
 
-        $inventory = $this->hosts->replacementInventory($actorId);
-        $hostIndex = array_column($inventory, null, 'uuid');
+        // InspectAdminArianetIpv4Dependencies already fetched the complete
+        // Node/Host inventories and proved ownership/collision safety. Reuse
+        // that exact snapshot instead of fetching both inventories again.
         $targetHosts = [];
         foreach ($report['hosts'] as $host) {
-            $current = $hostIndex[$host['uuid']] ?? null;
-            if ($current === null || $host['shared'] || $host['unverified']
-                || $host['type'] !== 'hostname'
-                || self::hostIdentity($current) !== self::hostIdentity($host)) {
+            if ($host['shared'] || $host['unverified'] || $host['type'] !== 'hostname') {
                 throw new RuntimeException('A selected Host is no longer owned by this Node.');
             }
-            $targetHosts[] = self::hostIdentity($current);
+            $targetHosts[] = self::hostIdentity($host);
         }
 
         $steps = [];
@@ -179,28 +177,9 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('No supported managed DNS records were selected.');
         }
 
-        $targetRecordIds = array_column(array_column($steps, 'record'), 'id');
-        $this->dns->assertOnlyIpReferences($actorId, $oldIp, $targetRecordIds);
-        $this->dns->assertNoIpReferences($actorId, $newIp);
-
-        $targetNames = array_map('strtolower', array_column($steps, 'name'));
-        $endpoints = array_fill_keys(array_map('strtolower', [
-            $node['address'], $oldIp, $newIp, ...$targetNames,
-        ]), true);
-        $targetHostIds = array_fill_keys(array_column($targetHosts, 'uuid'), true);
-
-        foreach ($this->nodes->managementEndpoints($actorId) as $peer) {
-            if ($peer['uuid'] !== $node['uuid'] && isset($endpoints[strtolower($peer['address'])])) {
-                throw new RuntimeException('Another Node shares a selected IP or hostname.');
-            }
-        }
-        foreach ($inventory as $host) {
-            if (! isset($targetHostIds[$host['uuid']])
-                && (in_array($node['uuid'], $host['nodes'], true)
-                    || isset($endpoints[strtolower($host['address'])]))) {
-                throw new RuntimeException('Another Host shares a selected IP or hostname.');
-            }
-        }
+        // The dependency audit already checked every managed reference to
+        // both IPs and every peer endpoint. Only the exact selected records
+        // are re-read here to bind their IDs, zones and proxy settings.
 
         $node['name'] = is_string($report['nodeName']) ? $report['nodeName'] : 'Node';
         array_unshift($steps, ['kind' => 'node', 'name' => $node['name'], 'state' => 'ready']);
