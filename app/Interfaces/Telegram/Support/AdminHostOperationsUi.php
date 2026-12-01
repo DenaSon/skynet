@@ -189,7 +189,21 @@ final readonly class AdminHostOperationsUi
             };
             $lines[] = "\n".($i + 1).". ".$change['newRemark']."\n".$status;
         }
-        $this->render($bot, implode("\n", $lines).$state['summary'], $this->nodeBack($state['nodeUuid']));
+        $message = implode("\n", $lines).$state['summary'];
+        if (strlen(mb_convert_encoding($message, 'UTF-16LE', 'UTF-8')) > 7600) {
+            $lines = ['نتیجه بر اساس شماره‌های پیش‌نمایش'];
+            foreach ($state['changes'] as $i => $change) {
+                $status = match ($results[$change['uuid']] ?? null) {
+                    'verified' => 'اعمال شد',
+                    'skipped' => 'رد شد',
+                    'unverified' => 'نامشخص',
+                    default => 'انجام نشد',
+                };
+                $lines[] = ($i + 1).'. '.$status;
+            }
+            $message = implode("\n", $lines).$state['summary'];
+        }
+        $this->render($bot, $message, $this->nodeBack($state['nodeUuid']));
     }
 
     public function remark(Nutgram $bot, string $token, string $country): void
