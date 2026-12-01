@@ -582,7 +582,7 @@ it('shows one continuation action and no manual client-acceptance gate in privat
                 && ! str_contains($buttons, 'ari7:accept:')
                 && ! str_contains($buttons, 'ari7:step:');
         }, index: 1);
-    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'PATCH');
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH');
 });
 
 it('makes stale versioned buttons read-only and never lets them dispatch a provider write', function (): void {
@@ -660,7 +660,7 @@ it('GET-reconciles a legacy accepted Cloud action but never resumes its old Node
     $row = $changes->status($root['user']->id, ARI8_SERVER);
     expect($row['status'])->toBe('awaiting_coordination')
         ->and($row['automatic'])->toBeFalse()
-        ->and($row['active'])->toBeTrue()
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBe(ARI8_SERVER)
         ->and($api->mutations)->toBe([])
         ->and($api->cloudPosts)->toBe(0);
 });
