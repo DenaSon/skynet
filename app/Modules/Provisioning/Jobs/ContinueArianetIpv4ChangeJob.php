@@ -82,8 +82,11 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                 // The original failure remains the primary diagnostic.
             }
             $next = is_array($state) ? ($state['next'] ?? null) : null;
-            $stepKind = is_int($next) && isset($state['steps'][$next]['kind'])
-                ? $state['steps'][$next]['kind'] : null;
+            $stepKind = null;
+            if (is_array($state) && is_int($next) && is_array($state['steps'] ?? null)) {
+                $step = $state['steps'][$next] ?? null;
+                $stepKind = is_array($step) && is_string($step['kind'] ?? null) ? $step['kind'] : null;
+            }
 
             Log::warning('IPv4 continuation requires inspection.', [
                 'operation_id' => $this->operationId,
