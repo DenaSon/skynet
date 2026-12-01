@@ -241,7 +241,7 @@ final readonly class ManageAdminNodes
      * ARI-03 v3 may opt into the minimal UUID/address/port identity. Existing
      * address-only replacement workflows keep their full snapshot validation.
      *
-     * @param array{uuid:string,name?:string,address:string,port:int,connected?:bool,disabled?:bool,profileUuid?:string,inboundUuids?:list<string>} $expected
+     * @param  array{uuid:string,name?:string,address:string,port:int,connected?:bool,disabled?:bool,profileUuid?:string,inboundUuids?:list<string>}  $expected
      * @return array<string,mixed>
      */
     public function updateReplacementAddress(
@@ -539,7 +539,7 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * @param array<string,mixed> $node
+     * @param  array<string,mixed>  $node
      * @return array{uuid:string,address:string}
      */
     private static function managementAddressFromNode(array $node): array
@@ -555,7 +555,7 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * @param array<string,mixed> $node
+     * @param  array<string,mixed>  $node
      * @return array{uuid:string,address:string,port:int}
      */
     private static function managementEndpointFromNode(array $node): array
