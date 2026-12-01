@@ -448,8 +448,8 @@ final readonly class ChangeAdminArianetIpv4
             throw new RuntimeException('Cloud/Node/DNS or price readiness could not be verified.');
         }
 
-        // A reusable Profile/Inbound does not establish ownership. Include
-        // only verified Node memberships and their managed A records.
+        // Pin only the management endpoint as Node identity. Host ownership
+        // remains established independently by explicit membership or managed DNS evidence.
         if ($impact['standalone'] || $impact['dns'] === [] || $impact['directHostCount'] !== 0
             || $impact['nodeAddress'] !== ($preview['node']['address'] ?? null)
             || $impact['nodeSnapshot']['uuid'] !== $preview['nodeUuid']) {
