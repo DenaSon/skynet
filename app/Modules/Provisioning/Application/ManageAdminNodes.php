@@ -207,104 +207,69 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * Update only the selected Node's management IPv4.
+     * Set the selected Node's management IPv4 after its caller verifies the
+     * replacement target and DNS ownership.
      *
-     * ARI-03 intentionally pins UUID, current address and port only. Display
-     * name, connection state and profile/inbound configuration are not part
-     * of this address-only operation.
+     * ARI-03 v3 uses the minimal UUID/address/port snapshot. Other workflows
+     * keep the full replacement identity and its existing validation.
      *
-     * @param array{uuid:string,address:string,port:int} $expected
-     * @return array{uuid:string,address:string,port:int}
+     * @param array{uuid:string,name?:string,address:string,port:int,connected?:bool,disabled?:bool,profileUuid?:string,inboundUuids?:list<string>} $expected
+     * @return array<string,mixed>
      */
-    public function updateManagementAddress(int $actorId, array $expected, string $address): array
+    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): array
     {
         $this->access->handle($actorId);
         $this->authorizeWrite($actorId);
-        $this->validateManagementIpv4($actorId, $address);
-
-        $expectedUuid = self::uuid($expected['uuid']);
-        if (! self::validManagementAddress($expected['address'])
-            || $expected['port'] < 1 || $expected['port'] > 65535) {
-            throw new UnexpectedValueException('Expected Node management endpoint is incomplete.');
+        if ($addressOnly) {
+            $this->validateManagementIpv4($actorId, $address);
+            if (! self::validManagementAddress($expected['address'])
+                || $expected['port'] < 1 || $expected['port'] > 65535) {
+                throw new UnexpectedValueException('Expected Node management endpoint is incomplete.');
+            }
+        } else {
+            $this->validateRegistrationIdentity($actorId, (string) ($expected['name'] ?? ''), $address);
         }
+        $expectedUuid = self::uuid($expected['uuid']);
         $expectedEndpoint = [
             'uuid' => $expectedUuid,
             'address' => $expected['address'],
             'port' => $expected['port'],
         ];
 
-        return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $expectedEndpoint, $address): array {
-            $current = $this->managementEndpointSnapshot($actorId, $expectedEndpoint['uuid']);
-            if ($current !== $expectedEndpoint) {
-                throw ValidationException::withMessages(['node' => 'Node management endpoint changed since confirmation.']);
-            }
-
-            $api = new RemnawaveNodesApi($this->factory->make());
-            foreach ($api->all() as $node) {
-                $nodeUuid = $node['uuid'] ?? null;
-                $nodeAddress = $node['address'] ?? null;
-                if (! is_string($nodeUuid) || ! self::uuidValid($nodeUuid)
-                    || ! is_string($nodeAddress) || ! self::validManagementAddress($nodeAddress)) {
-                    throw new UnexpectedValueException('Node management endpoint inventory is incomplete.');
-                }
-                if (strtolower($nodeUuid) !== $expectedEndpoint['uuid'] && $nodeAddress === $address) {
-                    throw ValidationException::withMessages(['node' => 'The new IP is already assigned to another Node.']);
-                }
-            }
-
-            $this->authorizeWrite($actorId);
-            $response = $api->update($expectedEndpoint['uuid'], ['address' => $address]);
-            if (! self::uuidValid($response['uuid'] ?? null)
-                || strtolower($response['uuid']) !== $expectedEndpoint['uuid']) {
-                throw new UnexpectedValueException('Node address update identity could not be verified.');
-            }
-
-            $updated = $this->managementEndpointSnapshot($actorId, $expectedEndpoint['uuid']);
-            $expectedUpdated = [...$expectedEndpoint, 'address' => $address];
-            if ($updated !== $expectedUpdated) {
-                throw new UnexpectedValueException('Node management endpoint update has not been verified.');
-            }
-
-            return $updated;
-        });
-    }
-
-    /**
-     * Set the management IPv4 of the selected existing Node after its caller
-     * verifies the replacement target and DNS ownership.
-     *
-     * @param  array{uuid:string,name:string,address:string,port:int,connected:bool,disabled:bool,profileUuid:string,inboundUuids:list<string>}  $expected
-     * @return array{uuid:string,name:string,address:string,port:int,connected:bool,disabled:bool,profileUuid:string,inboundUuids:list<string>}
-     */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): array
-    {
-        $this->access->handle($actorId);
-        $this->authorizeWrite($actorId);
-        $this->validateRegistrationIdentity($actorId, $expected['name'], $address);
-
-        return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $expected, $address, $addressOnly): array {
-            $current = $this->replacementSnapshot($actorId, self::uuid($expected['uuid']));
-            if ($addressOnly ? $current['address'] !== $expected['address']
+        return Cache::lock('nodes:mutation', 60)->block(1, function () use (
+            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly,
+        ): array {
+            $current = $addressOnly
+                ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
+                : $this->replacementSnapshot($actorId, $expectedUuid);
+            if ($addressOnly
+                ? $current !== $expectedEndpoint
                 : self::replacementIdentity($current) !== self::replacementIdentity($expected)) {
                 throw ValidationException::withMessages(['node' => 'Node changed since replacement preview.']);
             }
+
             foreach ((new RemnawaveNodesApi($this->factory->make()))->all() as $node) {
-                if (($node['uuid'] ?? null) !== $expected['uuid'] && ($node['address'] ?? null) === $address) {
+                if (($node['uuid'] ?? null) !== $expectedUuid && ($node['address'] ?? null) === $address) {
                     throw ValidationException::withMessages(['node' => 'The new IP is already assigned to another Node.']);
                 }
             }
 
             $this->authorizeWrite($actorId);
-            $response = (new RemnawaveNodesApi($this->factory->make()))->update(self::uuid($expected['uuid']), ['address' => $address]);
+            $response = (new RemnawaveNodesApi($this->factory->make()))->update($expectedUuid, ['address' => $address]);
             if (! self::uuidValid($response['uuid'] ?? null)
-                || strtolower($response['uuid']) !== strtolower($expected['uuid'])) {
+                || strtolower($response['uuid']) !== $expectedUuid) {
                 throw new UnexpectedValueException('Node address update identity could not be verified.');
             }
 
-            $updated = $this->replacementSnapshot($actorId, $expected['uuid']);
-            if ($updated['address'] !== $address
-                || (! $addressOnly && self::replacementIdentity($updated, includeAddress: false)
-                    !== self::replacementIdentity($expected, includeAddress: false))) {
+            $updated = $addressOnly
+                ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
+                : $this->replacementSnapshot($actorId, $expectedUuid);
+            $verified = $addressOnly
+                ? $updated === [...$expectedEndpoint, 'address' => $address]
+                : ($updated['address'] === $address
+                    && self::replacementIdentity($updated, includeAddress: false)
+                        === self::replacementIdentity($expected, includeAddress: false));
+            if (! $verified) {
                 throw new UnexpectedValueException('Node address update changed protected configuration.');
             }
 
