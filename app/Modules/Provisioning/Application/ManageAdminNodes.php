@@ -173,8 +173,6 @@ final readonly class ManageAdminNodes
         if (count(array_unique($inboundUuids)) !== count($inboundUuids)) {
             throw new UnexpectedValueException('Node replacement inbound snapshot is duplicated.');
         }
-        // Active inbounds are a set; provider response order is not identity.
-        sort($inboundUuids, SORT_STRING);
 
         return [
             ...$safe,
@@ -183,6 +181,90 @@ final readonly class ManageAdminNodes
             'profileUuid' => strtolower($profileUuid),
             'inboundUuids' => $inboundUuids,
         ];
+    }
+
+    /**
+     * Read only the management endpoint fields used by ARI-03.
+     *
+     * @return array{uuid:string,address:string,port:int}
+     */
+    public function managementEndpointSnapshot(int $actorId, string $uuid): array
+    {
+        $this->access->handle($actorId);
+        self::uuid($uuid);
+        $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
+        $nodeUuid = $node['uuid'] ?? null;
+        $address = $node['address'] ?? null;
+        $port = $node['port'] ?? null;
+
+        if (! self::uuidValid($nodeUuid) || ! self::validManagementAddress($address)
+            || ! is_int($port) || $port < 1 || $port > 65535) {
+            throw new UnexpectedValueException('Node management endpoint is incomplete.');
+        }
+
+        return ['uuid' => strtolower($nodeUuid), 'address' => $address, 'port' => $port];
+    }
+
+    /**
+     * Update only the selected Node's management IPv4.
+     *
+     * ARI-03 intentionally pins UUID, current address and port only. Display
+     * name, connection state and profile/inbound configuration are not part
+     * of this address-only operation.
+     *
+     * @param array{uuid:string,address:string,port:int} $expected
+     * @return array{uuid:string,address:string,port:int}
+     */
+    public function updateManagementAddress(int $actorId, array $expected, string $address): array
+    {
+        $this->access->handle($actorId);
+        $this->authorizeWrite($actorId);
+        $this->validateManagementIpv4($actorId, $address);
+
+        $expectedUuid = self::uuid($expected['uuid']);
+        if (! self::validManagementAddress($expected['address'])
+            || ! is_int($expected['port']) || $expected['port'] < 1 || $expected['port'] > 65535) {
+            throw new UnexpectedValueException('Expected Node management endpoint is incomplete.');
+        }
+        $expectedEndpoint = [
+            'uuid' => $expectedUuid,
+            'address' => $expected['address'],
+            'port' => $expected['port'],
+        ];
+
+        return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $expectedEndpoint, $address): array {
+            $current = $this->managementEndpointSnapshot($actorId, $expectedEndpoint['uuid']);
+            if ($current !== $expectedEndpoint) {
+                throw ValidationException::withMessages(['node' => 'Node management endpoint changed since confirmation.']);
+            }
+
+            $api = new RemnawaveNodesApi($this->factory->make());
+            foreach ($api->all() as $node) {
+                $nodeUuid = $node['uuid'] ?? null;
+                $nodeAddress = $node['address'] ?? null;
+                if (! self::uuidValid($nodeUuid) || ! self::validManagementAddress($nodeAddress)) {
+                    throw new UnexpectedValueException('Node management endpoint inventory is incomplete.');
+                }
+                if (strtolower($nodeUuid) !== $expectedEndpoint['uuid'] && $nodeAddress === $address) {
+                    throw ValidationException::withMessages(['node' => 'The new IP is already assigned to another Node.']);
+                }
+            }
+
+            $this->authorizeWrite($actorId);
+            $response = $api->update($expectedEndpoint['uuid'], ['address' => $address]);
+            if (! self::uuidValid($response['uuid'] ?? null)
+                || strtolower($response['uuid']) !== $expectedEndpoint['uuid']) {
+                throw new UnexpectedValueException('Node address update identity could not be verified.');
+            }
+
+            $updated = $this->managementEndpointSnapshot($actorId, $expectedEndpoint['uuid']);
+            $expectedUpdated = [...$expectedEndpoint, 'address' => $address];
+            if ($updated !== $expectedUpdated) {
+                throw new UnexpectedValueException('Node management endpoint update has not been verified.');
+            }
+
+            return $updated;
+        });
     }
 
     /**
@@ -325,14 +407,20 @@ final readonly class ManageAdminNodes
         }
     }
 
+    /** Validate an IPv4 used as a Node management endpoint, without a display-name dependency. */
+    public function validateManagementIpv4(int $actorId, string $address): void
+    {
+        $this->access->handle($actorId);
+        if (! self::publicUnicastIpv4($address)) {
+            throw ValidationException::withMessages(['node' => 'A public unicast IPv4 address is required.']);
+        }
+    }
+
     /** Validate new registrations without restricting reads of legacy domain-based Nodes. */
     public function validateRegistrationIdentity(int $actorId, string $name, string $address): void
     {
         $this->validateIdentity($actorId, $name, $address);
-        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== $address
-            || (int) explode('.', $address)[0] >= 224) {
-            throw ValidationException::withMessages(['node' => 'A public unicast IPv4 address is required.']);
-        }
+        $this->validateManagementIpv4($actorId, $address);
     }
 
     /**
@@ -444,6 +532,20 @@ final readonly class ManageAdminNodes
             '/\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z/D',
             $value,
         ) === 1;
+    }
+
+    private static function validManagementAddress(mixed $address): bool
+    {
+        return is_string($address) && trim($address) !== '' && trim($address) === $address
+            && strlen($address) <= 253
+            && (filter_var($address, FILTER_VALIDATE_IP) !== false
+                || filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false);
+    }
+
+    private static function publicUnicastIpv4(string $address): bool
+    {
+        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) === $address
+            && (int) explode('.', $address)[0] < 224;
     }
 
     private static function label(mixed $value, int $max): bool
