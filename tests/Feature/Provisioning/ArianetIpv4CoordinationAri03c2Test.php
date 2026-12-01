@@ -813,7 +813,7 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
 function ari8Automatic(
     ?callable $beforeApply = null,
     bool $legacyUnassignedHosts = false,
-    bool $omitNodeConfig = false,
+    bool $omitNodeMetadata = false,
 ): array
 {
     $root = ari8Ready();
@@ -829,8 +829,9 @@ function ari8Automatic(
         $api->hosts[0]['nodes'] = [];
         $api->hosts[1]['nodes'] = [];
     }
-    if ($omitNodeConfig) {
-        unset($api->node['configProfile']);
+    if ($omitNodeMetadata) {
+        unset($api->node['name'], $api->node['isConnected'], $api->node['isDisabled'], $api->node['configProfile']);
+        unset($api->peerNode['name'], $api->peerNode['isConnected'], $api->peerNode['isDisabled'], $api->peerNode['configProfile']);
     }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
@@ -1033,9 +1034,9 @@ it('ignores mutable Node metadata while coordinating only its management endpoin
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
 });
 
-it('coordinates direct-IP Nodes with unassigned DNS-linked Hosts without Node Profile or Inbound data', function (): void {
+it('coordinates direct-IP Nodes with unassigned DNS-linked Hosts without mutable Node metadata', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
-        'job' => $job, 'id' => $id] = ari8Automatic(legacyUnassignedHosts: true, omitNodeConfig: true);
+        'job' => $job, 'id' => $id] = ari8Automatic(legacyUnassignedHosts: true, omitNodeMetadata: true);
 
     $api->cloudIp = ARI8_NEW;
     $api->cloudActionStatus = 'success';
