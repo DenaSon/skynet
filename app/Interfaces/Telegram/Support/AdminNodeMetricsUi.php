@@ -118,7 +118,6 @@ final readonly class AdminNodeMetricsUi
         $bot->sendMessage(text: $message, reply_markup: $keyboard);
     }
 
-
     /** WIDGET-01A: a private, protected, read-only snapshot; no widget requests. */
     public function showWidget(Nutgram $bot): void
     {
