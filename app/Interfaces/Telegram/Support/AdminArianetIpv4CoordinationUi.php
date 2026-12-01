@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
+use App\Support\CriticalOperationLog;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
@@ -164,7 +165,12 @@ final readonly class AdminArianetIpv4CoordinationUi
                 $this->coordination->reconcile($actor, $id, $operationId);
             }
             $this->resumeAutomatic($actor, $id, $operationId);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            if ($action === 'reconcile' && ! CriticalOperationLog::expected($exception)) {
+                CriticalOperationLog::failure('ipv4_change', 'reconcile', [
+                    'operation_id' => $operationId, 'server_id' => $id,
+                ], $exception);
+            }
             $this->render($bot, 'عملیات ادامه نیافت. وضعیت ثبت‌شده را بررسی کنید؛ درخواست تغییر را تکرار نکنید.',
                 InlineKeyboardMarkup::make()
                     ->addRow(InlineKeyboardButton::make('📋 مشاهده وضعیت',
@@ -231,7 +237,15 @@ final readonly class AdminArianetIpv4CoordinationUi
             throw new \RuntimeException('This operation cannot be resumed.');
         }
         if (in_array($row['status'], ['accepted', 'awaiting_coordination'], true)) {
-            ContinueArianetIpv4ChangeJob::dispatch($actor, $serverId, $operationId);
+            try {
+                ContinueArianetIpv4ChangeJob::dispatch($actor, $serverId, $operationId);
+            } catch (Throwable $exception) {
+                CriticalOperationLog::failure('ipv4_change', 'queue_dispatch', [
+                    'operation_id' => $operationId, 'server_id' => $serverId,
+                ], $exception);
+
+                throw $exception;
+            }
         }
     }
 

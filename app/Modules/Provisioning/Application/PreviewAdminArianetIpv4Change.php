@@ -23,7 +23,7 @@ final readonly class PreviewAdminArianetIpv4Change
     ) {}
 
     /** @return array<string, mixed> */
-    public function handle(int $actorId, int $serverId, ?string $matchIp = null): array
+    public function handle(int $actorId, int $serverId, ?string $matchIp = null, bool $retryableReads = false): array
     {
         $this->access->handle($actorId);
         if ($serverId < 1) {
@@ -32,7 +32,7 @@ final readonly class PreviewAdminArianetIpv4Change
 
         // Always fetch a fresh Cloud snapshot; no cached fee, allowance or IP.
         $server = $this->cloud->detail($actorId, $serverId);
-        $resolved = $this->resolveNode($actorId, $serverId, $matchIp ?? $server['ipv4']);
+        $resolved = $this->resolveNode($actorId, $serverId, $matchIp ?? $server['ipv4'], $retryableReads);
 
         return [
             'serverId' => $serverId,
@@ -64,13 +64,17 @@ final readonly class PreviewAdminArianetIpv4Change
      *   nodeResolution:array{state:string,matchCount:int,mappingConflict:bool,dnsInventoryAvailable:bool,nodeInventoryAvailable:bool}
      * }
      */
-    private function resolveNode(int $actorId, int $serverId, mixed $ipv4): array
+    private function resolveNode(int $actorId, int $serverId, mixed $ipv4, bool $retryableReads): array
     {
         $link = $this->links->linked($actorId, $serverId);
         $nodesAvailable = true;
         try {
             $candidates = $this->nodes->managementEndpoints($actorId);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                throw $exception;
+            }
+
             $candidates = [];
             $nodesAvailable = false;
         }
@@ -80,7 +84,11 @@ final readonly class PreviewAdminArianetIpv4Change
         if ($dnsAvailable && is_string($ipv4)) {
             try {
                 $hostnames = array_fill_keys($this->dns->hostnamesForIp($actorId, $ipv4), true);
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    throw $exception;
+                }
+
                 $dnsAvailable = false;
             }
         }
@@ -108,7 +116,11 @@ final readonly class PreviewAdminArianetIpv4Change
                     if ($record['content'] === $ipv4) {
                         $matches[] = ['node' => $candidate, 'source' => 'cloudflare_dns', 'record' => $record];
                     }
-                } catch (Throwable) {
+                } catch (Throwable $exception) {
+                    if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                        throw $exception;
+                    }
+
                     // Ambiguous or non-editable records are not a Node match.
                     // The dependency audit still detects the old-IP reference.
                 }
@@ -179,13 +191,21 @@ final readonly class PreviewAdminArianetIpv4Change
                             'ipv4' => $record['content'],
                             'proxied' => $record['proxied'],
                         ];
-                    } catch (Throwable) {
+                    } catch (Throwable $exception) {
+                        if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                            throw $exception;
+                        }
+
                         // A saved mapping remains visible, but unavailable DNS is never accepted.
                     }
                 } else {
                     $nodeState = 'unavailable';
                 }
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    throw $exception;
+                }
+
                 // Preserve the UUID for diagnostics; the dependency audit fails closed.
                 $nodeState = 'unavailable';
             }

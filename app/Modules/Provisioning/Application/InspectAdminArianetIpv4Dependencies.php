@@ -25,9 +25,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
     ) {}
 
     /** @return array<string,mixed> */
-    public function handle(int $actorId, int $serverId, bool $minimalNodeIdentity = false): array
+    public function handle(int $actorId, int $serverId, bool $minimalNodeIdentity = false, bool $retryableReads = false): array
     {
-        return $this->inspect($actorId, $serverId, minimalNodeIdentity: $minimalNodeIdentity);
+        return $this->inspect($actorId, $serverId, minimalNodeIdentity: $minimalNodeIdentity, retryableReads: $retryableReads);
     }
 
     /**
@@ -69,6 +69,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         ?array $preview = null,
         ?string $previewMatchIp = null,
         bool $minimalNodeIdentity = false,
+        bool $retryableReads = false,
     ): array {
         $this->access->handle($actorId);
         if ($serverId < 1) {
@@ -88,7 +89,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         if ($preview !== null && (($preview['serverId'] ?? null) !== $serverId || $previewMatchIp !== $matchIp)) {
             throw new RuntimeException('Cloud preview changed during dependency inspection.');
         }
-        $cloud = $preview ?? $this->cloud->handle($actorId, $serverId, $matchIp);
+        $cloud = $preview ?? $this->cloud->handle($actorId, $serverId, $matchIp, $retryableReads);
         $oldIp = $cloud['ipv4'];
         $newIp = null;
         $issues = [];
@@ -135,7 +136,11 @@ final readonly class InspectAdminArianetIpv4Dependencies
                     }
                 }
                 $this->dns->assertNoIpReferences($actorId, $oldIp);
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    throw $exception;
+                }
+
                 $issues[] = 'نبود وابستگی نود یا دامنه به IP سرور تأیید نشد.';
             }
 
@@ -173,7 +178,11 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 throw new RuntimeException('Managed DNS inventory is unavailable.');
             }
             $oldIpHostnames = array_fill_keys($this->dns->hostnamesForIp($actorId, $oldIp), true);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                throw $exception;
+            }
+
             $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
         }
         if (self::hasLegacyNodeSnapshot($node) && $node['disabled'] === true) {
@@ -194,6 +203,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         }
 
         $dns = [];
+        $dnsSnapshots = [];
         $addresses = [];
         $directNode = filter_var($nodeAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
         if ($directNode) {
@@ -201,7 +211,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 $issues[] = 'IP مدیریتی نود با IPv4 قبلی سرور مطابقت ندارد.';
             }
         } else {
-            $this->addDns($actorId, $nodeAddress, $oldIp, $dns, $issues, management: true);
+            $this->addDns($actorId, $nodeAddress, $oldIp, $dns, $issues, $dnsSnapshots, management: true, retryableReads: $retryableReads);
         }
         $addresses[strtolower($nodeAddress)] = true;
 
@@ -280,7 +290,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 $direct++;
                 $issues[] = 'اتصال مستقیم IP در محدوده نود شناسایی شد؛ تغییر خودکار DNS کافی نیست.';
             } else {
-                $this->addDns($actorId, $address, $oldIp, $dns, $issues);
+                $this->addDns($actorId, $address, $oldIp, $dns, $issues, $dnsSnapshots, retryableReads: $retryableReads);
             }
             $addresses[strtolower($address)] = true;
             $hosts[] = [
@@ -302,13 +312,21 @@ final readonly class InspectAdminArianetIpv4Dependencies
         if ($dns !== []) {
             try {
                 $this->dns->assertOnlyIpReferences($actorId, $oldIp, array_column($dns, 'recordId'));
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    throw $exception;
+                }
+
                 $issues[] = 'رکورد DNS دیگری در دامنه‌های مدیریت‌شده به IPv4 قبلی اشاره می‌کند؛ بررسی دستی لازم است.';
             }
             if ($newIp !== null) {
                 try {
                     $this->dns->assertNoIpReferences($actorId, $newIp);
-                } catch (Throwable) {
+                } catch (Throwable $exception) {
+                    if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                        throw $exception;
+                    }
+
                     $issues[] = 'IPv4 جدید در یک رکورد DNS مدیریت‌شده دیگر استفاده شده است.';
                 }
             }
@@ -358,6 +376,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
             'peerInventory' => $allNodes,
             'hosts' => array_slice($hosts, 0, 10),
             'dns' => array_values(array_slice($dns, 0, 10)),
+            'dnsSnapshots' => $dnsSnapshots,
             'issues' => array_values(array_unique($issues)),
             'ready' => $issues === [], 'standalone' => false,
             'affectedHostCount' => count($hosts),
@@ -376,6 +395,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
      *
      * @param  array<string,array<string,mixed>>  $dns
      * @param  list<string>  $issues
+     * @param  array<string,array<string,mixed>>  $dnsSnapshots
      */
     private function addDns(
         int $actorId,
@@ -383,7 +403,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
         string $oldIp,
         array &$dns,
         array &$issues,
+        array &$dnsSnapshots,
         bool $management = false,
+        bool $retryableReads = false,
     ): void {
         $key = strtolower($hostname);
         if (isset($dns[$key])) {
@@ -392,6 +414,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         try {
             $snapshot = $this->dns->replacementRecord($actorId, $hostname);
             $record = $snapshot['record'];
+            $dnsSnapshots[$record['id']] = $snapshot;
             if ($record['content'] !== $oldIp) {
                 $issues[] = 'یک رکورد DNS به IPv4 قبلی سرور اشاره نمی‌کند.';
             }
@@ -405,7 +428,11 @@ final readonly class InspectAdminArianetIpv4Dependencies
                 'proxied' => $record['proxied'],
                 'matched' => $record['content'] === $oldIp,
             ];
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            if ($retryableReads && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                throw $exception;
+            }
+
             $issues[] = 'یکی از رکوردهای DNS قابل بررسی یا دارای مالکیت قطعی نیست.';
         }
     }

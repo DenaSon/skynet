@@ -194,7 +194,7 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('IPv4 coordination is unavailable or already registered.');
         }
 
-        $report = $this->impact->handle($actorId, $serverId, minimalNodeIdentity: true);
+        $report = $this->impact->handle($actorId, $serverId, minimalNodeIdentity: true, retryableReads: true);
         if ($report['ready'] !== true || $report['issues'] !== []
             || ! is_string($report['newIp']) || $report['newIp'] !== $row->new_ipv4
             || $report['oldIp'] !== $row->old_ipv4
@@ -234,7 +234,8 @@ final readonly class CoordinateAdminArianetIpv4
 
         $steps = [];
         foreach ($report['dns'] as $entry) {
-            $snapshot = $this->dns->replacementRecord($actorId, $entry['hostname']);
+            // Reuse the exact safe record already verified by this fresh audit.
+            $snapshot = $report['dnsSnapshots'][$entry['recordId']];
             $record = $snapshot['record'];
             if ($record['id'] !== $entry['recordId']
                 || $record['content'] !== $oldIp
@@ -334,8 +335,9 @@ final readonly class CoordinateAdminArianetIpv4
             $this->assertCloudAndInventory($actorId, $serverId, $state);
         }
 
+        $executed = false;
         while (($index = $this->next($state)) !== null) {
-            if ($stopBefore !== null && microtime(true) >= $stopBefore) {
+            if ($executed && $stopBefore !== null && microtime(true) >= $stopBefore) {
                 return false;
             }
             if ($state['steps'][$index]['state'] === 'uncertain') {
@@ -346,6 +348,7 @@ final readonly class CoordinateAdminArianetIpv4
             }
 
             $this->executeClaimedStep($actorId, $serverId, $row, $state, $index);
+            $executed = true;
             if (DB::table(self::TABLE)->where('id', $row->id)->value('status') === 'completed') {
                 return true;
             }

@@ -13,6 +13,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use RuntimeException;
 use Throwable;
 
 /** Resume the already approved IPv4 operation; never submit another Cloud change. */
@@ -56,7 +57,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                     } else {
                         CriticalOperationLog::failure('ipv4_change', 'cloud_result', [
                             'operation_id' => $this->operationId, 'server_id' => $this->serverId,
-                        ], new \RuntimeException('New IPv4 is not independently verified.'));
+                        ], new RuntimeException('New IPv4 is not independently verified.'));
                     }
 
                     return;
@@ -91,7 +92,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                 if ($this->attempts() < $this->tries) {
                     $this->release(1);
                 } else {
-                    throw new \RuntimeException('IPv4 continuation time budget exhausted.');
+                    throw new RuntimeException('IPv4 continuation time budget exhausted.');
                 }
             }
         } catch (Throwable $exception) {
