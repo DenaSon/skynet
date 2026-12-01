@@ -94,12 +94,33 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
                 'exception' => $exception::class,
                 'stage' => is_array($state) ? ($state['stage'] ?? 'unknown') : 'unavailable',
                 'step_kind' => $stepKind,
+                'identity_fields' => self::identityFields($exception),
             ]);
         }
     }
 
+    /** @return list<string> */
+    private static function identityFields(Throwable $exception): array
+    {
+        $prefix = 'Node identity changed during coordination: ';
+        if (! str_starts_with($exception->getMessage(), $prefix)) {
+            return [];
+        }
+
+        $fields = explode(',', substr($exception->getMessage(), strlen($prefix)));
+
+        return array_values(array_filter(
+            $fields,
+            static fn (string $field): bool => preg_match('/\\A[a-zA-Z][a-zA-Z0-9_]*\\z/D', $field) === 1,
+        ));
+    }
+
     private static function reasonCode(Throwable $exception): string
     {
+        if (str_starts_with($exception->getMessage(), 'Node identity changed during coordination:')) {
+            return 'node_identity_changed';
+        }
+
         return match ($exception->getMessage()) {
             'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
             'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
