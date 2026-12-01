@@ -20,6 +20,7 @@ use App\Modules\Sales\Application\ManualBankPayments;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
 use App\Modules\Sales\Application\SettleWalletOrder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -226,7 +227,7 @@ it('rejects a tariff revision changed after the fresh draft without creating a p
     ren02Http($remote, $fail);
 
     $changed = false;
-    DB::listen(static function (\Illuminate\Database\Events\QueryExecuted $query) use ($data, &$changed): void {
+    DB::listen(static function (QueryExecuted $query) use ($data, &$changed): void {
         if (! $changed && str_starts_with(strtolower($query->sql), 'insert')
             && str_contains($query->sql, 'sales_renewal_drafts')) {
             $changed = true;

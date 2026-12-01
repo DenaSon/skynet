@@ -31,6 +31,7 @@ final readonly class PrepareRenewalDraft
     public function available(SubscriptionViewer $viewer, int $sourceOrderId): bool
     {
         $buyerId = $this->authorize->userId($viewer);
+
         return $this->eligibleSource($this->orders->find($buyerId, $sourceOrderId));
     }
 
