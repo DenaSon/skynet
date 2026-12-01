@@ -11,6 +11,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
+use SergiX44\Nutgram\Telegram\Types\Keyboard\CopyTextButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use Throwable;
@@ -235,7 +236,7 @@ final readonly class AdminHostOperationsUi
         if ($country === 'manual') {
             $state['stage'] = 'manual';
             $this->store($root, $state);
-            $this->render($bot, "ریمارک جدید را وارد کنید:\n\n".$state['host']['remark'], $this->cancelKeyboard());
+            $this->render($bot, "ریمارک فعلی:\n".$state['host']['remark']."\n\nریمارک را کپی، ویرایش و ارسال کنید.", $this->manualRemarkKeyboard($state['host']['remark']));
 
             return;
         }
@@ -255,7 +256,7 @@ final readonly class AdminHostOperationsUi
         if ($remark === $state['host']['remark']) {
             $keyboard = $state['stage'] === 'country'
                 ? $this->remarkKeyboard($state['token'])
-                : $this->cancelKeyboard();
+                : $this->manualRemarkKeyboard($state['host']['remark']);
             $this->render($bot, 'ریمارک تغییری نکرده است.', $keyboard);
 
             return;
@@ -308,7 +309,7 @@ final readonly class AdminHostOperationsUi
             try {
                 ManageAdminHosts::validateRemark($input);
             } catch (ValidationException) {
-                $this->render($bot, 'ریمارک معتبر نیست. متن غیرخالی تا ۱۲۰ کاراکتر وارد کنید.', $this->cancelKeyboard());
+                $this->render($bot, 'ریمارک معتبر نیست. متن غیرخالی تا ۱۲۰ کاراکتر وارد کنید.', $this->manualRemarkKeyboard($state['host']['remark']));
 
                 return true;
             }
@@ -508,6 +509,13 @@ final readonly class AdminHostOperationsUi
     private function key(int $root): string
     {
         return TelegramBotContext::current()->cacheKey('host02:draft:'.$root);
+    }
+
+    private function manualRemarkKeyboard(string $remark): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('📋 کپی ریمارک', copy_text: CopyTextButton::make($remark)))
+            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'host2:cancel'));
     }
 
     private function cancelKeyboard(): InlineKeyboardMarkup
