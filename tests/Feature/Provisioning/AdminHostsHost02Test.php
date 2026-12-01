@@ -299,3 +299,101 @@ it('does not allow text drafts to survive a new host wizard', function (): void 
     host02Bot()->hearCallbackQueryData('host1:begin')->reply();
     expect(Cache::get('host02:draft:'.$root->id))->toBeNull();
 });
+
+it('preserves the node number, protocol and subscription variables when replacing the country', function (): void {
+    $suffix = '-02 · REALITY · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}';
+    foreach (['TR' => '🇹🇷', 'FI' => '🇫🇮', 'DE' => '🇩🇪', 'NL' => '🇳🇱', 'FR' => '🇫🇷'] as $country => $flag) {
+        expect(ManageAdminHosts::remarkForCountry('🇩🇪 DE'.$suffix, $country))
+            ->toBe($flag.' '.$country.$suffix);
+    }
+    expect(ManageAdminHosts::remarkForCountry('DE-02 · SS · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}', 'FI'))
+        ->toBe('🇫🇮 FI-02 · SS · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}');
+    expect(fn () => ManageAdminHosts::remarkForCountry('Custom host', 'FI'))->toThrow(ValidationException::class);
+    expect(fn () => ManageAdminHosts::remarkForCountry('🇩🇪 DE'.$suffix, 'XX'))->toThrow(ValidationException::class);
+});
+
+it('allows long Unicode remarks up to the shared local limit while rejecting malformed input', function (): void {
+    $root = host02User();
+    $hosts = app(ManageAdminHosts::class);
+    $long = str_repeat('آ', 120);
+    $hosts->validateIdentity($root->id, $long, 'edge.example.com', 443);
+    ManageAdminHosts::validateRemark($long);
+    foreach (['', '   ', "invalid\nremark", str_repeat('آ', 121)] as $invalid) {
+        expect(fn () => ManageAdminHosts::validateRemark($invalid))->toThrow(ValidationException::class);
+        expect(fn () => $hosts->validateIdentity($root->id, $invalid, 'edge.example.com', 443))
+            ->toThrow(ValidationException::class);
+    }
+
+    $raw = host02Raw();
+    $raw['remark'] = $long;
+    host02Fake([$raw]);
+    expect($hosts->one($root->id, HOST02_A)['remark'])->toBe($long);
+});
+
+it('changes only the selected Host remark and verifies the result without overwriting concurrent endpoint changes', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $raw = host02Raw();
+    $old = '🇩🇪 DE-02 · REALITY · ⏳ {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}}';
+    $raw['remark'] = $old;
+    $raw['address'] = 'moved.example.com';
+    $raw['port'] = 8443;
+    $new = ManageAdminHosts::remarkForCountry($old, 'FI');
+    Http::fake(static function (Request $r) use (&$raw) {
+        if ($r->method() === 'PATCH' && $r->url() === 'https://host02.test/api/hosts') {
+            $raw['remark'] = $r->data()['remark'];
+
+            return Http::response(['response' => $raw]);
+        }
+        if ($r->method() === 'GET' && $r->url() === 'https://host02.test/api/hosts/'.HOST02_A) {
+            return Http::response(['response' => $raw]);
+        }
+
+        return Http::response(['message' => 'unexpected'], 404);
+    });
+    $hosts = app(ManageAdminHosts::class);
+    $hosts->updateRemark($root->id, HOST02_A, $old, $new);
+    expect($raw['remark'])->toBe($new)
+        ->and($raw['address'])->toBe('moved.example.com')
+        ->and($raw['port'])->toBe(8443)
+        ->and($raw['isDisabled'])->toBeTrue();
+    Http::assertSentCount(3);
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'PATCH'
+        && $r->data() === ['uuid' => HOST02_A, 'remark' => $new]);
+
+    $hosts->updateRemark($root->id, HOST02_A, $old, $new);
+    expect(host02Mutations())->toBe(1);
+});
+
+it('rejects stale remarks and denied or disabled writes without mutating the provider', function (): void {
+    $root = host02User();
+    $other = host02User(958002, false);
+    host02Fake();
+    $hosts = app(ManageAdminHosts::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))->toThrow(ValidationException::class);
+    config()->set('services.remnawave.writes_enabled', true);
+    expect(fn () => $hosts->updateRemark($other->id, HOST02_A, 'Alpha', 'New'))->toThrow(AuthorizationException::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Stale', 'New'))->toThrow(ValidationException::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', str_repeat('a', 121)))->toThrow(ValidationException::class);
+    expect(host02Mutations())->toBe(0);
+});
+
+it('does not report a remark update as successful when the provider readback differs', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    host02Fake();
+    $hosts = app(ManageAdminHosts::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))
+        ->toThrow(UnexpectedValueException::class);
+    expect(host02Mutations())->toBe(1);
+    Http::assertSentCount(3);
+});
+
+it('never retries an uncertain remark PATCH', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    host02Fake(uncertain: true);
+    $hosts = app(ManageAdminHosts::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))->toThrow(Throwable::class);
+    expect(host02Mutations())->toBe(1);
+});
