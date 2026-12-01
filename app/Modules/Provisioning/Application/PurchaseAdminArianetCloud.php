@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -132,12 +133,14 @@ final readonly class PurchaseAdminArianetCloud
                 $this->update($id, 'accepted', [
                     'server_id' => $receipt['server_id'], 'action_id' => $receipt['action_id'],
                 ]);
-            } catch (ArianetCloudWriteUncertain) {
+            } catch (ArianetCloudWriteUncertain $exception) {
                 $this->update($id, 'uncertain');
-            } catch (Throwable) {
+                CriticalOperationLog::failure('cloud_purchase', 'cloud_write', ['purchase_id' => $id], $exception);
+            } catch (Throwable $exception) {
                 // An exception after the reservation must NEVER be treated as
                 // permission for a second paid POST, even if it looks rejected.
                 $this->update($id, 'needs_review');
+                CriticalOperationLog::failure('cloud_purchase', 'cloud_write', ['purchase_id' => $id], $exception);
             }
 
             return $this->status($actorId, $id);
@@ -216,6 +219,7 @@ final readonly class PurchaseAdminArianetCloud
                         $this->update($id, 'completed', ['active_slot' => null]);
                     } elseif (($action['status'] ?? null) === 'error') {
                         $this->update($id, 'needs_review');
+                        CriticalOperationLog::failure('cloud_purchase', 'cloud_result', ['purchase_id' => $id, 'server_id' => (int) $row->server_id], new RuntimeException('Cloud action reported failure.'));
                     } elseif (! in_array($action['status'] ?? null, ['pending', 'queued', 'running'], true)) {
                         throw new RuntimeException('Cloud create action has an unknown state.');
                     }

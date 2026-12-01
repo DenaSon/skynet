@@ -13,6 +13,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -197,6 +198,7 @@ it('ARI-04B never retries an ambiguous provider create', function (string $scena
     ari04bFake(post: $scenario);
     $purchase = app(PurchaseAdminArianetCloud::class);
     $intent = $purchase->prepare($actor->id, ari04bSelection());
+    Log::spy();
     $result = $purchase->confirm($actor->id, $intent['id'], $intent['token']);
     expect($result['status'])->toBe('uncertain')
         ->and($result['serverId'])->toBeNull()
@@ -205,6 +207,10 @@ it('ARI-04B never retries an ambiguous provider create', function (string $scena
     $recheck = $purchase->reconcile($actor->id, $intent['id']);
     expect($recheck['status'])->toBe('uncertain');
     ari04bOnlyCreatePost();
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.cloud_purchase', [
+        'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain', 'purchase_id' => $intent['id'],
+    ]);
+    Log::shouldHaveReceived('error')->once();
     expect(fn () => $purchase->prepare($actor->id, ari04bSelection()))
         ->toThrow(RuntimeException::class);
 })->with([

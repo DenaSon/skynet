@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -369,6 +370,7 @@ it('preserves an ambiguous 503 outcome as permanently non-retryable', function (
     $changes = app(ChangeAdminArianetIpv4::class);
 
     $prepared = $changes->prepare($user->id, ARI5_SERVER);
+    Log::spy();
     expect($changes->apply($user->id, ARI5_SERVER, $prepared['token']))
         ->toBe(['status' => 'uncertain', 'actionId' => null]);
     expect(fn () => $changes->apply($user->id, ARI5_SERVER, $prepared['token']))->toThrow(RuntimeException::class);
@@ -376,6 +378,11 @@ it('preserves an ambiguous 503 outcome as permanently non-retryable', function (
     expect($changes->status($user->id, ARI5_SERVER)['status'])->toBe('uncertain');
     expect($state['posts'])->toBe(1);
     ari5OnlyCloudPost(1);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', [
+        'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain',
+        'operation_id' => (int) DB::table('arianet_cloud_ipv4_changes')->value('id'), 'server_id' => ARI5_SERVER,
+    ]);
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('requires exact action identity and Cloud GET before acknowledging new IP and retains coordination lock', function (): void {

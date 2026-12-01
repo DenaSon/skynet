@@ -9,6 +9,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 uses(RefreshDatabase::class);
 
@@ -187,6 +188,7 @@ it('CF-02 reads while writes are off, refuses unauthorized zones and fails safel
     $dns = app(ManageCloudflareDns::class);
     $expected = $dns->one($actors['root']->id, CF02_ZONE, CF02_DOMAIN, CF02_RECORD);
 
+    Log::spy();
     config()->set('services.cloudflare.dns_writes_enabled', false);
     expect($dns->page($actors['root']->id, CF02_ZONE, CF02_DOMAIN, 1)['pages'])->toBe(1);
     expect(fn () => $dns->changeA($actors['root']->id, CF02_ZONE, CF02_DOMAIN,
@@ -200,6 +202,12 @@ it('CF-02 reads while writes are off, refuses unauthorized zones and fails safel
     expect(fn () => $dns->changeA($actors['root']->id, CF02_ZONE, CF02_DOMAIN,
         $expected, '194.5.192.134', true))->toThrow(RuntimeException::class);
     expect($state->writes)->toBe(1);
+    Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context): bool {
+        return $event === 'denagate.operation.dns_operation'
+            && $context['stage'] === 'dns_update'
+            && $context['target_id'] === CF02_RECORD;
+    });
+    Log::shouldHaveReceived('error')->once();
     Http::assertSent(static fn (Request $r): bool => $r->method() === 'PATCH'
         && $r->url() === 'https://api.cloudflare.com/client/v4/zones/'.CF02_ZONE.'/dns_records/'.CF02_RECORD);
 });

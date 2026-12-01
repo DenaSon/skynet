@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
+use App\Support\CriticalOperationLog;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -288,13 +289,15 @@ final readonly class ManageAdminArianetOperations
             DB::table(self::TABLE)->where('id', $row->id)->update([
                 'status' => 'accepted', 'action_id' => $receipt['action_id'], 'updated_at' => now(),
             ]);
-        } catch (ArianetCloudWriteRejected) {
+        } catch (ArianetCloudWriteRejected $exception) {
             $this->finish((int) $row->id, 'failed');
-        } catch (Throwable) {
+            CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
+        } catch (Throwable $exception) {
             // A consumed confirmation is never sent again after an ambiguous outcome.
             DB::table(self::TABLE)->where('id', $row->id)->update([
                 'status' => 'uncertain', 'updated_at' => now(),
             ]);
+            CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => (int) $row->id, 'server_id' => $serverId], $exception);
         }
     }
 
@@ -370,6 +373,7 @@ final readonly class ManageAdminArianetOperations
             }
             if (($action['status'] ?? null) === 'error') {
                 $this->finish((int) $row->id, 'failed');
+                CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => (int) $row->id, 'server_id' => $serverId], new RuntimeException('Cloud action reported failure.'));
             } elseif (($action['status'] ?? null) === 'success') {
                 if ($row->operation === 'delete') {
                     if ($this->read->serverMissing($serverId)) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -365,22 +366,24 @@ final readonly class ReplaceAdminNode
 
         // Preserve the established DNS/Host/Node order. Stop after the first
         // unverified outcome; never replay a write or hold a persistent IP lock.
-        $target = 'dns';
+        $stage = 'dns_update';
+        $target = null;
         try {
             foreach ($state['dnsRecords'] as $index => $entry) {
-                $target = $entry['hostname'];
+                $target = $entry['record']['id'];
                 $state['dnsRecords'][$index]['stage'] = 'uncertain';
                 $this->save($identifier, $state);
                 $this->dns->changeA(
                     $actorId, $entry['zoneId'], $entry['zone'], $entry['record'],
                     $state['newIp'], $entry['record']['proxied'],
-                    requireUniqueHostname: true, compareTargetOnly: true,
+                    requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false,
                 );
                 $state['dnsRecords'][$index]['stage'] = 'verified';
                 $this->save($identifier, $state);
             }
 
             foreach ($state['directHosts'] as $index => $host) {
+                $stage = 'host_address';
                 $target = $host['uuid'];
                 $state['directHosts'][$index]['stage'] = 'uncertain';
                 $this->save($identifier, $state);
@@ -389,6 +392,7 @@ final readonly class ReplaceAdminNode
                 $this->save($identifier, $state);
             }
 
+            $stage = 'node_address';
             $target = $state['node']['uuid'];
             $state['nodeAddressStage'] = 'uncertain';
             $this->save($identifier, $state);
@@ -397,11 +401,7 @@ final readonly class ReplaceAdminNode
             $state['stage'] = 'completed';
         } catch (Throwable $exception) {
             $state['stage'] = 'partial';
-            Log::warning('NW-05 replacement target not verified', [
-                'target' => $target,
-                'exception_type' => $exception::class,
-                'exception_code' => $exception->getCode(),
-            ]);
+            CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
         }
 
         $this->save($identifier, $state);

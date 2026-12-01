@@ -6,9 +6,11 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Cloudflare\CloudflareDnsService;
+use App\Support\CriticalOperationLog;
 use Closure;
 use Illuminate\Support\Facades\Cache;
 use RuntimeException;
+use Throwable;
 
 /**
  * Trusted root-only Cloudflare DNS boundary. The Node wizard and later DNS UI
@@ -201,12 +203,18 @@ final readonly class ManageCloudflareDns
                 }
 
                 $beforeCreate();
-                $this->api->createA($zoneId, $hostname, $ip);
-                if ($this->recordState($zoneId, $hostname, $ip) !== 'existing') {
-                    throw new RuntimeException('Cloudflare DNS creation could not be verified.');
-                }
+                try {
+                    $this->api->createA($zoneId, $hostname, $ip);
+                    if ($this->recordState($zoneId, $hostname, $ip) !== 'existing') {
+                        throw new RuntimeException('Cloudflare DNS creation could not be verified.');
+                    }
 
-                return 'created';
+                    return 'created';
+                } catch (Throwable $exception) {
+                    CriticalOperationLog::failure('dns_operation', 'dns_create', [], $exception);
+
+                    throw $exception;
+                }
             });
     }
 
@@ -288,6 +296,7 @@ final readonly class ManageCloudflareDns
         ?Closure $beforeChange = null,
         bool $requireUniqueHostname = false,
         bool $compareTargetOnly = false,
+        bool $reportFailure = true,
     ): void {
         $this->access->handle($actorId);
         if (config('services.cloudflare.dns_writes_enabled') !== true) {
@@ -301,7 +310,7 @@ final readonly class ManageCloudflareDns
         $this->validate($zoneId, $zone, $hostname, $ip);
 
         Cache::lock('cloudflare:dns:'.hash('sha256', $zoneId.':'.$hostname), 90)
-            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly): void {
+            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly, $reportFailure): void {
                 $current = $this->one($actorId, $zoneId, $zone, $recordId);
                 $fields = array_flip(['id', 'name', 'type', 'content', 'proxied']);
                 $changed = $compareTargetOnly
@@ -326,11 +335,20 @@ final readonly class ManageCloudflareDns
                 if ($beforeChange !== null) {
                     $beforeChange();
                 }
-                $this->api->patchA($zoneId, $recordId, $ip, $proxied);
-                $updated = $this->one($actorId, $zoneId, $zone, $recordId);
-                if ($updated['name'] !== $current['name'] || $updated['type'] !== 'A'
-                    || $updated['content'] !== $ip || $updated['proxied'] !== $proxied) {
-                    throw new RuntimeException('DNS update outcome could not be verified.');
+                try {
+                    $this->api->patchA($zoneId, $recordId, $ip, $proxied);
+                    $updated = $this->one($actorId, $zoneId, $zone, $recordId);
+                    if ($updated['name'] !== $current['name'] || $updated['type'] !== 'A'
+                        || $updated['content'] !== $ip || $updated['proxied'] !== $proxied) {
+                        throw new RuntimeException('DNS update outcome could not be verified.');
+                    }
+                } catch (Throwable $exception) {
+                    // Replacement and coordinated IPv4 flows own their higher-level diagnostic.
+                    if ($reportFailure) {
+                        CriticalOperationLog::failure('dns_operation', 'dns_update', [], $exception, $recordId);
+                    }
+
+                    throw $exception;
                 }
             });
     }

@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -245,10 +246,15 @@ it('NW-02 reports an uncertain operation on malformed keygen and never retries S
     $fake->shouldNotReceive('start');
     app()->instance(NodeSshInstaller::class, $fake);
     $manager = app(ManageNodeInstallation::class);
+    Log::spy();
     $manager->launch($identifier);
     $manager->launch($identifier);
     expect(Cache::get('nw02:status:'.$identifier)['state'])->toBe('uncertain');
     Http::assertSentCount(1);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.node_installation', [
+        'stage' => 'key_generation', 'reason_code' => 'unexpected_failure',
+    ]);
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('NW-02 status rechecks root identity and destroys credentials when Node runs', function (): void {

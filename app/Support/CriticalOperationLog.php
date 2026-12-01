@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
@@ -16,7 +18,7 @@ use RuntimeException;
 use Throwable;
 use WeakMap;
 
-/** One privacy-safe diagnostic per failed financial or service operation. */
+/** One privacy-safe diagnostic per failed critical operation. */
 final class CriticalOperationLog
 {
     public const EVENTS = [
@@ -32,6 +34,14 @@ final class CriticalOperationLog
         'trial_activation' => 'فعال‌سازی سرویس آزمایشی ناموفق',
         'trial_end' => 'ثبت پایان سرویس آزمایشی ناموفق',
         'subscription_status' => 'تغییر وضعیت اشتراک ناموفق',
+        'ipv4_change' => 'تعویض آی‌پی ناموفق یا نامشخص',
+        'node_replacement' => 'جایگزینی نود ناموفق',
+        'cloud_purchase' => 'خرید سرور ابری ناموفق یا نامشخص',
+        'cloud_operation' => 'عملیات سرور ابری ناموفق یا نامشخص',
+        'node_installation' => 'نصب نود ناموفق یا نامشخص',
+        'node_operation' => 'عملیات نود ناموفق',
+        'host_operation' => 'عملیات هاست ناموفق',
+        'dns_operation' => 'تغییر DNS ناموفق',
     ];
 
     public const STAGES = [
@@ -47,6 +57,24 @@ final class CriticalOperationLog
         'enable' => 'فعال‌سازی',
         'disable' => 'غیرفعال‌سازی',
         'terminal_update' => 'ثبت پایان سرویس',
+        'cloud_write' => 'درخواست آریاسرویس',
+        'cloud_result' => 'نتیجه آریاسرویس',
+        'continuation' => 'ادامه هماهنگی',
+        'node_address' => 'تغییر آدرس نود',
+        'host_address' => 'تغییر آدرس هاست',
+        'dns_update' => 'تغییر رکورد DNS',
+        'dns_create' => 'ساخت رکورد DNS',
+        'queue_dispatch' => 'ارسال به صف',
+        'key_generation' => 'دریافت کلید نصب',
+        'ssh_start' => 'شروع نصب روی سرور',
+        'install_result' => 'نتیجه نصب',
+        'create' => 'ایجاد',
+        'edit' => 'ویرایش',
+        'delete' => 'حذف',
+        'restart' => 'راه‌اندازی مجدد',
+        'reset' => 'بازنشانی ترافیک',
+        'batch' => 'عملیات گروهی',
+        'remark' => 'تغییر عنوان هاست',
     ];
 
     public const REASONS = [
@@ -58,9 +86,18 @@ final class CriticalOperationLog
         'plan_not_ready' => 'آمادگی پلن تأیید نشد',
         'integrity_failure' => 'مغایرت نیازمند بررسی',
         'unexpected_failure' => 'خطای غیرمنتظره',
+        'provider_outcome_uncertain' => 'نتیجه عملیات ارائه‌دهنده نامشخص است',
+        'provider_action_failed' => 'عملیات در ارائه‌دهنده ناموفق اعلام شد',
+        'coordination_write_gate_disabled' => 'مجوز هماهنگی غیرفعال است',
+        'coordination_checkpoint_unavailable' => 'وضعیت هماهنگی در دسترس نیست',
+        'cloud_ipv4_or_status_changed' => 'آدرس یا وضعیت سرور تغییر کرده است',
+        'node_endpoint_changed' => 'آدرس مدیریتی نود تغییر کرده است',
+        'node_address_unverified' => 'آدرس جدید نود تأیید نشد',
+        'dns_record_unverified' => 'تغییر رکورد DNS تأیید نشد',
+        'install_failed' => 'نصب روی سرور ناموفق اعلام شد',
     ];
 
-    public const IDS = ['order_id', 'user_id', 'topup_id', 'claim_id', 'trial_id'];
+    public const IDS = ['order_id', 'user_id', 'topup_id', 'claim_id', 'trial_id', 'operation_id', 'server_id', 'purchase_id'];
 
     /** @var WeakMap<Throwable, true>|null */
     private static ?WeakMap $reported = null;
@@ -152,7 +189,7 @@ final class CriticalOperationLog
     }
 
     /** @param array<string,int> $ids */
-    public static function failure(string $event, string $stage, array $ids, Throwable $exception): void
+    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null): void
     {
         if (! isset(self::EVENTS[$event], self::STAGES[$stage]) || self::reported($exception)) {
             return;
@@ -168,10 +205,18 @@ final class CriticalOperationLog
                 break;
             }
         }
+        if ($exception instanceof ArianetCloudWriteRejected
+            && preg_match('/\AArianet Cloud write was rejected \(HTTP ([45][0-9]{2})\)\.\z/D', $exception->getMessage(), $match) === 1) {
+            $context['http_status'] = (int) $match[1];
+        }
         foreach (self::IDS as $key) {
             if (isset($ids[$key]) && $ids[$key] > 0) {
                 $context[$key] = $ids[$key];
             }
+        }
+
+        if (self::validTarget($targetId)) {
+            $context['target_id'] = $targetId;
         }
 
         try {
@@ -181,6 +226,12 @@ final class CriticalOperationLog
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
         }
+    }
+
+    /** Provider resource identifiers only; never pass confirmation or installation tokens. */
+    public static function validTarget(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\z/D', $value) === 1;
     }
 
     private static function integrityFailure(Throwable $exception): bool
@@ -199,6 +250,13 @@ final class CriticalOperationLog
             if ($cause instanceof ValidationException && in_array('Managed plan or Squad changed; payment requires review.', $cause->errors()['plan'] ?? [], true)) {
                 return 'plan_not_ready';
             }
+            if ($cause instanceof ArianetCloudWriteRejected) {
+                return 'provider_rejected';
+            }
+            if ($cause instanceof ArianetCloudWriteUncertain) {
+                return $cause->getMessage() === 'Arianet Cloud write outcome is unknown (connection failure).'
+                    ? 'provider_connection' : 'provider_outcome_uncertain';
+            }
             if ($cause instanceof ConnectionException) {
                 return 'provider_connection';
             }
@@ -211,6 +269,21 @@ final class CriticalOperationLog
             }
             if ($cause instanceof QueryException) {
                 return 'database_failure';
+            }
+            $infrastructureReason = match ($cause->getMessage()) {
+                'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
+                'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
+                'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
+                'Selected Node management endpoint changed.', 'Selected Node management endpoint changed before update.' => 'node_endpoint_changed',
+                'Node address update has not been verified.' => 'node_address_unverified',
+                'DNS update has not been verified.', 'DNS update outcome could not be verified.', 'Cloudflare DNS creation could not be verified.' => 'dns_record_unverified',
+                'Provider outcome requires GET reconciliation; do not repeat.', 'Remote SSH operation failed or outcome uncertain.' => 'provider_outcome_uncertain',
+                'Cloud action reported failure.' => 'provider_action_failed',
+                'Node installation reported failure.' => 'install_failed',
+                default => null,
+            };
+            if ($infrastructureReason !== null) {
+                return $infrastructureReason;
             }
             if (in_array($cause->getMessage(), [
                 'Managed-plan snapshot or verified Squad binding is not ready; operator review required.',
