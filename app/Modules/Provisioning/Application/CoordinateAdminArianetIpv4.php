@@ -618,14 +618,21 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /**
-     * @param  array<string,mixed>  $state
-     * @return array<string,mixed>
+     * @param array<string,mixed> $state
+     * @return array{uuid:string,address:string,port:int}
      */
     private static function nodeIdentity(array $state): array
     {
         // ARI-03 coordinates only the selected management endpoint.
         // Name, status and Node configuration are intentionally not identity.
-        return array_intersect_key($state, array_flip(['uuid', 'address', 'port']));
+        $uuid = $state['uuid'] ?? null;
+        $address = $state['address'] ?? null;
+        $port = $state['port'] ?? null;
+        if (! is_string($uuid) || ! is_string($address) || ! is_int($port)) {
+            throw new RuntimeException('Node management endpoint identity is incomplete.');
+        }
+
+        return ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
     }
 
     private function assertEnabled(): void
