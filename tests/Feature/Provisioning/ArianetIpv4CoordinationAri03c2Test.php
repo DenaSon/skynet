@@ -814,8 +814,7 @@ function ari8Automatic(
     ?callable $beforeApply = null,
     bool $legacyUnassignedHosts = false,
     bool $omitNodeMetadata = false,
-): array
-{
+): array {
     $root = ari8Ready();
     $actor = $root['user']->id;
     DB::table('arianet_cloud_ipv4_changes')->delete();
@@ -1098,12 +1097,12 @@ it('blocks a changed Node management port before any provider mutation', functio
 it('keeps the confirmation valid when only mutable Node metadata changes', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job] = ari8Automatic(static function (object $api): void {
-        $api->node['name'] = 'Renamed before confirmation';
-        $api->node['isConnected'] = false;
-        $api->node['isDisabled'] = true;
-        $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
-        $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
-    });
+            $api->node['name'] = 'Renamed before confirmation';
+            $api->node['isConnected'] = false;
+            $api->node['isDisabled'] = true;
+            $api->node['configProfile']['activeConfigProfileUuid'] = ARI8_PEER;
+            $api->node['configProfile']['activeInbounds'] = [['uuid' => ARI8_PEER]];
+        });
 
     expect($api->cloudPosts)->toBe(1)
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('accepted');
