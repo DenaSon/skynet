@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies;
 use App\Modules\Provisioning\Application\ManageCloudflareDns;
 use App\Modules\Provisioning\Application\PreviewAdminArianetIpv4Change;
 use App\Support\PersianCalendar;
+use Illuminate\Support\Facades\Log;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
@@ -37,6 +38,13 @@ final readonly class AdminArianetIpv4PreviewUi
             return;
         }
 
+        // Acknowledge before any potentially slow provider request.
+        try {
+            TelegramUi::answerCallback($bot, 'در حال دریافت پیش‌نمایش…');
+        } catch (Throwable $exception) {
+            Log::warning('Cloud IPv4 preview acknowledgement failed.', ['exception_type' => $exception::class]);
+        }
+
         $id = self::number($requestedId, PHP_INT_MAX);
         $page = self::number($requestedPage, 100);
         if ($id === null || $page === null) {
@@ -49,16 +57,19 @@ final readonly class AdminArianetIpv4PreviewUi
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari4:preview:'.$id.':'.$page))
             ->addRow(InlineKeyboardButton::make('◀️ جزئیات سرور', callback_data: 'ari2:view:'.$id.':'.$page));
         $operation = null;
+        $journalAvailable = true;
         try {
             $operation = $this->changes->status($root, $id);
-        } catch (Throwable) {
-            // The read-only preview remains available when the journal is unavailable.
+        } catch (Throwable $exception) {
+            $journalAvailable = false;
+            Log::warning('Cloud IPv4 preview status unavailable.', ['exception_type' => $exception::class]);
         }
         $matchIp = ($operation['status'] ?? null) === 'awaiting_coordination'
             && is_string($operation['oldIpv4'] ?? null) ? $operation['oldIpv4'] : null;
         try {
             $result = $this->preview->handle($root, $id, $matchIp);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            Log::warning('Cloud IPv4 preview read failed.', ['exception_type' => $exception::class]);
             $this->render($bot, 'دریافت پیش‌نمایش تعویض IP ممکن نیست؛ دوباره تلاش کنید.', $buttons);
 
             return;
@@ -78,10 +89,11 @@ final readonly class AdminArianetIpv4PreviewUi
         $impact = null;
         $standalone = false;
         try {
-            $impact = $this->dependencies->handle($root, $id);
+            $impact = $this->dependencies->inspectPreview($root, $id, $result, $matchIp);
             $standalone = $result['nodeUuid'] === null && $impact['standalone'] === true
                 && $impact['oldIp'] === $result['ipv4'];
-            if (! in_array($operation['status'] ?? null, ['reserved', 'accepted', 'uncertain', 'needs_review', 'awaiting_coordination'], true)
+            if ($journalAvailable
+                && ! in_array($operation['status'] ?? null, ['reserved', 'accepted', 'uncertain', 'needs_review', 'awaiting_coordination'], true)
                 && $this->changes->enabled($standalone)
                 && $impact['ready'] === true
                 && ($standalone || ($this->dns->wizardEnabled() && $impact['dns'] !== []))
@@ -91,9 +103,8 @@ final readonly class AdminArianetIpv4PreviewUi
                 $buttons->addRow(InlineKeyboardButton::make('🔴 تعویض واقعی IP',
                     callback_data: 'ari5:begin:'.$id.':'.$page));
             }
-        } catch (Throwable) {
-            // A missing operation journal during deployment does not hide
-            // the already-available ARI-03A read-only preview.
+        } catch (Throwable $exception) {
+            Log::warning('Cloud IPv4 preview dependency read failed.', ['exception_type' => $exception::class]);
         }
 
         if ($operation !== null) {
@@ -138,8 +149,13 @@ final readonly class AdminArianetIpv4PreviewUi
         }
 
         $warnings = [];
-        if ($impact === null || ! $impact['ready']) {
+        if ($impact === null) {
+            $warnings[] = 'بررسی دامنه‌ها و اتصال‌ها در دسترس نیست؛ دوباره تلاش کنید.';
+        } elseif (! $impact['ready']) {
             $warnings[] = 'دامنه‌ها یا انتساب اتصال‌ها نیازمند بررسی‌اند؛ تغییر IP فعلاً مجاز نیست.';
+        }
+        if (! $journalAvailable) {
+            $warnings[] = 'وضعیت درخواست قبلی در دسترس نیست؛ پیش‌نمایش را تازه‌سازی کنید.';
         }
         if (! $standalone && ! $this->dns->wizardEnabled()) {
             $warnings[] = 'مجوز تغییر DNS غیرفعال است؛ ابتدا آن را در تنظیمات سرویس فعال کنید.';
@@ -216,9 +232,6 @@ final readonly class AdminArianetIpv4PreviewUi
 
     private function render(Nutgram $bot, string $fallback, InlineKeyboardMarkup $buttons, ?string $rich = null): void
     {
-        if ($bot->isCallbackQuery()) {
-            TelegramUi::answerCallback($bot);
-        }
         if ($rich !== null) {
             try {
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $rich, is_rtl: true), $buttons);
@@ -229,9 +242,21 @@ final readonly class AdminArianetIpv4PreviewUi
             }
         }
         if ($bot->isCallbackQuery()) {
-            TelegramUi::editText($bot, $fallback, $buttons, 'HTML');
+            try {
+                TelegramUi::editText($bot, $fallback, $buttons, 'HTML');
 
-            return;
+                return;
+            } catch (TelegramException $exception) {
+                // A definite rejection of the edit target permits a fresh message.
+                // Do not resend on an ambiguous transport or server failure.
+                $description = strtolower($exception->getMessage());
+                if ($exception->getCode() !== 400
+                    || (! str_contains($description, 'message to edit not found')
+                        && ! str_contains($description, "message can't be edited")
+                        && ! str_contains($description, 'message identifier is not specified'))) {
+                    throw $exception;
+                }
+            }
         }
         $bot->sendMessage(text: $fallback, reply_markup: $buttons, parse_mode: 'HTML');
     }

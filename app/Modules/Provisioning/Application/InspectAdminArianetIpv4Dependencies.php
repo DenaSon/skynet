@@ -27,6 +27,27 @@ final readonly class InspectAdminArianetIpv4Dependencies
     /** @return array<string,mixed> */
     public function handle(int $actorId, int $serverId): array
     {
+        return $this->inspect($actorId, $serverId);
+    }
+
+    /**
+     * Display only: reuse the fresh discovery result from this preview request.
+     * Write preparation and execution continue to use handle() with fresh reads.
+     *
+     * @param  array<string,mixed>  $preview
+     * @return array<string,mixed>
+     */
+    public function inspectPreview(int $actorId, int $serverId, array $preview, ?string $previewMatchIp): array
+    {
+        return $this->inspect($actorId, $serverId, $preview, $previewMatchIp);
+    }
+
+    /**
+     * @param  array<string,mixed>|null  $preview
+     * @return array<string,mixed>
+     */
+    private function inspect(int $actorId, int $serverId, ?array $preview = null, ?string $previewMatchIp = null): array
+    {
         $this->access->handle($actorId);
         if ($serverId < 1) {
             throw new RuntimeException('Invalid Cloud server identity.');
@@ -42,7 +63,10 @@ final readonly class InspectAdminArianetIpv4Dependencies
         ];
         $matchIp = ($change['status'] ?? null) === 'awaiting_coordination'
             && is_string($change['oldIpv4']) ? $change['oldIpv4'] : null;
-        $cloud = $this->cloud->handle($actorId, $serverId, $matchIp);
+        if ($preview !== null && (($preview['serverId'] ?? null) !== $serverId || $previewMatchIp !== $matchIp)) {
+            throw new RuntimeException('Cloud preview changed during dependency inspection.');
+        }
+        $cloud = $preview ?? $this->cloud->handle($actorId, $serverId, $matchIp);
         $oldIp = $cloud['ipv4'];
         $newIp = null;
         $issues = [];
