@@ -215,6 +215,26 @@ final readonly class ManageAdminNodes
     }
 
     /**
+     * Read a v3 endpoint with an optional display-only name.
+     *
+     * @return array{uuid:string,address:string,port:int,name:string}
+     */
+    public function managementEndpointNode(int $actorId, string $uuid): array
+    {
+        $this->access->handle($actorId);
+        $uuid = self::uuid($uuid);
+        $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
+        $endpoint = self::managementEndpointFromNode($node);
+        if ($endpoint['uuid'] !== $uuid) {
+            throw new UnexpectedValueException('Selected Node UUID changed during endpoint lookup.');
+        }
+
+        $name = $node['name'] ?? null;
+
+        return $endpoint + ['name' => is_string($name) && self::label($name, 80) ? $name : 'Node'];
+    }
+
+    /**
      * Set the selected Node's management IPv4 after its caller verifies the
      * replacement target and DNS ownership.
      *
