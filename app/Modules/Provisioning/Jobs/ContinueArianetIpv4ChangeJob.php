@@ -72,9 +72,43 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
             }
             $coordination->executeNext($this->actorId, $this->serverId, $index, $this->operationId, 3);
             $this->release(2);
-        } catch (Throwable) {
-            // Keep the durable checkpoint and avoid leaking remote errors.
-            Log::warning('IPv4 continuation requires inspection.', ['operation_id' => $this->operationId]);
+        } catch (Throwable $exception) {
+            // Keep the durable checkpoint. Log only safe diagnostic metadata;
+            // provider messages and response bodies may contain sensitive data.
+            $state = null;
+            try {
+                $state = $coordination->status($this->actorId, $this->serverId);
+            } catch (Throwable) {
+                // The original failure remains the primary diagnostic.
+            }
+            $next = is_array($state) ? ($state['next'] ?? null) : null;
+            $stepKind = null;
+            if (is_array($state) && is_int($next) && is_array($state['steps'] ?? null)) {
+                $step = $state['steps'][$next] ?? null;
+                $stepKind = is_array($step) && is_string($step['kind'] ?? null) ? $step['kind'] : null;
+            }
+
+            Log::warning('IPv4 continuation requires inspection.', [
+                'operation_id' => $this->operationId,
+                'reason_code' => self::reasonCode($exception),
+                'exception' => $exception::class,
+                'stage' => is_array($state) ? ($state['stage'] ?? 'unknown') : 'unavailable',
+                'step_kind' => $stepKind,
+            ]);
         }
+    }
+
+    private static function reasonCode(Throwable $exception): string
+    {
+        return match ($exception->getMessage()) {
+            'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
+            'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
+            'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
+            'Node identity changed during coordination.' => 'node_identity_changed',
+            'Node address update has not been verified.' => 'node_address_unverified',
+            'DNS update has not been verified.' => 'dns_record_unverified',
+            'Provider outcome requires manual GET reconciliation; do not repeat.' => 'provider_outcome_uncertain',
+            default => 'unclassified_failure',
+        };
     }
 }

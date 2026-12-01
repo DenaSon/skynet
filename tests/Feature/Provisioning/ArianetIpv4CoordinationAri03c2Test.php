@@ -992,6 +992,34 @@ it('uses a single confirmation to wait for Cloud then update the Node before DNS
     expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
 });
 
+it('continues verified Node and DNS writes after the Arianet write gate is disabled', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    config()->set('services.arianet_cloud.writes_enabled', false);
+
+    // Reconcile the already-completed Cloud action and prepare v3 without
+    // requiring permission to submit another Arianet Cloud write.
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready')
+        ->and($api->cloudPosts)->toBe(1);
+
+    // The same checkpoint now writes only to Remnawave and Cloudflare.
+    $job->handle($changes, $coordination);
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_OLD)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
+
+    $job->handle($changes, $coordination);
+    expect($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($api->cloudPosts)->toBe(1)
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
+        ->and(config('services.arianet_cloud.writes_enabled'))->toBeFalse();
+});
+
 it('does not send an automatic write when the confirmed Node identity changes', function (): void {
     ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
         'job' => $job] = ari8Automatic();

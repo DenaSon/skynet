@@ -84,11 +84,13 @@ final readonly class CoordinateAdminArianetIpv4
             $this->access->handle($actorId);
             $row = $this->active($serverId);
             $automatic = ChangeAdminArianetIpv4::pendingAutomatic($row->coordination_state);
+            // The exact Cloud action and resulting IPv4 are already journaled.
+            // Arianet's write gate applies only to the initial Cloud mutation.
             if (($expectedOperationId !== null && (int) $row->id !== $expectedOperationId)
                 || (int) $row->actor_user_id !== $actorId
                 || $row->status !== 'awaiting_coordination'
                 || ($version === 3
-                    ? ($automatic === null || ! $this->changes->enabled()
+                    ? ($automatic === null
                         || $automatic['verifiedActionId'] === null
                         || $automatic['verifiedActionId'] < 1
                         || $automatic['verifiedActionId'] !== (int) $row->action_id
@@ -229,8 +231,9 @@ final readonly class CoordinateAdminArianetIpv4
                     || ($state['version'] === 3 && $index === 0)))) {
                 throw new RuntimeException('This operation requires manual review; unsupported step.');
             }
-            if (($state['version'] >= 2 && ! $this->enabled())
-                || ($state['version'] === 3 && ! $this->changes->enabled())) {
+            // The Cloud action is already complete for v3. Only the providers
+            // receiving writes now (Remnawave and Cloudflare) gate continuation.
+            if ($state['version'] >= 2 && ! $this->enabled()) {
                 throw new RuntimeException('Cloud DNS/Node coordination writes are disabled.');
             }
             $this->assertCloudAndInventory($actorId, $serverId, $state);
