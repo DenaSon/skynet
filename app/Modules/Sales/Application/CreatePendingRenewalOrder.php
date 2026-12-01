@@ -18,7 +18,6 @@ final readonly class CreatePendingRenewalOrder
     public function __construct(
         private AuthorizeSubscriptionViewer $authorize,
         private PrepareRenewalDraft $drafts,
-        private CalculatePlanQuote $quotes,
         private CreatePendingPlanOrder $create,
         private OrderReader $orders,
     ) {}
@@ -31,10 +30,15 @@ final readonly class CreatePendingRenewalOrder
 
         // Provider GET, ownership and real-time price are checked before any
         // lock/transaction or payable order is generated.
-        $draft = $this->drafts->handle($viewer, $sourceOrderId);
+        $prepared = $this->drafts->prepare($viewer, $sourceOrderId);
+        $draft = $prepared['preview'];
+        $quote = $prepared['quote'];
         $buyer = $this->authorize->userId($viewer);
+        if ($quote->buyerUserId !== $buyer) {
+            throw ValidationException::withMessages(['renewal' => 'Buyer changed.']);
+        }
 
-        return DB::transaction(function () use ($viewer, $buyer, $sourceOrderId, $draft): OrderDetails {
+        return DB::transaction(function () use ($viewer, $buyer, $sourceOrderId, $draft, $quote): OrderDetails {
             if ($this->authorize->userId($viewer) !== $buyer) {
                 throw ValidationException::withMessages(['renewal' => 'Buyer changed.']);
             }
@@ -71,11 +75,14 @@ final readonly class CreatePendingRenewalOrder
             // The exact original volume/duration and current published price,
             // discounts and verified Squad are revalidated by the existing
             // CreatePendingPlanOrder Action under its canonical row locks.
-            $quote = $this->quotes->handle(
-                $buyer, (int) $source->plan_id, (int) $source->duration_days,
-                $source->traffic_gb === null ? null : (int) $source->traffic_gb,
-            );
-            if ($quote->totalPriceRials !== (int) $snapshot->total_price_rials
+            // Reuse the quote freshly prepared in this invocation, not a
+            // previous UI preview. The canonical create action still reprices.
+            if ($quote->planId !== (int) $source->plan_id
+                || $quote->durationDays !== (int) $source->duration_days
+                || $quote->trafficGb !== ($source->traffic_gb === null ? null : (int) $source->traffic_gb)
+                || $quote->durationDays !== (int) $snapshot->duration_days
+                || $quote->trafficGb !== ($snapshot->traffic_gb === null ? null : (int) $snapshot->traffic_gb)
+                || $quote->totalPriceRials !== (int) $snapshot->total_price_rials
                 || $quote->planRevision !== (int) $snapshot->plan_revision
                 || $quote->pricingRevision !== (int) $snapshot->pricing_revision) {
                 throw ValidationException::withMessages(['renewal' => 'Price changed; preview again.']);
