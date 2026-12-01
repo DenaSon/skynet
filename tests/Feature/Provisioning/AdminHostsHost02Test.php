@@ -8,6 +8,7 @@ use App\Modules\Provisioning\Application\ManageAdminHosts;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
@@ -394,6 +395,6 @@ it('never retries an uncertain remark PATCH', function (): void {
     config()->set('services.remnawave.writes_enabled', true);
     host02Fake(uncertain: true);
     $hosts = app(ManageAdminHosts::class);
-    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))->toThrow(Throwable::class);
+    expect(fn () => $hosts->updateRemark($root->id, HOST02_A, 'Alpha', 'New'))->toThrow(RequestException::class, 'HTTP request returned status code 504');
     expect(host02Mutations())->toBe(1);
 });
