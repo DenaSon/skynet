@@ -33,7 +33,7 @@ final class LogSanitizer
      */
     public static function operation(string $line): ?array
     {
-        if (preg_match('/\Adenagate\.operation\.([a-z_]+) (\{.*\})(?: \[\])?\s*\z/D', $line, $match) !== 1
+        if (preg_match('/\Adenagate\.operation\.([a-z0-9_]+) (\{.*\})(?: \[\])?\s*\z/D', $line, $match) !== 1
             || ! isset(CriticalOperationLog::EVENTS[$match[1]])) {
             return null;
         }
