@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Interfaces\Telegram\Http\MeasureSalesPerformance;
 use App\Interfaces\Web\CRM\EnsureCrmAccess;
 use App\Interfaces\Web\Live\EnsureLiveEnabled;
 use App\Interfaces\Web\Live\EnsureLiveReseller;
@@ -37,8 +38,9 @@ class AppServiceProvider extends ServiceProvider
             EnsureCrmAccess::class,
         ]);
 
-        // One listener per application; only a measured Live request has a counter.
+        // Request-local counters; never attach a new listener per request.
         Event::listen(QueryExecuted::class, MeasureLivePerformance::recordQuery(...));
+        Event::listen(QueryExecuted::class, MeasureSalesPerformance::recordQuery(...));
 
         $checks = [
             DatabaseCheck::new(),

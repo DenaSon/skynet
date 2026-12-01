@@ -157,6 +157,10 @@ final class TelegramWebhookController
             return response('Update processing failed.', 500);
         }
 
+        if ($sales) {
+            MeasureSalesPerformance::markProcessed($request);
+        }
+
         return response()->noContent();
     }
 
