@@ -594,3 +594,27 @@ it('denies Node remark writes with the gate disabled and cancels previews withou
     $bot->hearCallbackQueryData('host2:apply:'.$preview['token'])->reply();
     expect(Cache::get($key))->toBeNull()->and(host02Mutations())->toBe(0);
 });
+
+it('copies the exact current remark in manual editing without any provider mutation', function (): void {
+    $root = host02User();
+    config()->set('services.remnawave.writes_enabled', true);
+    $remark = '🇫🇮 FI-02 · REALITY · {{DAYS_LEFT}}d → {{TRAFFIC_LEFT}} & <test>';
+    host02Fake([[...host02Raw(), 'remark' => $remark]]);
+    $bot = host02Bot();
+    $key = 'host02:draft:'.$root->id;
+    $bot->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply();
+    $choice = Cache::get($key);
+    $keyboard = ['reply_markup' => ['inline_keyboard' => [
+        [['text' => '📋 کپی ریمارک', 'copy_text' => ['text' => $remark]]],
+        [['text' => '❌ انصراف', 'callback_data' => 'host2:cancel']],
+    ]]];
+    $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':manual')->reply()
+        ->assertReply('editMessageText', $keyboard, index: 1);
+    expect(Cache::get($key)['stage'])->toBe('manual');
+    $bot->hearText(str_repeat('آ', 121))->reply()
+        ->assertReply('sendMessage', $keyboard, index: 0);
+    $bot->hearText($remark)->reply()
+        ->assertReply('sendMessage', $keyboard, index: 0);
+    expect(Cache::get($key)['stage'])->toBe('manual')
+        ->and(host02Mutations())->toBe(0);
+});
