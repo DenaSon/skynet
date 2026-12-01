@@ -150,7 +150,7 @@ final readonly class CoordinateAdminArianetIpv4
                 $this->nodes->validateRegistrationIdentity($actorId, $node['name'], $new);
             }
             $inventory = $this->hosts->replacementInventory($actorId);
-            $peers = $version === 3
+            $peers = $isV3
                 ? $this->nodes->managementEndpoints($actorId)
                 : $this->nodes->replacementAddresses($actorId);
             $nodeChanged = $isV3
@@ -181,8 +181,8 @@ final readonly class CoordinateAdminArianetIpv4
             foreach ($report['hosts'] as $host) {
                 $current = $hostIndex[$host['uuid']] ?? null;
                 $explicit = $current !== null && $current['nodes'] === [$node['uuid']];
-                $legacyConfigMatches = $version === 3;
-                if ($version !== 3) {
+                $legacyConfigMatches = ! self::hasLegacyNodeSnapshot($node);
+                if (self::hasLegacyNodeSnapshot($node)) {
                     $legacyConfigMatches = $current !== null
                         && $current['profileUuid'] === $node['profileUuid']
                         && in_array($current['inboundUuid'], $node['inboundUuids'], true);
@@ -205,7 +205,7 @@ final readonly class CoordinateAdminArianetIpv4
             $targetRecordIds = array_column(array_column($steps, 'record'), 'id');
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
-            $nodeName = $version === 3 ? $report['nodeName'] : $node['name'];
+            $nodeName = self::hasLegacyNodeSnapshot($node) ? $node['name'] : $report['nodeName'];
             if ($isV3) {
                 $node['name'] = $nodeName;
             }
@@ -700,11 +700,21 @@ final readonly class CoordinateAdminArianetIpv4
      * @param array<string,mixed> $state
      * @return array<string,mixed>
      */
+    private static function hasLegacyNodeSnapshot(array $node): bool
+    {
+        return array_key_exists('profileUuid', $node) && array_key_exists('inboundUuids', $node);
+    }
+
     private static function legacyNodeIdentity(array $state): array
     {
         return array_intersect_key($state, array_flip([
             'uuid', 'name', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids',
         ]));
+    }
+
+    private static function isAutomaticVersion(int $version): bool
+    {
+        return $version === 3;
     }
 
     private function assertEnabled(): void
