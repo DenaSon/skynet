@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
+use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
@@ -55,10 +56,21 @@ final readonly class AdminArianetIpv4CoordinationUi
                         callback_data: 'ari7:continue:'.$id.':'.$page.':'.$operation['id'],
                     ));
                 }
+            } elseif (($operation['recoverable'] ?? false) === true) {
+                $message = 'IP سرور تغییر کرده است. برای تکمیل هماهنگی نود و دامنه‌ها، پیش‌نمایش بازیابی را بررسی کنید.';
             } elseif (($operation['status'] ?? null) === 'awaiting_coordination') {
-                $message = 'این عملیات از مسیر قدیمی است و قابل ادامه نیست. برای تغییر جدید، پیش‌نمایش تازه بگیرید.';
+                $message = 'این عملیات قدیمی قابل ادامه نیست. ابتدا نتیجه تغییرات قبلی را بررسی کنید.';
             } else {
                 $message .= "\nابتدا نتیجه تغییر IP در آریاسرویس باید تأیید شود.";
+            }
+
+            if (($operation['recoverable'] ?? false) === true
+                && ($operation['owner'] ?? false) && $this->coordination->enabled()) {
+                $buttons->addRow(InlineKeyboardButton::make(
+                    '🔎 پیش‌نمایش تکمیل هماهنگی',
+                    callback_data: 'ari7:recover:'.$id.':'.$page.':'.$operation['id'],
+                    style: ButtonStyle::PRIMARY,
+                ));
             }
 
             $this->render($bot, $message, $buttons);
@@ -134,7 +146,7 @@ final readonly class AdminArianetIpv4CoordinationUi
         }
         [$actor, $id, $page] = $resolved;
         $operationId = self::positive($rawOperationId ?? '', PHP_INT_MAX);
-        if ($operationId === null || ! in_array($action, ['continue', 'reconcile'], true)) {
+        if ($operationId === null || ! in_array($action, ['continue', 'reconcile', 'recover'], true)) {
             $this->render($bot, 'این دکمه قدیمی یا نامعتبر است؛ وضعیت را تازه‌سازی کنید.',
                 InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make(
                     '🔄 تازه‌سازی وضعیت', callback_data: 'ari7:status:'.$id.':'.$page)));
@@ -143,6 +155,11 @@ final readonly class AdminArianetIpv4CoordinationUi
         }
 
         try {
+            if ($action === 'recover') {
+                $this->showRecovery($bot, $actor, $id, $page, $operationId);
+
+                return;
+            }
             if ($action === 'reconcile') {
                 $this->coordination->reconcile($actor, $id, $operationId);
             }
@@ -154,6 +171,52 @@ final readonly class AdminArianetIpv4CoordinationUi
                         callback_data: 'ari7:status:'.$id.':'.$page))
                     ->addRow(InlineKeyboardButton::make('◀️ بررسی اتصال‌ها',
                         callback_data: 'ari6:impact:'.$id.':'.$page)));
+
+            return;
+        }
+
+        $this->show($bot, $rawId, $rawPage);
+    }
+
+    private function showRecovery(Nutgram $bot, int $actor, int $id, int $page, int $operationId): void
+    {
+        $preview = $this->coordination->previewRecovery($actor, $id, $operationId);
+        $rows = self::row('IP قبلی', $preview['oldIp'])
+            .self::row('IP جدید', $preview['newIp'])
+            .self::row('نود', $preview['node'])
+            .self::row('آدرس فعلی نود', $preview['address'])
+            .self::row('دامنه‌ها', implode('، ', $preview['dns']));
+        $notice = 'فقط IP نود و رکوردهای مشخص‌شده هماهنگ می‌شوند؛ تعویض IP آریاسرویس تکرار نمی‌شود و هزینه جدیدی ندارد.';
+        $plain = '<b>تکمیل هماهنگی IP</b>'
+            ."\nIP قبلی: ".TelegramUi::escape($preview['oldIp'])
+            ."\nIP جدید: ".TelegramUi::escape($preview['newIp'])
+            ."\nنود: ".TelegramUi::escape($preview['node'])
+            ."\nآدرس فعلی نود: ".TelegramUi::escape($preview['address'])
+            ."\nدامنه‌ها: ".TelegramUi::escape(implode('، ', $preview['dns']))
+            ."\n\n".TelegramUi::escape($notice);
+        $buttons = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('✅ تأیید و تکمیل هماهنگی',
+                callback_data: 'ari7:recover-confirm:'.$id.':'.$page.':'.$preview['token'], style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'ari7:status:'.$id.':'.$page));
+        $this->render($bot, $plain, $buttons,
+            '<h2>تکمیل هماهنگی IP</h2><table bordered striped compact>'.$rows.'</table>'
+            .'<footer>'.TelegramUi::escape($notice).'</footer>');
+    }
+
+    public function confirmRecovery(Nutgram $bot, string $rawId, string $rawPage, string $token): void
+    {
+        $resolved = $this->actorAndIds($bot, $rawId, $rawPage);
+        if ($resolved === null) {
+            return;
+        }
+        [$actor, $id, $page] = $resolved;
+        try {
+            $operationId = $this->coordination->confirmRecovery($actor, $id, $token);
+            $this->resumeAutomatic($actor, $id, $operationId);
+        } catch (Throwable) {
+            $this->render($bot, 'تکمیل هماهنگی تأیید نشد؛ وضعیت را بررسی کنید.',
+                InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make(
+                    '📋 مشاهده وضعیت', callback_data: 'ari7:status:'.$id.':'.$page)));
 
             return;
         }

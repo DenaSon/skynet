@@ -556,12 +556,16 @@ it('retains the lock for a changed linked IPv4 discovered during review and bloc
     $changes->closeUnknown($user->id, ARI5_SERVER, $review['token']);
     expect($changes->status($user->id, ARI5_SERVER))->toMatchArray([
         'status' => 'awaiting_coordination', 'newIpv4' => '62.144.51.206', 'automatic' => false,
+        'recoverable' => true,
     ]);
     $id = $changes->status($user->id, ARI5_SERVER)['id'];
     $coordination = app(CoordinateAdminArianetIpv4::class);
     expect(fn () => $coordination->prepare($user->id, ARI5_SERVER, $id, 3))->toThrow(RuntimeException::class);
     (new ContinueArianetIpv4ChangeJob($user->id, ARI5_SERVER, $id))->handle($changes, $coordination);
     expect($coordination->status($user->id, ARI5_SERVER))->toBeNull();
+    expect(fn () => $changes->prepare($user->id, ARI5_SERVER))->toThrow(RuntimeException::class);
+    expect($changes->status($user->id, ARI5_SERVER)['id'])->toBe($id)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBe(ARI5_SERVER);
     expect(fn () => $links->apply($user->id, $unlink))->toThrow(RuntimeException::class);
     ari5OnlyCloudPost(1);
 });

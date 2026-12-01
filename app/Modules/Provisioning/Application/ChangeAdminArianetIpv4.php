@@ -362,7 +362,8 @@ final readonly class ChangeAdminArianetIpv4
                 'active_server_id' => $coordinate ? $serverId : null,
                 'new_ipv4' => $changed ? $current['currentIp'] : null,
                 // A manual review is not an exact successful action receipt.
-                // Keep the existing separately confirmed recovery path.
+                // The recovery preview may authorize the verified targets,
+                // but must never repeat the Cloud request.
                 'coordination_state' => self::pendingAutomatic($row->coordination_state) !== null
                     ? null : $row->coordination_state,
                 'updated_at' => now(),
@@ -518,21 +519,36 @@ final readonly class ChangeAdminArianetIpv4
         return is_array($decoded) && in_array($decoded['version'] ?? null, [1, 2], true);
     }
 
-    /** Release only unsupported, pre-automatic coordination checkpoints. */
+    /** Retire unsupported history without discarding a live, reviewed IP change. */
     private function retireLegacyCoordination(int $serverId): void
     {
-        DB::transaction(function () use ($serverId): void {
-            $active = DB::table(self::TABLE)->where('active_server_id', $serverId)->lockForUpdate()->first();
-            if ($active !== null && $active->status === 'awaiting_coordination'
-                && self::isLegacyCoordination($active->coordination_state)) {
-                DB::table(self::TABLE)->where('id', $active->id)
-                    ->where('active_server_id', $serverId)->update([
-                        'status' => 'superseded',
-                        'active_server_id' => null,
-                        'updated_at' => now(),
-                    ]);
+        $active = DB::table(self::TABLE)->where('active_server_id', $serverId)->first();
+        if ($active === null || $active->status !== 'awaiting_coordination'
+            || ! self::isLegacyCoordination($active->coordination_state)) {
+            return;
+        }
+
+        // A reviewed Cloud change without a plan is recoverable. Only retire
+        // this old checkpoint if the live server no longer has its new IP.
+        if ($active->coordination_state === null && is_string($active->new_ipv4)) {
+            $server = $this->read->server($serverId)['data'] ?? null;
+            if (! is_array($server) || ($server['id'] ?? null) !== $serverId
+                || ! is_string($server['ipv4'] ?? null)
+                || filter_var($server['ipv4'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== $server['ipv4']
+                || $server['ipv4'] === $active->new_ipv4) {
+                throw new RuntimeException('An IPv4 operation already exists; inspect its status.');
             }
-        });
+        }
+
+        DB::table(self::TABLE)->where('id', $active->id)
+            ->where('status', 'awaiting_coordination')
+            ->where('active_server_id', $serverId)
+            ->where('coordination_state', $active->coordination_state)
+            ->update([
+                'status' => 'superseded',
+                'active_server_id' => null,
+                'updated_at' => now(),
+            ]);
     }
 
     /** @param array<string,mixed> $node
@@ -551,6 +567,26 @@ final readonly class ChangeAdminArianetIpv4
         return hash('sha256', json_encode([
             self::nodeEndpointIdentity($node), $dnsScope, $hostScope,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Match a saved scope, including the historical full-snapshot hash.
+     *
+     * @param  array<string,mixed>  $node
+     * @param  array<mixed>  $dns
+     * @param  array<mixed>  $hosts
+     */
+    public static function matchesScope(string $expected, array $node, array $dns, array $hosts): bool
+    {
+        if (hash_equals($expected, self::scopeHash($node, $dns, $hosts))) {
+            return true;
+        }
+
+        // Previously confirmed intents may already have the normalized mode,
+        // but retain the original digest. Never reinterpret or relax that hash.
+        return hash_equals($expected, hash('sha256', json_encode([
+            self::nodeEndpointIdentity($node), $dns, $hosts,
+        ], JSON_THROW_ON_ERROR)));
     }
 
     /** @param array<string,mixed> $node
@@ -604,6 +640,8 @@ final readonly class ChangeAdminArianetIpv4
             'status' => $row->status,
             'standalone' => self::isStandalone($row->coordination_state),
             'automatic' => self::isAutomatic($row->coordination_state),
+            'recoverable' => $row->status === 'awaiting_coordination'
+                && ($row->coordination_state === null || self::pendingAutomatic($row->coordination_state) !== null),
             'oldIpv4' => $row->old_ipv4,
             'newIpv4' => $row->new_ipv4,
             'feeRials' => (int) $row->fee_rials,
