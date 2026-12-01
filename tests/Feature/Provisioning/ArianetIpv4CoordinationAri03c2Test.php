@@ -27,6 +27,7 @@ const ARI8_NODE = '550e8400-e29b-41d4-a716-446655440181';
 const ARI8_PEER = '550e8400-e29b-41d4-a716-446655440182';
 const ARI8_PROFILE = '550e8400-e29b-41d4-a716-446655440183';
 const ARI8_INBOUND = '550e8400-e29b-41d4-a716-446655440184';
+const ARI8_INBOUND_2 = '550e8400-e29b-41d4-a716-446655440189';
 const ARI8_DOMAIN_HOST = '550e8400-e29b-41d4-a716-446655440185';
 const ARI8_DIRECT_HOST = '550e8400-e29b-41d4-a716-446655440186';
 const ARI8_PEER_HOST = '550e8400-e29b-41d4-a716-446655440187';
@@ -810,7 +811,7 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
 });
 
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
-function ari8Automatic(): array
+function ari8Automatic(bool $multipleInbounds = false): array
 {
     $root = ari8Ready();
     $actor = $root['user']->id;
@@ -821,6 +822,9 @@ function ari8Automatic(): array
     $api = ari8Provider();
     $api->cloudIp = ARI8_OLD;
     $api->node['address'] = ARI8_OLD;
+    if ($multipleInbounds) {
+        $api->node['configProfile']['activeInbounds'][] = ['uuid' => ARI8_INBOUND_2];
+    }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
     $prepared = $changes->prepare($actor, ARI8_SERVER);
@@ -990,6 +994,39 @@ it('uses a single confirmation to wait for Cloud then update the Node before DNS
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test');
     $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
     expect($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
+});
+
+it('treats active Node inbound UUIDs as an unordered set during v3 continuation', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic(multipleInbounds: true);
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+
+    $api->node['configProfile']['activeInbounds'] = array_reverse($api->node['configProfile']['activeInbounds']);
+    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
+
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
+        ->and($api->cloudPosts)->toBe(1);
+});
+
+it('reports only changed Node identity field names when a confirmed Node changes before execution', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic();
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    $api->node['name'] = 'Changed Node';
+
+    expect(fn () => $coordination->continueDns($actor, ARI8_SERVER, $id, 3))
+        ->toThrow(RuntimeException::class, 'Node identity changed during coordination: name')
+        ->and($api->mutations)->toBe([])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
 });
 
 it('continues verified Node and DNS writes after the Arianet write gate is disabled', function (): void {
