@@ -665,7 +665,6 @@ it('GET-reconciles a legacy accepted Cloud action but never resumes its old Node
         ->and($api->cloudPosts)->toBe(0);
 });
 
-
 it('continues a previously confirmed full-snapshot scope without replaying the Cloud request', function (string $mode): void {
     $root = ari8Ready();
     $actor = $root['user']->id;
@@ -761,7 +760,6 @@ it('does not block an address-only DNS update when only its revision timestamp c
     expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
 });
-
 
 it('exposes an explicit recovery preview and queues the same operation only after confirmation', function (): void {
     $root = ari8Ready();

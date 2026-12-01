@@ -125,7 +125,7 @@ final readonly class CoordinateAdminArianetIpv4
             'newIp' => $state['newIp'],
             'node' => $state['node']['name'],
             'address' => $state['node']['address'],
-            'dns' => array_values(array_column(array_slice($state['steps'], 1), 'name')),
+            'dns' => array_column(array_slice($state['steps'], 1), 'name'),
         ];
     }
 
@@ -197,9 +197,9 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('Selected Node or DNS ownership requires review.');
         }
 
-        if (! $recovery && ($automatic === null || ! ChangeAdminArianetIpv4::matchesScope(
+        if (! $recovery && ! ChangeAdminArianetIpv4::matchesScope(
             $automatic['scopeHash'], $report['nodeSnapshot'], $report['dns'], $report['hosts'],
-        ))) {
+        )) {
             throw new RuntimeException('Selected Node or DNS targets changed; refresh the preview.');
         }
 
@@ -703,7 +703,7 @@ final readonly class CoordinateAdminArianetIpv4
             || $state['cloudActionId'] !== ($row->action_id === null ? null : (int) $row->action_id)
             || ($state['cloudActionId'] === null
                 ? ($state['recovery'] ?? false) !== true
-                : (! is_int($state['cloudActionId']) || $state['cloudActionId'] < 1))) {
+                : $state['cloudActionId'] < 1)) {
             throw new RuntimeException('Operation belongs to another actor or has changed.');
         }
 
