@@ -675,12 +675,15 @@ it('restores the persistent Sales keyboard when contact intake is cancelled or n
     $bot->hearCallbackQueryData('sales:panel:accept')->reply();
     $bot->hearText('علی')->reply();
     $bot->hearText('محمدی')->reply();
-    $bot->hearCallbackQueryData('sales:home')->reply()->assertRaw(static function (Request $request): bool {
-        $data = panel01Payload($request);
+    $bot->hearCallbackQueryData('sales:home')->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertReply('answerCallbackQuery', index: 0)
+        ->assertRaw(static function (Request $request): bool {
+            $data = panel01Payload($request);
 
-        return isset($data['reply_markup']['keyboard'])
-            && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'request_contact');
-    }, index: 0);
+            return isset($data['reply_markup']['keyboard'])
+                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'request_contact');
+        }, index: 1);
     expect(Cache::get($key))->toBeNull()
         ->and(DB::table('sales_panel_requests')->count())->toBe(0);
 });
