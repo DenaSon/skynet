@@ -191,7 +191,7 @@ final readonly class ManageAdminNodes
     public function managementEndpointSnapshot(int $actorId, string $uuid): array
     {
         $this->access->handle($actorId);
-        self::uuid($uuid);
+        $uuid = self::uuid($uuid);
         $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
         $nodeUuid = $node['uuid'] ?? null;
         $address = $node['address'] ?? null;
