@@ -304,6 +304,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     // NODE-01 adds only guarded Admin-only Node routes.
     $expected['ADMIN'][] = 'command:nodes';
     $expected['ADMIN'][] = 'callback:node1:list:{page}';
+    $expected['ADMIN'][] = 'callback:node1:remarks:{uuid}';
     $expected['ADMIN'][] = 'callback:node1:view:{uuid}';
     $expected['ADMIN'][] = 'callback:node1:tags';
     $expected['ADMIN'][] = 'callback:node1:begin';
@@ -473,8 +474,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(427)
-        ->and(count(array_unique($legacy)))->toBe(427);
+        ->and(count($legacy))->toBe(428)
+        ->and(count(array_unique($legacy)))->toBe(428);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {
