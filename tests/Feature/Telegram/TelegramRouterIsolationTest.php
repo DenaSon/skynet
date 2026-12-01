@@ -213,6 +213,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'command:metrics';
     $expected['ADMIN'][] = 'callback:metrics:refresh';
     $expected['ADMIN'][] = 'callback:metrics:simple';
+    $expected['ADMIN'][] = 'callback:metrics:widget';
     // MET-02 keeps read-only history and node-user drilldown on Admin only.
     $expected['ADMIN'][] = 'command:traffic';
     $expected['ADMIN'][] = 'callback:metrics:range:{days}';

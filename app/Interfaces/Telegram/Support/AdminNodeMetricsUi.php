@@ -52,6 +52,7 @@ final readonly class AdminNodeMetricsUi
 
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی آمار', callback_data: 'metrics:refresh'))
+            ->addRow(InlineKeyboardButton::make('نمای تعاملی نودها', callback_data: 'metrics:widget'))
             ->addRow(InlineKeyboardButton::make('📈 گزارش مصرف', callback_data: 'metrics:range:7'))
             ->addRow(InlineKeyboardButton::make('🖥️ مدیریت نودها', callback_data: 'node1:list:1'))
             ->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'))
@@ -115,6 +116,90 @@ final readonly class AdminNodeMetricsUi
         }
 
         $bot->sendMessage(text: $message, reply_markup: $keyboard);
+    }
+
+
+    /** WIDGET-01A: a private, protected, read-only snapshot; no widget requests. */
+    public function showWidget(Nutgram $bot): void
+    {
+        $telegramId = $this->private->id($bot);
+        if ($telegramId === null) {
+            return;
+        }
+
+        $actor = $this->actors->handle($telegramId);
+        if ($actor?->canManageRoles() !== true) {
+            $this->menus->denyAccess($bot);
+
+            return;
+        }
+
+        TelegramUi::answerCallback($bot);
+        $snapshot = $this->metrics->handle($actor->userId);
+        if ($snapshot['state'] !== 'available') {
+            $bot->sendMessage(text: 'اطلاعات نودها فعلاً در دسترس نیست. از نمای مانیتورینگ دوباره تلاش کنید.');
+
+            return;
+        }
+
+        $html = self::widgetHtml($snapshot);
+        try {
+            $bot->sendWidget(
+                html: $html,
+                chat_id: $telegramId,
+                width: 0,
+                height: 0,
+                caption: 'وضعیت نودها در زمان دریافت؛ برای مشاهده آمار جدید به مانیتورینگ برگردید.',
+                allow_queries: false,
+                is_shared: false,
+                protect_content: true,
+            );
+        } catch (TelegramException $exception) {
+            // Only a definitive rejection can safely fall back; do not retry an uncertain send.
+            if ($exception->getCode() !== 400) {
+                throw $exception;
+            }
+
+            $bot->sendMessage(text: 'نمای تعاملی فعلاً در دسترس نیست. نمای قبلی مانیتورینگ همچنان قابل استفاده است.');
+        }
+    }
+
+    /**
+     * Keep the initial widget comfortably below the 600px Telegram height limit.
+     * All values are escaped; no public state, external resources or credentials.
+     *
+     * @param  array{state:string,nodes:list<array{name:string,connected:bool,disabled:bool,online:int|null,tcp:array{status:string,ms:float|null,checkedAt:int|null}}>,total:int,connected:int,enabled:int,onlineTotal:int|null,todayBytes:int|null,weekBytes:int|null,trafficDate:string,receivedAt:string|null}  $snapshot
+     */
+    private static function widgetHtml(array $snapshot): string
+    {
+        $rows = '';
+        foreach (array_slice($snapshot['nodes'], 0, 5) as $node) {
+            $status = $node['disabled'] ? 'غیرفعال' : ($node['connected'] ? 'متصل' : 'قطع');
+            $tone = $node['disabled'] ? 'muted' : ($node['connected'] ? 'connected' : 'disconnected');
+            $rows .= '<div class="node"><div class="line"><strong>'
+                .TelegramUi::escape(self::safe($node['name'])).'</strong><span class="'.$tone.'">'
+                .$status.'</span></div><div class="meta">آنلاین: '
+                .self::counter($node['online']).' · TCP: '.TelegramUi::escape(self::tcp($node['tcp'], $node['disabled']))
+                .'</div></div>';
+        }
+
+        if ($rows === '') {
+            $rows = '<p>هنوز نودی ثبت نشده است.</p>';
+        }
+        if ($snapshot['total'] > 5) {
+            $rows .= '<p class="meta">سایر نودها در فهرست مانیتورینگ قابل مشاهده‌اند.</p>';
+        }
+
+        return '<html><head><meta charset="utf-8"><style>'
+            .'body{margin:8px 12px;color:var(--tg-theme-text-color);text-align:right;font-size:14px}'
+            .'h3{margin:0 0 8px}.summary,.node{background:var(--tg-theme-secondary-bg-color);border-radius:10px;padding:8px;margin:6px 0}'
+            .'.line{display:flex;justify-content:space-between;align-items:center;gap:6px}.line strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%}'
+            .'.meta,.muted{color:var(--tg-theme-hint-color);font-size:12px}.connected{color:#14b8a6}.disconnected{color:var(--tg-theme-destructive-text-color)}'
+            .'</style></head><body dir="rtl"><h3>مانیتورینگ شبکه</h3>'
+            .'<div class="summary"><div>نودهای متصل: <b>'.$snapshot['connected'].' از '.$snapshot['total'].'</b></div>'
+            .'<div>کاربران آنلاین کل: <b>'.self::counter($snapshot['onlineTotal']).'</b></div></div>'
+            .$rows.'<p class="meta">دریافت: '.TelegramUi::escape(PersianCalendar::localDateTime($snapshot['receivedAt']))
+            .' (تهران)</p></body></html>';
     }
 
     /**

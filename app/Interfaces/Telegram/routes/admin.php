@@ -631,6 +631,9 @@ $bot->onCallbackQueryData('metrics:refresh', function (Nutgram $bot): void {
 $bot->onCallbackQueryData('metrics:simple', function (Nutgram $bot): void {
     app(AdminNodeMetricsUi::class)->show($bot, true);
 });
+$bot->onCallbackQueryData('metrics:widget', function (Nutgram $bot): void {
+    app(AdminNodeMetricsUi::class)->showWidget($bot);
+});
 
 // MET-02: bounded on-demand historical reads, never provider mutations.
 $bot->onCommand('traffic', function (Nutgram $bot): void {

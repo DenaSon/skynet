@@ -282,3 +282,56 @@ it('shows the latest endpoint-bound TCP observation in both Rich and native moni
         ->assertCalled('editMessageText');
     met01AssertOnlyGets();
 });
+
+it('sends an optional protected non-shared Node widget using the existing read-only snapshot', function (): void {
+    met01Root();
+    met01Fake();
+
+    met01Bot()->hearCallbackQueryData('metrics:widget')->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertCalled('sendWidget', 1)
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $data = FakeNutgram::getActualData($request);
+            $html = (string) ($data['html'] ?? '');
+            $compressed = gzcompress($html, 9);
+
+            return ($data['chat_id'] ?? null) === 954001
+                && ($data['allow_queries'] ?? null) === false
+                && ($data['is_shared'] ?? null) === false
+                && ($data['protect_content'] ?? null) === true
+                && ! isset($data['public_data'])
+                && str_contains($html, 'Germany')
+                && str_contains($html, 'آنلاین: 3')
+                && str_contains($html, 'کاربران آنلاین کل: <b>2</b>')
+                && ! str_contains($html, 'offline-test-token')
+                && strlen($html) <= 32768
+                && is_string($compressed)
+                && strlen($compressed) <= 4096;
+        }, index: 1);
+
+    Http::assertSentCount(4);
+    met01AssertOnlyGets();
+});
+
+it('denies Node widget access for groups and non-root actors before provider reads', function (): void {
+    met01Root();
+    met01Root(954002, false);
+    met01Fake();
+
+    met01Bot(954001, false)->hearCallbackQueryData('metrics:widget')->reply()->assertCalled('sendWidget', 0);
+    met01Bot(954002)->hearCallbackQueryData('metrics:widget')->reply()->assertCalled('sendWidget', 0);
+
+    Http::assertNothingSent();
+});
+
+it('keeps Node widget unavailable data distinct from a zero inventory', function (): void {
+    met01Root();
+    met01Fake(nodes: false);
+
+    met01Bot()->hearCallbackQueryData('metrics:widget')->reply()
+        ->assertCalled('sendWidget', 0)
+        ->assertCalled('sendMessage', 1);
+
+    Http::assertSentCount(1);
+    met01AssertOnlyGets();
+});
