@@ -3,6 +3,7 @@
 use App\Interfaces\Web\CRM\EnsureCrmScheme;
 use App\Interfaces\Web\Live\MeasureLivePerformance;
 use App\Modules\Identity\Presentation\Middleware\EnsureActiveUser;
+use App\Support\CriticalOperationLog;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -23,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash('cf-turnstile-response');
+        $exceptions->report(static fn (Throwable $exception) => CriticalOperationLog::reported($exception) ? false : null);
 
         $exceptions->respond(function (Response $response): Response {
             $request = request();

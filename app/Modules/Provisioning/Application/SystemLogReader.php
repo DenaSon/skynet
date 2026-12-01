@@ -70,8 +70,9 @@ final readonly class SystemLogReader
             $end = $headers[$i + 1][0][1] ?? strlen($tail);
             $record = substr($tail, $offset, $end - $offset);
             $first = explode("\n", $record, 2)[0];
-            $message = LogSanitizer::message($first);
-            $frames = LogSanitizer::frames($record);
+            $operation = LogSanitizer::operation($first);
+            $message = $operation['message'] ?? LogSanitizer::message($first);
+            $frames = $operation['detail'] ?? LogSanitizer::frames($record);
             $entries[] = [
                 'id' => substr(hash('sha256', $header[0][0].$record), 0, 20),
                 'time' => $header[1][0],

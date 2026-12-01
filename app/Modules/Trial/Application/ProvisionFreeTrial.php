@@ -8,6 +8,7 @@ use App\Interfaces\Telegram\Notifications\TrialNotificationOutbox;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Application\RemnawaveSubscriptionLifecycle;
 use App\Settings\OperationalSettings;
+use App\Support\CriticalOperationLog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -63,16 +64,21 @@ final readonly class ProvisionFreeTrial
         if ($trial === null) {
             return;
         }
+        $stage = 'provider_create';
         try {
             $this->lifecycle->create(self::reference($trialId), self::key($trialId),
                 Carbon::parse((string) $trial->expires_at, 'UTC')->format('Y-m-d\TH:i:s\Z'),
                 self::BYTES, [(string) $trial->internal_squad_uuid]);
+            $stage = 'local_completion';
             $this->complete($trialId);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // Includes crashes after the durable claim but before/after an HTTP response.
             // A rejected/uncertain CREATE never returns to the automatic pending queue.
             DB::table('trial_claims')->where('id', $trialId)->where('state', 'provisioning')
                 ->update(['state' => 'needs_review', 'updated_at' => now()]);
+            CriticalOperationLog::failure('trial_activation', $stage, [
+                'trial_id' => $trialId, 'user_id' => (int) $trial->user_id,
+            ], $exception);
         }
     }
 

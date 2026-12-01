@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\Application;
 use App\Interfaces\Telegram\Notifications\PaymentNotificationOutbox;
 use App\Modules\Billing\Application\VerifyWalletOrderDebit;
 use App\Modules\Sales\Application\ReferralRewardOutbox;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -42,6 +43,7 @@ final readonly class FulfillPaidPlanOrder
         }
         $reference = self::reference($orderId);
 
+        $stage = 'provider_create';
         try {
             $remoteId = $this->lifecycle->create(
                 $reference,
@@ -51,9 +53,11 @@ final readonly class FulfillPaidPlanOrder
                 [(string) $order->internal_squad_uuid],
             );
 
+            $stage = 'local_completion';
             return $this->complete($orderId, $remoteId);
         } catch (Throwable $error) {
             $this->needsReview($orderId);
+            CriticalOperationLog::failure('activation', $stage, ['order_id' => $orderId], $error);
 
             throw new RuntimeException('Provisioning outcome requires operator reconciliation; do not retry CREATE.', 0, $error);
         }

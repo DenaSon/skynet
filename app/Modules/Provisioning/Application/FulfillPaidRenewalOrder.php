@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\Application;
 use App\Interfaces\Telegram\Notifications\PaymentNotificationOutbox;
 use DateTimeImmutable;
 use DateTimeZone;
+use App\Support\CriticalOperationLog;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,7 @@ final readonly class FulfillPaidRenewalOrder
             throw new RuntimeException('Provider identity check needs operator review.', 0, $error);
         }
 
+        $stage = 'preflight';
         try {
             if (! in_array($remote->status, ['ACTIVE', 'LIMITED', 'EXPIRED'], true)
                 || $remote->trafficLimitStrategy !== 'NO_RESET'
@@ -92,11 +94,14 @@ final readonly class FulfillPaidRenewalOrder
                 ]);
             });
 
+            $stage = 'provider_update';
             $remoteId = $this->lifecycle->renew($source->reference, self::key($orderId), $expiry, $limit);
 
+            $stage = 'local_completion';
             return $this->complete($orderId, $remoteId);
         } catch (Throwable $error) {
             $this->needsReview($orderId);
+            CriticalOperationLog::failure('renewal', $stage, ['order_id' => $orderId], $error);
             throw new RuntimeException('Renewal outcome requires manual reconciliation; do not retry UPDATE.', 0, $error);
         }
     }
