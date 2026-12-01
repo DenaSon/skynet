@@ -241,7 +241,7 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
     $actorId = DB::table('arianet_cloud_ipv4_changes')
         ->where('cloud_server_id', ARI8_SERVER)->value('actor_user_id');
     if ($actorId !== null) {
-        $report = app(\App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies::class)
+        $report = app(InspectAdminArianetIpv4Dependencies::class)
             ->handle((int) $actorId, ARI8_SERVER, minimalNodeIdentity: true);
         if ($report['ready'] === true && is_array($report['nodeSnapshot'])) {
             DB::table('arianet_cloud_ipv4_changes')->where('cloud_server_id', ARI8_SERVER)->update([
@@ -452,7 +452,7 @@ it('accepts a pinned valid management port instead of requiring a hard-coded por
     $root = ari8Ready();
     $api = ari8Provider();
     $api->node['port'] = 2223;
-    $report = app(\App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies::class)
+    $report = app(InspectAdminArianetIpv4Dependencies::class)
         ->handle($root['user']->id, ARI8_SERVER, minimalNodeIdentity: true);
     DB::table('arianet_cloud_ipv4_changes')->update([
         'coordination_state' => json_encode([
