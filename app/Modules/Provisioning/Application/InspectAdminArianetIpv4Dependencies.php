@@ -209,9 +209,8 @@ final readonly class InspectAdminArianetIpv4Dependencies
         foreach ($allHosts as $host) {
             $members = $host['nodes'];
             $assigned = in_array($uuid, $members, true);
-            // Shared Profile/Inbound does not prove ownership. An empty
-            // Node membership is acceptable only on the selected Node's exact
-            // managed hostname, provided DNS and peer checks also pass.
+            // Shared Profile/Inbound never proves ownership. An empty Node
+            // membership needs exact management-hostname or managed old-IP DNS evidence.
             $sameEndpoint = $host['address'] === $oldIp
                 || strtolower($host['address']) === strtolower($nodeAddress);
             $possibleLegacy = $members === [] && $sameEndpoint;
