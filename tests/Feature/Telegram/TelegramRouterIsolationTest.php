@@ -401,6 +401,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     foreach ([
         'status:{id}:{page}',
         'continue:{id}:{page}:{operationId}', 'reconcile:{id}:{page}:{operationId}',
+        'recover:{id}:{page}:{operationId}', 'recover-confirm:{id}:{page}:{token}',
         'plan:{id}:{page}:{operationId}:{version}', 'plan:{id}:{page}',
         'prepare:{id}:{page}',
         'continue:{id}:{page}:{operationId}:{version}', 'continue:{id}:{page}',
@@ -471,8 +472,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(424)
-        ->and(count(array_unique($legacy)))->toBe(424);
+        ->and(count($legacy))->toBe(426)
+        ->and(count(array_unique($legacy)))->toBe(426);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {
