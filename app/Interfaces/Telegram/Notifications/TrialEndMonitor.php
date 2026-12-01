@@ -8,7 +8,6 @@ use App\Modules\Trial\Application\EndFreeTrial;
 use App\Modules\Trial\Application\ReadFreeTrial;
 use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /** Same GET-only scan pattern as paid alerts; only permanent trial claims qualify. */
@@ -39,7 +38,7 @@ final readonly class TrialEndMonitor
             ->chunkById(40, function ($rows) use (&$ended): void {
                 foreach ($rows as $row) {
                     try {
-                        $live = $this->reads->status((int) $row->user_id, (int) $row->telegram_user_id);
+                        $live = $this->reads->monitorStatus((int) $row->user_id, (int) $row->telegram_user_id);
                         if (! $live->ended()) {
                             $this->warnings->record((int) $row->user_id, $live);
                         } elseif ($this->trials->handle((int) $row->user_id, (int) $row->telegram_user_id)) {
@@ -48,9 +47,9 @@ final readonly class TrialEndMonitor
                     } catch (Throwable $exception) {
                         // An unavailable/mismatched provider or revoked owner is unknown,
                         // never a terminal state. The next scheduled scan can recover.
-                        if (! CriticalOperationLog::reported($exception)) {
-                            Log::warning('Trial monitoring unavailable.', ['trial_id' => (int) $row->id]);
-                        }
+                        CriticalOperationLog::failure('trial_monitoring', 'provider_read', [
+                            'trial_id' => (int) $row->id, 'user_id' => (int) $row->user_id,
+                        ], $exception);
                     }
                 }
             }, 'trial.id', 'id');

@@ -219,3 +219,20 @@ it('shows only verified infrastructure diagnostic fields and rejects arbitrary t
         unlink($path);
     }
 });
+
+it('renders a safe trial-monitor failure with the claim and provider status', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        file_put_contents($path, "[2026-12-02 10:00:00] production.ERROR: denagate.operation.trial_monitoring {\"stage\":\"provider_read\",\"reason_code\":\"provider_unavailable\",\"trial_id\":98,\"user_id\":788,\"http_status\":503,\"password\":\"hidden-provider-value\"} []\n");
+        $entry = app(SystemLogReader::class)->handle($root->id)['entries'][0];
+        expect($entry['message'])->toBe('پایش سرویس آزمایشی ناموفق')
+            ->and($entry['detail'])->toContain('سرویس آزمایشی: #98', 'کاربر: #788', '503', 'بررسی وضعیت اشتراک')
+            ->not->toContain('hidden-provider-value');
+    } finally {
+        unlink($path);
+    }
+});

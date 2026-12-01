@@ -39,7 +39,7 @@ final readonly class TrialWarningNotifications
                 ->where('user_id', $delivery->recipient_user_id)->where('state', 'active')->exists()) {
             return null;
         }
-        $live = $this->trials->status((int) $delivery->recipient_user_id, $telegramId);
+        $live = $this->trials->monitorStatus((int) $delivery->recipient_user_id, $telegramId);
         if ($live->id !== $trialId || ! $this->due($live, $type)) {
             return null;
         }

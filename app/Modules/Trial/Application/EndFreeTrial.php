@@ -15,7 +15,7 @@ final readonly class EndFreeTrial
 
     public function handle(int $userId, int $telegramId): bool
     {
-        $live = $this->trials->status($userId, $telegramId);
+        $live = $this->trials->monitorStatus($userId, $telegramId);
         if (! $live->ended()) {
             return false;
         }
@@ -42,7 +42,7 @@ final readonly class EndFreeTrial
     /** A read outage happens before the durable send fence, so delivery can retry. */
     public function claimNotice(int $trialId, int $userId, int $telegramId): bool
     {
-        $live = $this->trials->status($userId, $telegramId);
+        $live = $this->trials->monitorStatus($userId, $telegramId);
         if ($live->id !== $trialId || ! $live->ended()) {
             return false;
         }

@@ -33,6 +33,7 @@ final class CriticalOperationLog
         'recovery' => 'بازیابی اشتراک ناموفق',
         'trial_activation' => 'فعال‌سازی سرویس آزمایشی ناموفق',
         'trial_end' => 'ثبت پایان سرویس آزمایشی ناموفق',
+        'trial_monitoring' => 'پایش سرویس آزمایشی ناموفق',
         'subscription_status' => 'تغییر وضعیت اشتراک ناموفق',
         'ipv4_change' => 'تعویض آی‌پی ناموفق یا نامشخص',
         'node_replacement' => 'جایگزینی نود ناموفق',
@@ -57,6 +58,7 @@ final class CriticalOperationLog
         'enable' => 'فعال‌سازی',
         'disable' => 'غیرفعال‌سازی',
         'terminal_update' => 'ثبت پایان سرویس',
+        'provider_read' => 'بررسی وضعیت اشتراک',
         'cloud_write' => 'درخواست آریاسرویس',
         'cloud_result' => 'نتیجه آریاسرویس',
         'continuation' => 'ادامه هماهنگی',
@@ -95,6 +97,9 @@ final class CriticalOperationLog
         'node_address_unverified' => 'آدرس جدید نود تأیید نشد',
         'dns_record_unverified' => 'تغییر رکورد DNS تأیید نشد',
         'install_failed' => 'نصب روی سرور ناموفق اعلام شد',
+        'trial_owner_unverified' => 'مالکیت حساب تأیید نشد',
+        'trial_binding_unverified' => 'ارتباط تست با اشتراک تأیید نشد',
+        'trial_provider_unverified' => 'مشخصات تست در ارائه‌دهنده تأیید نشد',
     ];
 
     public const IDS = ['order_id', 'user_id', 'topup_id', 'claim_id', 'trial_id', 'operation_id', 'server_id', 'purchase_id'];
@@ -209,6 +214,10 @@ final class CriticalOperationLog
             && preg_match('/\AArianet Cloud write was rejected \(HTTP ([45][0-9]{2})\)\.\z/D', $exception->getMessage(), $match) === 1) {
             $context['http_status'] = (int) $match[1];
         }
+        if ($event === 'trial_monitoring' && $exception->getMessage() === 'Trial provider request failed.'
+            && $exception->getCode() >= 400 && $exception->getCode() <= 599) {
+            $context['http_status'] = $exception->getCode();
+        }
         foreach (self::IDS as $key) {
             if (isset($ids[$key]) && $ids[$key] > 0) {
                 $context[$key] = $ids[$key];
@@ -270,7 +279,18 @@ final class CriticalOperationLog
             if ($cause instanceof QueryException) {
                 return 'database_failure';
             }
+            if ($cause->getMessage() === 'Trial provider request failed.') {
+                return match (true) {
+                    $cause->getCode() === 429 => 'provider_rate_limit',
+                    $cause->getCode() >= 500 => 'provider_unavailable',
+                    default => 'provider_rejected',
+                };
+            }
             $infrastructureReason = match ($cause->getMessage()) {
+                'Trial owner verification failed.' => 'trial_owner_unverified',
+                'Trial binding verification failed.' => 'trial_binding_unverified',
+                'Trial provider verification failed.' => 'trial_provider_unverified',
+                'Trial provider connection failed.' => 'provider_connection',
                 'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
                 'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
                 'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
