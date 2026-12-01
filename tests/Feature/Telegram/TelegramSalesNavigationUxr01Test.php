@@ -140,6 +140,9 @@ it('routes every primary destination ahead of pending input and retires only Sal
         ReplyMenuLabels::HOME, '/cancel'] as $label) {
         $builder->remember($user->id, 123, 1);
         Cache::put($salesReceipt, 123, 600);
+        foreach (['telegram:subs:customer_label:', 'telegram:subs:customer_phone:', 'telegram:subs:customer_search:', 'telegram:sales:customer_name:', 'telegram:sales:checkout_phone:'] as $prefix) {
+            Cache::put(TelegramBotContext::current()->cacheKey($prefix.$user->id), ['pending' => true], 600);
+        }
         $reply = $bot->hearText($label)->reply();
         if (in_array($label, [ReplyMenuLabels::SALES_ACCOUNT, ReplyMenuLabels::SALES_SUPPORT], true)) {
             $reply->assertCalled('sendRichMessage')->assertCalled('sendMessage', 0);
@@ -152,10 +155,30 @@ it('routes every primary destination ahead of pending input and retires only Sal
             ->and(Cache::has($salesReceipt))->toBeFalse()
             ->and(Cache::get($adminReceipt))->toBe(9)
             ->and(Cache::get($adminBuilder))->toBe(['plan_id' => 9, 'page' => 1]);
+        foreach (['telegram:subs:customer_label:', 'telegram:subs:customer_phone:', 'telegram:subs:customer_search:', 'telegram:sales:customer_name:', 'telegram:sales:checkout_phone:'] as $prefix) {
+            expect(Cache::has(TelegramBotContext::current()->cacheKey($prefix.$user->id)))->toBeFalse();
+        }
     }
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)
         ->and(DB::table('provisioning_operations')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('acknowledges private read-only menu callbacks once before rendering and keeps text navigation usable', function (): void {
+    $user = User::factory()->create();
+    $user->syncRoles(['reseller']);
+    $bot = uxr01Bot($user);
+
+    foreach (['sales:home', 'sales:buy', 'sales:wallet', 'sales:subs:list:0', 'sales:subs:view:999:0', 'sales:subs:search:page:0', 'sales:report:30'] as $callback) {
+        $bot->hearCallbackQueryData($callback)->reply()
+            ->assertCalled('answerCallbackQuery', 1)
+            ->assertRaw(static fn (Request $request): bool => str_ends_with($request->getUri()->getPath(), '/answerCallbackQuery'), index: 0);
+    }
+
+    $bot->hearText(ReplyMenuLabels::SALES_WALLET)->reply()
+        ->assertCalled('answerCallbackQuery', 0)
+        ->assertCalled('sendRichMessage');
     Http::assertNothingSent();
 });
 

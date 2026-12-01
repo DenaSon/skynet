@@ -61,9 +61,10 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
+        TelegramUi::answerCallback($bot);
         $before = $this->id($cursor, true);
         if ($before === null) {
-            $this->notice($bot, 'صفحه انتخاب‌شده معتبر نیست.', $this->homeButtons());
+            $this->notice($bot, 'صفحه انتخاب‌شده معتبر نیست.', $this->homeButtons(), false);
 
             return;
         }
@@ -72,11 +73,11 @@ final readonly class SalesSubscriptionsUi
             $counts = $this->list->counts($viewer);
             $page = $this->list->handle($viewer, self::PER_PAGE, $before === 0 ? null : $before);
         } catch (AuthorizationException) {
-            $this->notice($bot, 'برای استفاده، حساب فعال خود را متصل کنید.', $this->homeButtons());
+            $this->notice($bot, 'برای استفاده، حساب فعال خود را متصل کنید.', $this->homeButtons(), false);
 
             return;
         } catch (Throwable) {
-            $this->notice($bot, 'اطلاعات سرویس‌ها فعلاً در دسترس نیست؛ دوباره تلاش کنید.', $this->homeButtons());
+            $this->notice($bot, 'اطلاعات سرویس‌ها فعلاً در دسترس نیست؛ دوباره تلاش کنید.', $this->homeButtons(), false);
 
             return;
         }
@@ -187,7 +188,6 @@ final readonly class SalesSubscriptionsUi
         $plain = trim(implode("\n", $lines));
         if ($memberRich !== null) {
             try {
-                TelegramUi::answerCallback($bot);
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $memberRich, is_rtl: true), $keyboard);
             } catch (TelegramException $exception) {
                 report($exception);
@@ -197,7 +197,7 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        $this->render($bot, $plain, $keyboard);
+        $this->render($bot, $plain, $keyboard, false);
     }
 
     public function detail(Nutgram $bot, string $id, string $cursor = '0', bool $rich = true): void
@@ -207,9 +207,10 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
+        TelegramUi::answerCallback($bot);
         $orderId = $this->id($id);
         if ($orderId === null || $this->id($cursor, true) === null) {
-            $this->notice($bot, 'اشتراک انتخاب‌شده معتبر نیست.', $this->homeButtons());
+            $this->notice($bot, 'اشتراک انتخاب‌شده معتبر نیست.', $this->homeButtons(), false);
 
             return;
         }
@@ -217,11 +218,11 @@ final readonly class SalesSubscriptionsUi
         try {
             $details = $this->details->handle($viewer, $orderId);
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor));
+            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor), false);
 
             return;
         } catch (Throwable) {
-            $this->notice($bot, 'نمایش جزئیات فعلاً ممکن نیست.', $this->backButtons($cursor));
+            $this->notice($bot, 'نمایش جزئیات فعلاً ممکن نیست.', $this->backButtons($cursor), false);
 
             return;
         }
@@ -229,7 +230,7 @@ final readonly class SalesSubscriptionsUi
         $item = $details->summary;
         $actor = $this->actors->handle((int) $this->privateUser->id($bot));
         if ($actor === null) {
-            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor));
+            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor), false);
 
             return;
         }
@@ -248,7 +249,6 @@ final readonly class SalesSubscriptionsUi
             '',
         ];
         $keyboard = InlineKeyboardMarkup::make();
-        $acknowledged = false;
         $richStatus = '';
         $richRemaining = '';
         $richUsage = 'مصرف این سرویس هنوز قابل بررسی نیست.';
@@ -260,8 +260,6 @@ final readonly class SalesSubscriptionsUi
         $reminder = null;
 
         if ($details->canRequestLink) {
-            TelegramUi::answerCallback($bot);
-            $acknowledged = $bot->isCallbackQuery();
             TelegramUi::activity($bot);
             try {
                 $live = $this->usage->handle($viewer, $orderId);
@@ -405,7 +403,7 @@ final readonly class SalesSubscriptionsUi
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         if (! $rich) {
-            $this->render($bot, implode("\n", $lines), $simpleKeyboard, ! $acknowledged);
+            $this->render($bot, implode("\n", $lines), $simpleKeyboard, false);
 
             return;
         }
@@ -441,9 +439,6 @@ final readonly class SalesSubscriptionsUi
             .'<br>مبلغ: <b>'.TelegramUi::toman($item->totalPriceRials).' تومان</b></p></details>'
             .'<details><summary>📱 راهنمای اتصال</summary><p>برای دریافت کد اتصال یا دیدن آموزش دستگاه خود از دکمه‌های همین صفحه استفاده کنید.</p></details>';
         try {
-            if (! $acknowledged) {
-                TelegramUi::answerCallback($bot);
-            }
             TelegramUi::editRichText($bot, new InputRichMessage(html: $richHtml, is_rtl: true), $keyboard);
         } catch (TelegramException $exception) {
             // Rich transport failures remain observable; the buyer keeps a usable simple view.
@@ -922,18 +917,20 @@ final readonly class SalesSubscriptionsUi
 
     public function customerSearchResults(Nutgram $bot, string $cursor = '0', bool $rich = true): void
     {
+        if ($this->privateUser->id($bot) === null) {
+            return;
+        }
+        TelegramUi::answerCallback($bot);
         $buyerId = $this->resellerId($bot);
         if ($buyerId === null) {
-            if ($this->privateUser->id($bot) !== null) {
-                $this->notice($bot, 'جستجو برای این حساب در دسترس نیست.', $this->homeButtons());
-            }
+            $this->notice($bot, 'جستجو برای این حساب در دسترس نیست.', $this->homeButtons(), false);
 
             return;
         }
 
         $before = $this->id($cursor, true);
         if ($before === null) {
-            $this->notice($bot, 'صفحه انتخاب‌شده معتبر نیست.', $this->searchButtons());
+            $this->notice($bot, 'صفحه انتخاب‌شده معتبر نیست.', $this->searchButtons(), false);
 
             return;
         }
@@ -941,7 +938,7 @@ final readonly class SalesSubscriptionsUi
         $state = Cache::get($this->searchKey($buyerId));
         if (! is_array($state) || ($state['mode'] ?? null) !== 'results'
             || ! is_string($state['term'] ?? null)) {
-            $this->notice($bot, 'زمان جستجو پایان یافته است. دوباره جستجو کنید.', $this->searchButtons());
+            $this->notice($bot, 'زمان جستجو پایان یافته است. دوباره جستجو کنید.', $this->searchButtons(), false);
 
             return;
         }
@@ -961,7 +958,7 @@ final readonly class SalesSubscriptionsUi
                 ];
             }
         } catch (Throwable) {
-            $this->notice($bot, 'نمایش نتایج فعلاً ممکن نیست. دوباره تلاش کنید.', $this->searchButtons());
+            $this->notice($bot, 'نمایش نتایج فعلاً ممکن نیست. دوباره تلاش کنید.', $this->searchButtons(), false);
 
             return;
         }
@@ -1004,9 +1001,6 @@ final readonly class SalesSubscriptionsUi
         if ($rich && $items !== []) {
             $plainKeyboard = clone $keyboard;
             $html .= '<p>برای بررسی وضعیت لحظه‌ای یا ویرایش نام، «جزئیات» همان سرویس را انتخاب کنید.</p>';
-            if ($bot->isCallbackQuery()) {
-                TelegramUi::answerCallback($bot);
-            }
             try {
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $html, is_rtl: true), $keyboard);
             } catch (TelegramException $exception) {
@@ -1017,7 +1011,7 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        $this->render($bot, $text, $keyboard);
+        $this->render($bot, $text, $keyboard, false);
     }
 
     public function cancelCustomerSearch(Nutgram $bot): void
@@ -1460,9 +1454,9 @@ final readonly class SalesSubscriptionsUi
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 
-    private function notice(Nutgram $bot, string $message, InlineKeyboardMarkup $keyboard): void
+    private function notice(Nutgram $bot, string $message, InlineKeyboardMarkup $keyboard, bool $acknowledge = true): void
     {
-        $this->render($bot, "📋 سرویس‌های من\n\n".$message, $keyboard);
+        $this->render($bot, "📋 سرویس‌های من\n\n".$message, $keyboard, $acknowledge);
     }
 
     private function render(Nutgram $bot, string $message, InlineKeyboardMarkup $keyboard, bool $acknowledge = true): void

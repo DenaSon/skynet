@@ -397,6 +397,7 @@ it('searches only private reseller customer names and routes results to original
                 && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:view:{$named}:0");
         }, index: 1);
     $bot->hearCallbackQueryData('sales:subs:search:page:0')->reply()
+        ->assertCalled('answerCallbackQuery', 1)
         ->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:subs:search:cancel')->reply()
         ->assertCalled('editMessageText');

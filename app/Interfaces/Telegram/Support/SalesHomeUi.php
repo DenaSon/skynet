@@ -77,6 +77,7 @@ final readonly class SalesHomeUi
             return;
         }
 
+        TelegramUi::answerCallback($bot);
         $this->clearInput($actor->userId, $bot);
         $isReseller = in_array('reseller', $actor->roles, true);
 
@@ -239,7 +240,7 @@ final readonly class SalesHomeUi
             }
         }
 
-        $this->render($bot, $homeText, $keyboard);
+        $this->render($bot, $homeText, $keyboard, false);
     }
 
     /**
@@ -248,7 +249,7 @@ final readonly class SalesHomeUi
      */
     public function buy(Nutgram $bot, int $page = 1, bool $rich = true): void
     {
-        $actor = $this->navigationActor($bot);
+        $actor = $this->navigationActor($bot, true);
         if ($actor === null) {
             return;
         }
@@ -315,7 +316,7 @@ final readonly class SalesHomeUi
         }
         $plainText = trim(implode("\n", $lines));
         if (! $rich || $entries === []) {
-            $this->render($bot, $plainText, $keyboard);
+            $this->render($bot, $plainText, $keyboard, false);
 
             return;
         }
@@ -323,7 +324,6 @@ final readonly class SalesHomeUi
         // The same paired native plan buttons work in Rich and HTML fallback.
         $simpleKeyboard = clone $keyboard;
         try {
-            TelegramUi::answerCallback($bot);
             TelegramUi::editRichText($bot, new InputRichMessage(html: $richHtml, is_rtl: true), $keyboard);
         } catch (TelegramException $exception) {
             report($exception);
@@ -363,15 +363,13 @@ final readonly class SalesHomeUi
         if ($action === null) {
             return false;
         }
-        $actor = $this->navigationActor($bot);
-        if ($actor === null) {
+        // These presenters already resolve the private actor and clear all
+        // navigation drafts. Keep the outer gate for the other destinations
+        // (including Home, which must not enroll an unknown text-menu user).
+        if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial'], true)
+            && $this->navigationActor($bot) === null) {
             return true;
         }
-        app(SalesSubscriptionsUi::class)->clearCustomerLabelDraft($actor->userId);
-        app(SalesSubscriptionsUi::class)->clearCustomerPhoneDraft($actor->userId);
-        app(SalesSubscriptionsUi::class)->clearCustomerSearch($actor->userId);
-        app(SalesCheckoutUi::class)->clearCustomerName($actor->userId);
-        app(SalesCheckoutUi::class)->clearCustomerPhone($actor->userId);
         switch ($action) {
             case 'buy':
                 $this->buy($bot);
@@ -423,7 +421,7 @@ final readonly class SalesHomeUi
     }
 
     /** Fresh private identity plus retirement of only this bot's input drafts. */
-    public function navigationActor(Nutgram $bot): ?TelegramActor
+    public function navigationActor(Nutgram $bot, bool $acknowledgeEarly = false): ?TelegramActor
     {
         $id = $this->privateUser->id($bot);
         if ($id === null) {
@@ -434,6 +432,9 @@ final readonly class SalesHomeUi
             $this->guest($bot);
 
             return null;
+        }
+        if ($acknowledgeEarly) {
+            TelegramUi::answerCallback($bot);
         }
         $this->clearInput($actor->userId, $bot);
 
@@ -605,12 +606,12 @@ final readonly class SalesHomeUi
 
     public function wallet(Nutgram $bot, bool $rich = true): void
     {
-        $actor = $this->navigationActor($bot);
+        $actor = $this->navigationActor($bot, true);
         if ($actor === null) {
             return;
         }
         if (! in_array('member', $actor->roles, true) && ! in_array('reseller', $actor->roles, true)) {
-            $this->render($bot, 'اعتبار برای این حساب در دسترس نیست.', $this->back());
+            $this->render($bot, 'اعتبار برای این حساب در دسترس نیست.', $this->back(), false);
 
             return;
         }
@@ -709,12 +710,12 @@ final readonly class SalesHomeUi
         }
 
         if ($rich && $richHtml !== null) {
-            $this->renderRich($bot, $richHtml, $message, $keyboard, $plainKeyboard);
+            $this->renderRich($bot, $richHtml, $message, $keyboard, $plainKeyboard, false);
 
             return;
         }
 
-        $this->render($bot, $message, $plainKeyboard);
+        $this->render($bot, $message, $plainKeyboard, false);
     }
 
     public function invite(Nutgram $bot, bool $rich = true): void
@@ -938,8 +939,9 @@ final readonly class SalesHomeUi
         string $plain,
         InlineKeyboardMarkup $keyboard,
         InlineKeyboardMarkup $plainKeyboard,
+        bool $acknowledge = true,
     ): void {
-        if ($bot->isCallbackQuery()) {
+        if ($acknowledge && $bot->isCallbackQuery()) {
             TelegramUi::answerCallback($bot);
         }
         try {
@@ -954,10 +956,12 @@ final readonly class SalesHomeUi
         }
     }
 
-    private function render(Nutgram $bot, string $text, InlineKeyboardMarkup $keyboard): void
+    private function render(Nutgram $bot, string $text, InlineKeyboardMarkup $keyboard, bool $acknowledge = true): void
     {
         if ($bot->isCallbackQuery()) {
-            TelegramUi::answerCallback($bot);
+            if ($acknowledge) {
+                TelegramUi::answerCallback($bot);
+            }
             TelegramUi::editText($bot, $text, $keyboard, 'HTML');
 
             return;

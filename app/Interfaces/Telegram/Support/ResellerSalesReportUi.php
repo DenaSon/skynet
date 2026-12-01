@@ -29,11 +29,9 @@ final readonly class ResellerSalesReportUi
         if ($id === null) {
             return;
         }
+        TelegramUi::answerCallback($bot);
         $actor = $this->actors->handle($id);
         if ($actor === null || ! in_array('reseller', $actor->roles, true)) {
-            if ($bot->isCallbackQuery()) {
-                TelegramUi::answerCallback($bot);
-            }
             $this->render($bot, 'گزارش‌ها فقط برای نمایندگان فعال در دسترس است.', $this->keyboard('30'));
 
             return;
@@ -45,9 +43,6 @@ final readonly class ResellerSalesReportUi
             return;
         }
 
-        if ($bot->isCallbackQuery()) {
-            TelegramUi::answerCallback($bot);
-        }
         $window = $days === '0' ? 'از ابتدا' : $days.' روز اخیر';
         $html = null;
         try {
