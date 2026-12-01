@@ -233,6 +233,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:host1:cancel';
     // HOST-02 adds single-Host mutation and bounded bulk actions on Admin only.
     $expected['ADMIN'][] = 'callback:host2:prepare:{uuid}:{mode}';
+    $expected['ADMIN'][] = 'callback:host2:remark:{token}:{country}';
     $expected['ADMIN'][] = 'callback:host2:apply:{token}';
     $expected['ADMIN'][] = 'callback:host2:cancel';
     $expected['ADMIN'][] = 'callback:host2:batch:begin';
