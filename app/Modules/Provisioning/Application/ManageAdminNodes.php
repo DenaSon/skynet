@@ -49,10 +49,10 @@ final readonly class ManageAdminNodes
     }
 
     /**
-     * ARI-02B: validated read-only Node identities and management addresses
-     * for Cloud-to-Node matching. No DNS inference and no Remnawave writes.
+     * ARI-03: read-only endpoint inventory for Cloud-to-Node matching.
+     * Mutable Node labels and status fields are intentionally not required.
      *
-     * @return list<array{uuid:string,name:string,address:string,connected:bool,disabled:bool}>
+     * @return list<array{uuid:string,address:string,port:int}>
      */
     public function cloudLinkCandidates(int $actorId): array
     {
@@ -62,45 +62,28 @@ final readonly class ManageAdminNodes
             throw new UnexpectedValueException('Node inventory exceeds the bounded Cloud link view.');
         }
 
-        $result = [];
-        foreach ($nodes as $node) {
-            $result[] = $this->cloudLinkIdentity($node);
-        }
-
-        return $result;
+        return array_map(static fn (array $node): array => self::managementEndpointFromNode($node), $nodes);
     }
 
     /**
-     * @return array{uuid:string,name:string,address:string,connected:bool,disabled:bool}
+     * Read the selected endpoint and an optional display label. Name and
+     * connection status do not participate in Node identity or eligibility.
+     *
+     * @return array{uuid:string,name:string,address:string,port:int}
      */
     public function cloudLinkNode(int $actorId, string $uuid): array
     {
         $this->access->handle($actorId);
-        $node = (new RemnawaveNodesApi($this->factory->make()))->one(self::uuid($uuid));
-        $identity = $this->cloudLinkIdentity($node);
-        if ($identity['uuid'] !== strtolower($uuid)) {
+        $uuid = self::uuid($uuid);
+        $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
+        $endpoint = self::managementEndpointFromNode($node);
+        if ($endpoint['uuid'] !== $uuid) {
             throw new UnexpectedValueException('Cloud link Node identity mismatch.');
         }
 
-        return $identity;
-    }
+        $name = $node['name'] ?? null;
 
-    /**
-     * @param  array<string,mixed>  $node
-     * @return array{uuid:string,name:string,address:string,connected:bool,disabled:bool}
-     */
-    private function cloudLinkIdentity(array $node): array
-    {
-        $safe = $this->safeNode($node);
-        $address = $node['address'] ?? null;
-        if (! is_string($address) || trim($address) === '' || trim($address) !== $address
-            || strlen($address) > 253
-            || (filter_var($address, FILTER_VALIDATE_IP) === false
-                && filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)) {
-            throw new UnexpectedValueException('Invalid Cloud link Node address.');
-        }
-
-        return $safe + ['address' => $address];
+        return $endpoint + ['name' => is_string($name) && self::label($name, 80) ? $name : 'Node'];
     }
 
     /**
@@ -148,21 +131,7 @@ final readonly class ManageAdminNodes
             throw new UnexpectedValueException('Node inventory exceeds the bounded management endpoint view.');
         }
 
-        $endpoints = [];
-        foreach ($nodes as $node) {
-            $uuid = $node['uuid'] ?? null;
-            $address = $node['address'] ?? null;
-            $port = $node['port'] ?? null;
-            if (! is_string($uuid) || ! self::uuidValid($uuid)
-                || ! is_string($address) || ! self::validManagementAddress($address)
-                || ! is_int($port) || $port < 1 || $port > 65535) {
-                throw new UnexpectedValueException('Node management endpoint inventory is incomplete.');
-            }
-
-            $endpoints[] = ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
-        }
-
-        return $endpoints;
+        return array_map(static fn (array $node): array => self::managementEndpointFromNode($node), $nodes);
     }
 
     /**
@@ -224,17 +193,8 @@ final readonly class ManageAdminNodes
         $this->access->handle($actorId);
         $uuid = self::uuid($uuid);
         $node = (new RemnawaveNodesApi($this->factory->make()))->one($uuid);
-        $nodeUuid = $node['uuid'] ?? null;
-        $address = $node['address'] ?? null;
-        $port = $node['port'] ?? null;
 
-        if (! is_string($nodeUuid) || ! self::uuidValid($nodeUuid)
-            || ! is_string($address) || ! self::validManagementAddress($address)
-            || ! is_int($port) || $port < 1 || $port > 65535) {
-            throw new UnexpectedValueException('Node management endpoint is incomplete.');
-        }
-
-        return ['uuid' => strtolower($nodeUuid), 'address' => $address, 'port' => $port];
+        return self::managementEndpointFromNode($node);
     }
 
     /**
@@ -539,6 +499,24 @@ final readonly class ManageAdminNodes
             '/\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z/D',
             $value,
         ) === 1;
+    }
+
+    /**
+     * @param array<string,mixed> $node
+     * @return array{uuid:string,address:string,port:int}
+     */
+    private static function managementEndpointFromNode(array $node): array
+    {
+        $uuid = $node['uuid'] ?? null;
+        $address = $node['address'] ?? null;
+        $port = $node['port'] ?? null;
+        if (! is_string($uuid) || ! self::uuidValid($uuid)
+            || ! is_string($address) || ! self::validManagementAddress($address)
+            || ! is_int($port) || $port < 1 || $port > 65535) {
+            throw new UnexpectedValueException('Node management endpoint is incomplete.');
+        }
+
+        return ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
     }
 
     private static function validManagementAddress(mixed $address): bool
