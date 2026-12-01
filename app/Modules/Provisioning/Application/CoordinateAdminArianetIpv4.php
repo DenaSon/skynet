@@ -127,9 +127,18 @@ final readonly class CoordinateAdminArianetIpv4
 
             if ($version === 3) {
                 $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
-                if ($node['uuid'] !== strtolower($identity['nodeUuid'])
-                    || $node['address'] !== $report['nodeAddress'] || $node['port'] !== 2222) {
-                    throw new RuntimeException('Node management endpoint changed after dependency review.');
+                $changedEndpointFields = [];
+                if ($node['uuid'] !== strtolower($identity['nodeUuid'])) {
+                    $changedEndpointFields[] = 'uuid';
+                }
+                if ($node['address'] !== $report['nodeAddress']) {
+                    $changedEndpointFields[] = 'address';
+                }
+                if ($node['port'] !== 2222) {
+                    $changedEndpointFields[] = 'port';
+                }
+                if ($changedEndpointFields !== []) {
+                    throw new RuntimeException('Node identity changed during coordination: '.implode(',', $changedEndpointFields));
                 }
                 $this->nodes->validateManagementIpv4($actorId, $new);
             } else {
