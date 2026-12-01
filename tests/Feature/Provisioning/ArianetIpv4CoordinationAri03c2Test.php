@@ -810,7 +810,11 @@ it('keeps DNS continuation visible on Production only for an active changed IP',
 });
 
 /** @return array{actor:int,api:object,changes:ChangeAdminArianetIpv4,coordination:CoordinateAdminArianetIpv4,job:ContinueArianetIpv4ChangeJob,id:int} */
-function ari8Automatic(?callable $beforeApply = null): array
+function ari8Automatic(
+    ?callable $beforeApply = null,
+    bool $legacyUnassignedHosts = false,
+    bool $omitNodeConfig = false,
+): array
 {
     $root = ari8Ready();
     $actor = $root['user']->id;
@@ -821,6 +825,13 @@ function ari8Automatic(?callable $beforeApply = null): array
     $api = ari8Provider();
     $api->cloudIp = ARI8_OLD;
     $api->node['address'] = ARI8_OLD;
+    if ($legacyUnassignedHosts) {
+        $api->hosts[0]['nodes'] = [];
+        $api->hosts[1]['nodes'] = [];
+    }
+    if ($omitNodeConfig) {
+        unset($api->node['configProfile']);
+    }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
     $prepared = $changes->prepare($actor, ARI8_SERVER);
@@ -1020,6 +1031,24 @@ it('ignores mutable Node metadata while coordinating only its management endpoin
     $coordination->acceptClientTest($actor, ARI8_SERVER, $id, 3);
     expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
+});
+
+it('coordinates direct-IP Nodes with unassigned DNS-linked Hosts without Node Profile or Inbound data', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job, 'id' => $id] = ari8Automatic(legacyUnassignedHosts: true, omitNodeConfig: true);
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+    expect($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('ready');
+
+    $coordination->continueDns($actor, ARI8_SERVER, $id, 3);
+    expect($api->node['address'])->toBe(ARI8_NEW)
+        ->and($api->record['content'])->toBe(ARI8_NEW)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
+        ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('awaiting_client_test')
+        ->and($api->cloudPosts)->toBe(1)
+        ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('awaiting_coordination');
 });
 
 it('blocks a changed Node management IP before any provider mutation', function (): void {
