@@ -664,4 +664,3 @@ it('GET-reconciles a legacy accepted Cloud action but never resumes its old Node
         ->and($api->mutations)->toBe([])
         ->and($api->cloudPosts)->toBe(0);
 });
-
