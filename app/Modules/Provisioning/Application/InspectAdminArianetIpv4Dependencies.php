@@ -151,7 +151,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         $allHosts = $this->hosts->replacementInventory($actorId);
         $nodeName = $minimalNodeIdentity
             ? (is_string($cloud['node']['name'] ?? null) ? $cloud['node']['name'] : 'Node')
-            : $node['name'];
+            : (is_string($node['name'] ?? null) ? $node['name'] : 'Node');
         $nodeAddress = $node['address'];
         $oldIpHostnames = [];
         try {
@@ -162,7 +162,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
         } catch (Throwable) {
             $issues[] = 'فهرست DNS مدیریت‌شده برای تشخیص وابستگی‌ها قابل بررسی نیست.';
         }
-        if (! $minimalNodeIdentity && $node['disabled']) {
+        if (! $minimalNodeIdentity && ($node['disabled'] ?? false) === true) {
             $issues[] = 'نود مرتبط غیرفعال است.';
         }
         if ($node['port'] !== 2222) {
@@ -224,9 +224,13 @@ final readonly class InspectAdminArianetIpv4Dependencies
             // A direct-IP Node has no management hostname to compare against.
             // For a legacy unassigned Host, require independent managed-DNS
             // evidence of the old IP and exclude endpoints owned by peer Nodes.
+            $nodeProfileUuid = $node['profileUuid'] ?? null;
+            $nodeInboundUuids = $node['inboundUuids'] ?? null;
             $legacyConfigMatches = ! $minimalNodeIdentity
-                && $host['profileUuid'] === $node['profileUuid']
-                && in_array($host['inboundUuid'], $node['inboundUuids'], true);
+                && is_string($nodeProfileUuid)
+                && is_array($nodeInboundUuids)
+                && $host['profileUuid'] === $nodeProfileUuid
+                && in_array($host['inboundUuid'], $nodeInboundUuids, true);
             if ($directNode && $members === [] && ! $possibleLegacy
                 && ! isset($peerAddresses[strtolower($host['address'])])
                 && filter_var($host['address'], FILTER_VALIDATE_IP) === false
