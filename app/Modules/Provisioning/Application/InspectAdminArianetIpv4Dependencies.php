@@ -141,6 +141,7 @@ final readonly class InspectAdminArianetIpv4Dependencies
             ];
         }
 
+        /** @var array<string,mixed> $node */
         $node = $minimalNodeIdentity
             ? $this->nodes->managementEndpointSnapshot($actorId, $uuid)
             : $this->nodes->replacementSnapshot($actorId, $uuid);
@@ -223,18 +224,20 @@ final readonly class InspectAdminArianetIpv4Dependencies
             // A direct-IP Node has no management hostname to compare against.
             // For a legacy unassigned Host, require independent managed-DNS
             // evidence of the old IP and exclude endpoints owned by peer Nodes.
-            $nodeProfileUuid = $node['profileUuid'] ?? null;
-            $nodeInboundUuids = $node['inboundUuids'] ?? null;
-            $legacyConfigMatches = ! $minimalNodeIdentity
-                && is_string($nodeProfileUuid)
-                && is_array($nodeInboundUuids)
-                && $host['profileUuid'] === $nodeProfileUuid
-                && in_array($host['inboundUuid'], $nodeInboundUuids, true);
+            $legacyConfigMatches = $minimalNodeIdentity;
+            if (! $minimalNodeIdentity) {
+                $nodeProfileUuid = $node['profileUuid'] ?? null;
+                $nodeInboundUuids = $node['inboundUuids'] ?? null;
+                $legacyConfigMatches = is_string($nodeProfileUuid)
+                    && is_array($nodeInboundUuids)
+                    && $host['profileUuid'] === $nodeProfileUuid
+                    && in_array($host['inboundUuid'], $nodeInboundUuids, true);
+            }
             if ($directNode && $members === [] && ! $possibleLegacy
                 && ! isset($peerAddresses[strtolower($host['address'])])
                 && filter_var($host['address'], FILTER_VALIDATE_IP) === false
                 && isset($oldIpHostnames[strtolower($host['address'])])
-                && ($minimalNodeIdentity || $legacyConfigMatches)) {
+                && $legacyConfigMatches) {
                 $possibleLegacy = $sameNodeDomain = true;
             }
 
