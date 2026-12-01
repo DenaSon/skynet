@@ -118,6 +118,7 @@ final readonly class AdminSystemLogsUi
             $bot->sendDocument(
                 document: InputFile::make($stream, 'laravel-recent.log'),
                 caption: 'نسخه محدود و پاک‌سازی‌شده گزارش‌های اخیر',
+                protect_content: true,
             );
         } catch (Throwable) {
             $bot->sendMessage(text: 'دریافت فایل ناموفق بود.');

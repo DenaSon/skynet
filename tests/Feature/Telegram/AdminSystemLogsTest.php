@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\SystemLogReader;
@@ -9,15 +10,17 @@ use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use SergiX44\Nutgram\Nutgram;
+use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
+use SergiX44\Nutgram\Telegram\Types\Message\Message;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
 use SergiX44\Nutgram\Testing\FakeNutgram;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
-    config()->set('super_admin.telegram_ids', ['994801']);
+    config()->set('super_admin.telegram_ids', ['994801', '994899']);
 });
 
 function systemLogsRoot(): User
@@ -139,6 +142,41 @@ it('opens the control panel log viewer, filters and pages, and sends a sanitized
         $root->syncRoles(['member']);
         $bot->hearCallbackQueryData('syslog:download')->reply()
             ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('falls back to the same escaped and sanitized native list and detail on Rich rejection', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        file_put_contents($path, "[2026-12-01 10:00:00] production.ERROR: failure <b> {\"token\":\"hidden-context\"}\n");
+        $id = app(SystemLogReader::class)->handle($root->id)['entries'][0]['id'];
+        foreach ([null, $id] as $detail) {
+            $bot = Mockery::mock(Nutgram::class);
+            $bot->shouldReceive('chat')->once()->andReturn(Chat::make(994801, ChatType::PRIVATE));
+            $bot->shouldReceive('user')->once()->andReturn(TelegramUser::make(994801, false, 'Root'));
+            $bot->shouldReceive('isCallbackQuery')->andReturn(true);
+            $bot->shouldReceive('answerCallbackQuery')->once()->andReturn(true);
+            $bot->shouldReceive('callbackQuery')->twice()->andReturn(null);
+            $bot->shouldReceive('editMessageText')->once()->ordered()->andThrow(new TelegramException('Rich rejected', 400));
+            $bot->shouldReceive('editMessageText')->once()->ordered()->andReturnUsing(
+                static function (...$arguments) use ($detail): Message {
+                    $payload = json_encode($arguments, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    expect($payload)->toContain('failure &lt;b&gt;')
+                        ->not->toContain('hidden-context')
+                        ->toContain($detail === null ? 'syslog:download' : 'syslog:list:error:1');
+
+                    return new Message;
+                },
+            );
+
+            app(AdminSystemLogsUi::class)->show($bot, 'error', '1', $detail);
+        }
     } finally {
         unlink($path);
     }
