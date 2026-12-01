@@ -4,6 +4,7 @@ use App\Interfaces\Telegram\Processing\ClaimState;
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Telegram\Processing\TelegramUpdateReceipts;
+use App\Support\CriticalOperationLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -202,4 +203,28 @@ it('keeps Admin and Sales webhooks available on the technical host when its logi
 
     expect($admin->handled)->toBe(1)
         ->and($sales->handled)->toBe(1);
+});
+
+it('preserves failed webhook recovery without repeating a recorded operation diagnostic', function (): void {
+    Log::spy();
+    $fake = new class implements ProcessTelegramUpdate
+    {
+        public function handle(): void
+        {
+            CriticalOperationLog::financial('wallet_purchase', 'settlement', ['order_id' => 854], static function (): never {
+                throw new RuntimeException('fixture-private-value');
+            });
+        }
+    };
+    $this->app->instance(ProcessTelegramUpdate::class, $fake);
+
+    $this->postJson('/api/telegram/webhook', ['update_id' => 197654], [
+        'X-Telegram-Bot-Api-Secret-Token' => 'test_secret-telegram',
+    ])->assertInternalServerError();
+
+    expect(DB::table('telegram_updates')->where('update_id', 197654)->value('status'))->toBe('failed');
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.wallet_purchase', [
+        'stage' => 'settlement', 'reason_code' => 'unexpected_failure', 'order_id' => 854,
+    ]);
+    Log::shouldNotHaveReceived('warning', ['Telegram update processing failed', Mockery::any()]);
 });

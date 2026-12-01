@@ -18,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -343,8 +344,12 @@ it('rolls back both Billing ledger and Sales settlement if a downstream outbox i
         'updated_at' => now(),
     ]);
 
+    Log::spy();
     expect(fn () => app(ManualBankPayments::class)->review($root->id, $claim, true, 'B0ROLLBACK01', a2VerifiedRials($claim)))
         ->toThrow(QueryException::class);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.bank_purchase', [
+        'stage' => 'settlement', 'reason_code' => 'database_failure', 'claim_id' => $claim,
+    ]);
 
     expect(DB::table('sales_orders')->where('id', $order)->value('status'))->toBe('pending_payment')
         ->and(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('submitted')

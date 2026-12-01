@@ -46,6 +46,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
@@ -586,6 +587,7 @@ it('does not replay uncertain provider writes from a queued job', function (): v
     config()->set('sales.auto_fulfillment_enabled', true);
     config()->set('services.remnawave.writes_enabled', true);
     Http::fake(['https://remna.test/api/users' => Http::response('provider timeout', 503)]);
+    Log::spy();
     $job = new FulfillPaidPlanOrderJob($data['order'], false, $data['root']->id);
 
     expect($job->tries)->toBe(1)
@@ -596,6 +598,11 @@ it('does not replay uncertain provider writes from a queued job', function (): v
 
     $job->handle(app(FulfillPaidPlanOrder::class), app(AssertCatalogManagementAccess::class));
     Http::assertSentCount(1);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.activation', [
+        'stage' => 'provider_create', 'reason_code' => 'provider_unavailable',
+        'http_status' => 503, 'order_id' => $data['order'],
+    ]);
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('pauses an already queued create at execution time and resumes without settling again', function (string $payment): void {

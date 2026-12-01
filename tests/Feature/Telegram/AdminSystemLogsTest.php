@@ -181,3 +181,22 @@ it('falls back to the same escaped and sanitized native list and detail on Rich 
         unlink($path);
     }
 });
+
+it('projects only allowlisted operation details in the existing log viewer', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        file_put_contents($path, "[2026-12-01 10:00:00] production.ERROR: denagate.operation.activation {\"stage\":\"provider_create\",\"reason_code\":\"provider_unavailable\",\"order_id\":854,\"http_status\":503,\"password\":\"hidden-context\",\"user_id\":\"hidden-user\"} []\n"
+            ."[2026-12-01 10:01:00] production.ERROR: denagate.operation.unknown {\"order_id\":777,\"reason_code\":\"hidden-reason\"} []\n");
+        $entries = app(SystemLogReader::class)->handle($root->id)['entries'];
+        expect($entries[1]['message'])->toBe('فعال‌سازی اشتراک ناموفق')
+            ->and($entries[1]['detail'])->toContain('سفارش: #854', 'ساخت اشتراک', '503', 'ارائه‌دهنده در دسترس نیست')
+            ->and($entries[0]['detail'])->toBe('');
+        expect(json_encode($entries, JSON_THROW_ON_ERROR))->not->toContain('hidden-context', 'hidden-user', 'hidden-reason');
+    } finally {
+        unlink($path);
+    }
+});
