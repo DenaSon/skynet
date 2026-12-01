@@ -831,7 +831,6 @@ function ari8Automatic(
     }
     if ($omitNodeMetadata) {
         unset($api->node['name'], $api->node['isConnected'], $api->node['isDisabled'], $api->node['configProfile']);
-        unset($api->peerNode['name'], $api->peerNode['isConnected'], $api->peerNode['isDisabled'], $api->peerNode['configProfile']);
     }
     $changes = app(ChangeAdminArianetIpv4::class);
     $coordination = app(CoordinateAdminArianetIpv4::class);
