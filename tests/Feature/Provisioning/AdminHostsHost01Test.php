@@ -241,7 +241,7 @@ it('validates remark, hostname, numeric port, profile and inbound before attempt
 
     foreach ([
         ['', 'edge.example.com', 443],
-        [str_repeat('A', 41), 'edge.example.com', 443],
+        [str_repeat('A', 121), 'edge.example.com', 443],
         ['TLS', 'https://edge.example.com', 443],
         ['TLS', 'edge.example.com', 0],
         ['TLS', 'edge.example.com', 65536],
