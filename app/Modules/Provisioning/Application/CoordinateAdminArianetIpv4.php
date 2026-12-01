@@ -428,8 +428,22 @@ final readonly class CoordinateAdminArianetIpv4
     ): void {
         $this->assertCloud($actorId, $serverId, $state);
         $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-        if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state, $reconciling, $manuallyApplied))) {
-            throw new RuntimeException('Node identity changed during coordination.');
+        $currentIdentity = self::nodeIdentity($node);
+        $expectedIdentity = self::nodeIdentity($this->expectedNode($state, $reconciling, $manuallyApplied));
+        $changedFields = [];
+        foreach ($expectedIdentity as $field => $expectedValue) {
+            if (! array_key_exists($field, $currentIdentity) || $currentIdentity[$field] !== $expectedValue) {
+                $changedFields[] = $field;
+            }
+        }
+        foreach (array_keys($currentIdentity) as $field) {
+            if (! array_key_exists($field, $expectedIdentity)) {
+                $changedFields[] = $field;
+            }
+        }
+        if ($changedFields !== []) {
+            sort($changedFields, SORT_STRING);
+            throw new RuntimeException('Node identity changed during coordination: '.implode(',', $changedFields));
         }
         if ($state['version'] >= 2) {
             $dnsSteps = [];
@@ -614,9 +628,15 @@ final readonly class CoordinateAdminArianetIpv4
     {
         // Connection status is observational and can change after DNS
         // propagation. Preserve UUID, address, profile, inbound and flags.
-        return array_intersect_key($state, array_flip([
+        $identity = array_intersect_key($state, array_flip([
             'uuid', 'name', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids',
         ]));
+        // Active inbound UUIDs are a set, not an ordered configuration list.
+        if (is_array($identity['inboundUuids'] ?? null)) {
+            sort($identity['inboundUuids'], SORT_STRING);
+        }
+
+        return $identity;
     }
 
     private function assertEnabled(): void
