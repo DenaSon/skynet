@@ -16,6 +16,16 @@ use UnexpectedValueException;
  */
 final readonly class ManageAdminHosts
 {
+    public const int REMARK_MAX_LENGTH = 120;
+
+    public const array REMARK_COUNTRIES = [
+        'TR' => '🇹🇷',
+        'FI' => '🇫🇮',
+        'DE' => '🇩🇪',
+        'NL' => '🇳🇱',
+        'FR' => '🇫🇷',
+    ];
+
     public function __construct(
         private AssertCatalogManagementAccess $access,
         private RemnawaveApiClientFactory $factory,
@@ -147,7 +157,7 @@ final readonly class ManageAdminHosts
             throw ValidationException::withMessages(['host' => 'Only a direct-IP Host can be moved by address.']);
         }
         // This is an address-only update: the existing remark is not being
-        // renamed, so do not apply the 40-character new-Host remark limit here.
+        // renamed, so do not apply the new-Host remark limit here.
         if (! is_int($expected['port'] ?? null) || $expected['port'] < 1 || $expected['port'] > 65535) {
             throw ValidationException::withMessages(['host' => 'Invalid Host port.']);
         }
@@ -181,10 +191,65 @@ final readonly class ManageAdminHosts
         });
     }
 
+    /**
+     * Replace only the country prefix of an existing DenaGate remark.
+     * Unrecognized formats require explicit manual input.
+     */
+    public static function remarkForCountry(string $remark, string $country): string
+    {
+        if (! isset(self::REMARK_COUNTRIES[$country])
+            || preg_match('/\A(?:[\x{1F1E6}-\x{1F1FF}]{2} )?[A-Z]{2}(-[0-9]+ · .+)\z/uD', $remark, $matches) !== 1) {
+            throw ValidationException::withMessages(['remark' => 'Unsupported country or Host remark format.']);
+        }
+
+        $updated = self::REMARK_COUNTRIES[$country].' '.$country.$matches[1];
+        self::validateRemark($updated);
+
+        return $updated;
+    }
+
+    public static function validateRemark(string $remark): void
+    {
+        if (! self::label($remark, self::REMARK_MAX_LENGTH)) {
+            throw ValidationException::withMessages(['remark' => 'Invalid Host remark.']);
+        }
+    }
+
+    /**
+     * Apply only the reviewed remark. Unrelated Host changes are not a conflict.
+     */
+    public function updateRemark(int $actorId, string $uuid, string $expectedRemark, string $remark): void
+    {
+        $this->authorizeWrite($actorId);
+        $uuid = self::uuid($uuid);
+        self::validateRemark($remark);
+
+        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expectedRemark, $remark): void {
+            $current = $this->one($actorId, $uuid);
+            if ($current['remark'] === $remark) {
+                return;
+            }
+            if ($current['remark'] !== $expectedRemark) {
+                throw ValidationException::withMessages(['remark' => 'Host remark changed since confirmation.']);
+            }
+
+            $this->authorizeWrite($actorId);
+            $this->factory->make()->call('HostsController_updateHost', body: [
+                'uuid' => $uuid,
+                'remark' => $remark,
+            ]);
+
+            $updated = $this->one($actorId, $uuid);
+            if ($updated['remark'] !== $remark) {
+                throw new UnexpectedValueException('Host remark update could not be verified.');
+            }
+        });
+    }
+
     public function validateIdentity(int $actorId, string $remark, string $address, int $port): void
     {
         $this->access->handle($actorId);
-        if (! self::label($remark, 40)
+        if (! self::label($remark, self::REMARK_MAX_LENGTH)
             || strlen($address) > 253 || trim($address) !== $address
             || (filter_var($address, FILTER_VALIDATE_IP) === false
                 && filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)
@@ -352,7 +417,7 @@ final readonly class ManageAdminHosts
     private static function safeHost(mixed $data): array
     {
         if (! is_array($data) || ! self::uuidValid($data['uuid'] ?? null)
-            || ! self::label($data['remark'] ?? null, 80)
+            || ! self::label($data['remark'] ?? null, self::REMARK_MAX_LENGTH)
             || ! is_string($data['address'] ?? null) || ! self::label($data['address'], 253)
             || ! is_int($data['port'] ?? null) || $data['port'] < 1 || $data['port'] > 65535
             || (array_key_exists('isDisabled', $data) && ! is_bool($data['isDisabled']))) {
