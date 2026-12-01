@@ -125,6 +125,7 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('Cloud IPv4 or linked Node changed.');
             }
 
+            /** @var array<string,mixed> $node */
             if ($version === 3) {
                 $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
                 $changedEndpointFields = [];
@@ -178,16 +179,19 @@ final readonly class CoordinateAdminArianetIpv4
             foreach ($report['hosts'] as $host) {
                 $current = $hostIndex[$host['uuid']] ?? null;
                 $explicit = $current !== null && $current['nodes'] === [$node['uuid']];
-                $nodeProfileUuid = $node['profileUuid'] ?? null;
-                $nodeInboundUuids = $node['inboundUuids'] ?? null;
-                $legacyConfigMatches = is_string($nodeProfileUuid) && is_array($nodeInboundUuids)
-                    && $current !== null && $current['profileUuid'] === $nodeProfileUuid
-                    && in_array($current['inboundUuid'], $nodeInboundUuids, true);
+                $legacyConfigMatches = $version === 3;
+                if ($version !== 3) {
+                    $nodeProfileUuid = $node['profileUuid'] ?? null;
+                    $nodeInboundUuids = $node['inboundUuids'] ?? null;
+                    $legacyConfigMatches = is_string($nodeProfileUuid) && is_array($nodeInboundUuids)
+                        && $current !== null && $current['profileUuid'] === $nodeProfileUuid
+                        && in_array($current['inboundUuid'], $nodeInboundUuids, true);
+                }
                 $sameNodeDomain = $current !== null && $current['nodes'] === []
                     && ($host['domainMatched'] ?? false) === true
                     && (strtolower($current['address']) === strtolower($node['address'])
                         || ($node['address'] === $old
-                            && ($version === 3 || $legacyConfigMatches)
+                            && $legacyConfigMatches
                             && in_array(strtolower($current['address']), array_column($report['dns'], 'hostname'), true)));
                 if ((! $explicit && ! $sameNodeDomain)
                     || $host['shared'] || $host['unverified'] || $host['type'] !== 'hostname'
