@@ -173,7 +173,7 @@ it('acknowledges private read-only menu callbacks once before rendering and keep
     foreach (['sales:home', 'sales:buy', 'sales:wallet', 'sales:subs:list:0', 'sales:subs:view:999:0', 'sales:subs:search:page:0', 'sales:report:30'] as $callback) {
         $bot->hearCallbackQueryData($callback)->reply()
             ->assertCalled('answerCallbackQuery', 1)
-            ->assertRaw(static fn (Request $request): bool => str_ends_with($request->getUri()->getPath(), '/answerCallbackQuery'), index: 0);
+            ->assertReply('answerCallbackQuery', index: 0);
     }
 
     $bot->hearText(ReplyMenuLabels::SALES_WALLET)->reply()
