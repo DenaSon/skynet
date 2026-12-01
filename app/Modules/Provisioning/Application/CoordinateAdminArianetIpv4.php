@@ -125,11 +125,11 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('Cloud IPv4 or linked Node changed.');
             }
 
-            $node = $this->nodes->replacementSnapshot($actorId, $identity['nodeUuid']);
-            if ($node['address'] !== $report['nodeAddress'] || $node['disabled'] || $node['port'] !== 2222) {
-                throw new RuntimeException('Node changed after dependency review.');
+            $node = $this->nodes->managementEndpointSnapshot($actorId, $identity['nodeUuid']);
+            if ($node['address'] !== $report['nodeAddress'] || $node['port'] !== 2222) {
+                throw new RuntimeException('Node management endpoint changed after dependency review.');
             }
-            $this->nodes->validateRegistrationIdentity($actorId, $node['name'], $new);
+            $this->nodes->validateManagementIpv4($actorId, $new);
             $inventory = $this->hosts->replacementInventory($actorId);
             $peers = $this->nodes->replacementAddresses($actorId);
             if (self::nodeIdentity($node) !== self::nodeIdentity($report['nodeSnapshot'])
@@ -162,8 +162,6 @@ final readonly class CoordinateAdminArianetIpv4
                     && ($host['domainMatched'] ?? false) === true
                     && (strtolower($current['address']) === strtolower($node['address'])
                         || ($node['address'] === $old
-                            && $current['profileUuid'] === $node['profileUuid']
-                            && in_array($current['inboundUuid'], $node['inboundUuids'], true)
                             && in_array(strtolower($current['address']), array_column($report['dns'], 'hostname'), true)));
                 if ((! $explicit && ! $sameNodeDomain)
                     || $host['shared'] || $host['unverified'] || $host['type'] !== 'hostname'
@@ -177,7 +175,8 @@ final readonly class CoordinateAdminArianetIpv4
             $targetRecordIds = array_column(array_column($steps, 'record'), 'id');
             $this->dns->assertOnlyIpReferences($actorId, $old, $targetRecordIds);
             $this->dns->assertNoIpReferences($actorId, $new);
-            $nodeStep = ['kind' => 'node', 'name' => $node['name'], 'state' => 'ready'];
+            $node['name'] = $report['nodeName'];
+            $nodeStep = ['kind' => 'node', 'name' => $report['nodeName'], 'state' => 'ready'];
             if ($version === 3) {
                 array_unshift($steps, $nodeStep);
             } else {
@@ -247,7 +246,7 @@ final readonly class CoordinateAdminArianetIpv4
             try {
                 $step = $state['steps'][$index];
                 if ($kind === 'node') {
-                    $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp']);
+                    $this->nodes->updateManagementAddress($actorId, self::nodeIdentity($state['node']), $state['newIp']);
                 } else {
                     $this->dns->changeA($actorId, $step['zoneId'], $step['zone'],
                         $step['record'], $state['newIp'], $step['record']['proxied'],
@@ -394,10 +393,9 @@ final readonly class CoordinateAdminArianetIpv4
                 throw new RuntimeException('Coordination still has unverified steps.');
             }
             $this->assertCloudAndInventory($actorId, $serverId, $state);
-            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-            if ($node['disabled'] || ! $node['connected']
-                || self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state))) {
-                throw new RuntimeException('Node is disconnected or changed; client test cannot be accepted.');
+            $node = $this->nodes->managementEndpointSnapshot($actorId, $state['node']['uuid']);
+            if (self::nodeIdentity($node) !== self::nodeIdentity($this->expectedNode($state))) {
+                throw new RuntimeException('Node management IP or port changed; client test cannot be accepted.');
             }
             foreach (array_keys($state['steps']) as $index) {
                 $this->assertStepAtNewIp($actorId, $state, $index);
@@ -427,7 +425,7 @@ final readonly class CoordinateAdminArianetIpv4
         bool $manuallyApplied = false,
     ): void {
         $this->assertCloud($actorId, $serverId, $state);
-        $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
+        $node = $this->nodes->managementEndpointSnapshot($actorId, $state['node']['uuid']);
         $currentIdentity = self::nodeIdentity($node);
         $expectedIdentity = self::nodeIdentity($this->expectedNode($state, $reconciling, $manuallyApplied));
         $changedFields = [];
@@ -552,10 +550,9 @@ final readonly class CoordinateAdminArianetIpv4
             || $this->changes->status($actorId, $serverId)['status'] !== 'awaiting_coordination') {
             throw new RuntimeException('Cloud IPv4 or operation status changed.');
         }
-        // The confirmed journal freezes the exact Node UUID. During staged
-        // coordination its endpoint may temporarily be neither the old nor
-        // the new Cloud IPv4, so rediscovery from the live IP would be wrong.
-        // assertCloudAndInventory verifies this frozen Node's full identity.
+        // The confirmed journal freezes the exact Node UUID and management
+        // endpoint. During staged coordination its address may temporarily be
+        // neither the old nor the new Cloud IPv4, so rediscovery would be wrong.
     }
 
     /** @param array<string,mixed> $state */
@@ -563,7 +560,7 @@ final readonly class CoordinateAdminArianetIpv4
     {
         $step = $state['steps'][$index];
         if ($state['version'] >= 2 && $step['kind'] === 'node') {
-            // assertCloudAndInventory already verified the full old identity.
+            // assertCloudAndInventory already verified the selected Node endpoint.
             return;
         }
         if ($step['kind'] !== 'dns') {
@@ -580,7 +577,7 @@ final readonly class CoordinateAdminArianetIpv4
     {
         $step = $state['steps'][$index];
         if ($state['version'] >= 2 && $step['kind'] === 'node') {
-            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
+            $node = $this->nodes->managementEndpointSnapshot($actorId, $state['node']['uuid']);
             $expected = $state['node'];
             $expected['address'] = $state['newIp'];
             if (self::nodeIdentity($node) !== self::nodeIdentity($expected)) {
@@ -626,17 +623,9 @@ final readonly class CoordinateAdminArianetIpv4
      */
     private static function nodeIdentity(array $state): array
     {
-        // Connection status is observational and can change after DNS
-        // propagation. Preserve UUID, address, profile, inbound and flags.
-        $identity = array_intersect_key($state, array_flip([
-            'uuid', 'name', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids',
-        ]));
-        // Active inbound UUIDs are a set, not an ordered configuration list.
-        if (is_array($identity['inboundUuids'] ?? null)) {
-            sort($identity['inboundUuids'], SORT_STRING);
-        }
-
-        return $identity;
+        // ARI-03 coordinates only the selected management endpoint.
+        // Name, status and Node configuration are intentionally not identity.
+        return array_intersect_key($state, array_flip(['uuid', 'address', 'port']));
     }
 
     private function assertEnabled(): void
