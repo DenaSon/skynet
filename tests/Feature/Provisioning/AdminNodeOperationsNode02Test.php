@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -173,6 +174,7 @@ it('uses actor-bound Telegram confirm once and never repeats a failed provider w
     config()->set('services.remnawave.writes_enabled', true);
     node02Fake(timeout: true);
     $bot = node02Bot();
+    Log::spy();
 
     $bot->hearCallbackQueryData('node2:prepare:'.NODE02_UUID.':disable')->reply()->assertCalled('editMessageText');
 
@@ -183,6 +185,12 @@ it('uses actor-bound Telegram confirm once and never repeats a failed provider w
     $bot->hearCallbackQueryData('node2:apply:'.$state['token'])->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('node2:apply:'.$state['token'])->reply()->assertCalled('editMessageText');
     expect(Cache::get($key))->toBeNull()->and(node02Mutations())->toBe(1);
+    Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context): bool {
+        return $event === 'denagate.operation.node_operation'
+            && $context['stage'] === 'disable'
+            && $context['target_id'] === NODE02_UUID;
+    });
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('supports private one-message edit and denies cross-user or revoked one-time confirmation', function (): void {

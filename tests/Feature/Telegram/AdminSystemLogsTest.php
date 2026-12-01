@@ -200,3 +200,22 @@ it('projects only allowlisted operation details in the existing log viewer', fun
         unlink($path);
     }
 });
+
+it('shows only verified infrastructure diagnostic fields and rejects arbitrary target values', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        $target = '550e8400-e29b-41d4-a716-446655440181';
+        file_put_contents($path, "[2026-12-01 10:00:00] production.ERROR: denagate.operation.ipv4_change {\"stage\":\"node_address\",\"reason_code\":\"provider_unavailable\",\"operation_id\":51,\"server_id\":918,\"target_id\":\"{$target}\",\"password\":\"hidden-ssh-secret\"} []\n"
+            ."[2026-12-01 10:01:00] production.ERROR: denagate.operation.node_installation {\"stage\":\"ssh_start\",\"reason_code\":\"provider_outcome_uncertain\",\"target_id\":\"ssh://private-host\"} []\n");
+        $entries = app(SystemLogReader::class)->handle($root->id)['entries'];
+        expect($entries[1]['message'])->toBe('تعویض آی‌پی ناموفق یا نامشخص')
+            ->and($entries[1]['detail'])->toContain('عملیات: #51', 'سرور: #918', $target, 'تغییر آدرس نود');
+        expect(json_encode($entries, JSON_THROW_ON_ERROR))->not->toContain('hidden-ssh-secret', 'private-host');
+    } finally {
+        unlink($path);
+    }
+});

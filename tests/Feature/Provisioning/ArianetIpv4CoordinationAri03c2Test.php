@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -490,6 +491,7 @@ it('does not repeat an ambiguous Node write and resumes after GET verifies the n
     $api->nodeWriteApplied = true;
     $service = app(CoordinateAdminArianetIpv4::class);
     $service->prepare($root['user']->id, ARI8_SERVER);
+    Log::spy();
 
     expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
         ->toThrow(RuntimeException::class, 'reconciliation');
@@ -501,6 +503,12 @@ it('does not repeat an ambiguous Node write and resumes after GET verifies the n
 
     expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', [
+        'stage' => 'node_address', 'reason_code' => 'provider_unavailable', 'http_status' => 503,
+        'operation_id' => (int) DB::table('arianet_cloud_ipv4_changes')->value('id'),
+        'server_id' => ARI8_SERVER, 'target_id' => ARI8_NODE,
+    ]);
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('does not repeat an ambiguous DNS write and only completes after GET confirms it', function (): void {
@@ -509,6 +517,7 @@ it('does not repeat an ambiguous DNS write and only completes after GET confirms
     $service = app(CoordinateAdminArianetIpv4::class);
     $service->prepare($root['user']->id, ARI8_SERVER);
     $api->failDns = true;
+    Log::spy();
 
     expect(fn () => $service->continueDns($root['user']->id, ARI8_SERVER))
         ->toThrow(RuntimeException::class, 'reconciliation');
@@ -522,6 +531,13 @@ it('does not repeat an ambiguous DNS write and only completes after GET confirms
     expect($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed')
         ->and($api->mutations)->toHaveCount(2)
         ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull();
+    Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context): bool {
+        return $event === 'denagate.operation.ipv4_change'
+            && $context['stage'] === 'dns_update'
+            && $context['server_id'] === ARI8_SERVER
+            && $context['target_id'] === ARI8_RECORD;
+    });
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('continues Node and DNS after the one-time Arianet Cloud write gate is disabled', function (): void {

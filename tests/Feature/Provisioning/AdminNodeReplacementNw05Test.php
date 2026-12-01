@@ -514,6 +514,7 @@ it('shows per-target partial results without another confirmation or a lasting I
     nw05ReplacementApi(failDnsWrite: true);
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
+    Log::spy();
     $action->apply($ready['actor']->id, $ready['id'], $review);
 
     $progress = $action->progress($ready['actor']->id, $ready['id']);
@@ -538,6 +539,12 @@ it('shows per-target partial results without another confirmation or a lasting I
     app(AdminNodeSetupUi::class)->replacementOverview($bot, $ready['id']);
     ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_NEW_IP);
+    Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context): bool {
+        return $event === 'denagate.operation.node_replacement'
+            && $context['stage'] === 'dns_update'
+            && in_array($context['target_id'], [NW05_RECORD_NODE, NW05_RECORD_XHTTP], true);
+    });
+    Log::shouldHaveReceived('error')->once();
 });
 
 it('requires a new confirmation after the registration-only release', function (): void {

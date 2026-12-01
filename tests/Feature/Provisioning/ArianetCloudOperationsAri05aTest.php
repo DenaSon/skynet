@@ -11,6 +11,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 uses(RefreshDatabase::class);
 
@@ -90,9 +91,14 @@ it('ARI-05A blocks replay of an uncertain operation and does not accept unsuppor
     $actor = ari05aRoot();
     $ops = app(ManageAdminArianetOperations::class);
     $prepared = $ops->prepare($actor->id, 918, 'reboot');
+    Log::spy();
     $ops->confirm($actor->id, 918, $prepared['token']);
     $ops->reconcile($actor->id, 918);
     expect($ops->status($actor->id, 918)['status'])->toBe('uncertain');
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.cloud_operation', [
+        'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain',
+        'operation_id' => (int) DB::table('arianet_cloud_operations')->value('id'), 'server_id' => 918,
+    ]);
     expect(fn () => $ops->prepare($actor->id, 918, 'reboot'))->toThrow(RuntimeException::class);
     expect(fn () => app(ArianetCloudWriteClient::class)->powerAction(918, 'reset'))->toThrow(InvalidArgumentException::class);
     expect(collect(Http::recorded())->filter(fn (array $entry): bool => $entry[0]->method() === 'POST'))->toHaveCount(1);
