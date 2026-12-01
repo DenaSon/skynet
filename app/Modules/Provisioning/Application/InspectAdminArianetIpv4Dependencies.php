@@ -131,6 +131,9 @@ final readonly class InspectAdminArianetIpv4Dependencies
         }
 
         $node = $this->nodes->managementEndpointSnapshot($actorId, $uuid);
+        if ($node['uuid'] !== strtolower($uuid)) {
+            throw new RuntimeException('Selected Node UUID changed during dependency inspection.');
+        }
         $allNodes = $this->nodes->replacementAddresses($actorId);
         $allHosts = $this->hosts->replacementInventory($actorId);
         $nodeName = is_string($cloud['node']['name'] ?? null) ? $cloud['node']['name'] : 'Node';
