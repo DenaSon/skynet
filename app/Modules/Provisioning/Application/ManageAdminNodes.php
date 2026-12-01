@@ -224,7 +224,7 @@ final readonly class ManageAdminNodes
 
         $expectedUuid = self::uuid($expected['uuid']);
         if (! self::validManagementAddress($expected['address'])
-            || ! is_int($expected['port']) || $expected['port'] < 1 || $expected['port'] > 65535) {
+            || $expected['port'] < 1 || $expected['port'] > 65535) {
             throw new UnexpectedValueException('Expected Node management endpoint is incomplete.');
         }
         $expectedEndpoint = [
