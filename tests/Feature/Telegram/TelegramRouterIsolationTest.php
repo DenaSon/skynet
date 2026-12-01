@@ -213,6 +213,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'command:metrics';
     $expected['ADMIN'][] = 'callback:metrics:refresh';
     $expected['ADMIN'][] = 'callback:metrics:simple';
+    $expected['ADMIN'][] = 'callback:metrics:widget';
     // MET-02 keeps read-only history and node-user drilldown on Admin only.
     $expected['ADMIN'][] = 'command:traffic';
     $expected['ADMIN'][] = 'callback:metrics:range:{days}';
@@ -474,8 +475,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(428)
-        ->and(count(array_unique($legacy)))->toBe(428);
+        ->and(count($legacy))->toBe(429)
+        ->and(count(array_unique($legacy)))->toBe(429);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

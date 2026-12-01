@@ -1,3 +1,7 @@
+## WIDGET-01A — private Admin Node monitoring widget (2026-12-01)
+
+Operator-approved pilot after Nutgram 4.53.4 / Laravel integration 1.8.0 (PR #673). Add an optional private Super Admin snapshot using the existing ReadAdminNodeMetrics action and Admin-only callback; preserve the current rich/native monitoring and every action. Protected, non-shared widget; five visible nodes, actual global and per-node online counts, cached TCP status and receipt time; no public state, widget queries, webhook changes, migrations, new dependencies or provider writes. Unavailable data is not zero. Source CI and real Telegram client acceptance remain separate; WIDGET-01B (in-widget refresh) requires successful real rendering and separate approval.
+
 ## REMARK — Host display names (operator-approved, 2026-12-01)
 
 - REMARK-01: shared five-country prefix templates (TR, FI, DE, NL, FR), preserve the existing node number/protocol/suffix verbatim, manual remarks for other formats. Local read/write remark limit: 120 Unicode characters, with blank/control characters rejected. Provider limits remain authoritative; published SDK documents 40, and long real-panel writes are not yet verified.
