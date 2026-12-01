@@ -42,7 +42,7 @@ final class RecoverPaidPlanOrderJob implements ShouldBeUnique, ShouldQueue
             $recovery->handle($this->actorId, $this->orderId);
         } catch (Throwable $exception) {
             if (! CriticalOperationLog::expected($exception)) {
-                CriticalOperationLog::failure('recovery', 'reconcile', ['order_id' => $this->orderId], $exception);
+                CriticalOperationLog::failure('recovery', 'recovery', ['order_id' => $this->orderId], $exception);
             }
         }
     }

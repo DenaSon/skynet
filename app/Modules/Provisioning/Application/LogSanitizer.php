@@ -51,6 +51,10 @@ final class LogSanitizer
                 $parts[] = $label.': #'.$context[$key];
             }
         }
+        $status = $context['http_status'] ?? null;
+        if (is_int($status) && $status >= 400 && $status <= 599) {
+            $parts[] = 'کد پاسخ: '.$status;
+        }
         $stage = $context['stage'] ?? null;
         if (is_string($stage) && isset(CriticalOperationLog::STAGES[$stage])) {
             $parts[] = 'مرحله: '.CriticalOperationLog::STAGES[$stage];

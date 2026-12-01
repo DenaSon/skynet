@@ -19,6 +19,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /** One-order worker for authorized bank review, wallet settlement or recovery. */
@@ -120,7 +121,8 @@ final class FulfillPaidPlanOrderJob implements ShouldBeUnique, ShouldQueue
                 $fulfill->handle($this->orderId);
             }
         } catch (Throwable $exception) {
-            if (! CriticalOperationLog::expected($exception)) {
+            if (! CriticalOperationLog::expected($exception)
+                || ($event === 'renewal' && $exception instanceof ValidationException && isset($exception->errors()['plan']))) {
                 CriticalOperationLog::failure($event, $this->reconcile ? 'reconcile' : 'preflight', [
                     'order_id' => $this->orderId,
                 ], $exception);

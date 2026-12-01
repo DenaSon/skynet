@@ -12,6 +12,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Throwable;
 use WeakMap;
 
@@ -42,6 +43,7 @@ final class CriticalOperationLog
         'provider_update' => 'به‌روزرسانی اشتراک',
         'local_completion' => 'ثبت نتیجه',
         'reconcile' => 'بررسی نتیجه',
+        'recovery' => 'بازیابی سرویس',
         'enable' => 'فعال‌سازی',
         'disable' => 'غیرفعال‌سازی',
         'terminal_update' => 'ثبت پایان سرویس',
@@ -81,7 +83,8 @@ final class CriticalOperationLog
         try {
             return $operation();
         } catch (Throwable $exception) {
-            if (self::$financialDepth === 1 && (! self::expected($exception) || self::integrityFailure($exception))) {
+            if (self::$financialDepth === 1 && ! self::bankCollision($event, $exception)
+                && (! self::expected($exception) || self::integrityFailure($exception))) {
                 self::failure($event, $stage, $ids, $exception);
             }
 
@@ -95,8 +98,46 @@ final class CriticalOperationLog
     {
         return $exception instanceof AuthorizationException
             || $exception instanceof ValidationException
-            || $exception instanceof UniqueConstraintViolationException
-            || $exception instanceof LockTimeoutException;
+            || $exception instanceof LockTimeoutException
+            || self::expectedFulfillmentNoop($exception);
+    }
+
+    /** A concurrent duplicate bank reference is a routine, rejected operation. */
+    private static function bankCollision(string $event, Throwable $exception): bool
+    {
+        if (! $exception instanceof UniqueConstraintViolationException
+            || ! in_array($event, ['bank_purchase', 'wallet_topup', 'admin_credit'], true)) {
+            return false;
+        }
+
+        // Inspect only the fixed table name; SQL and bindings are never logged.
+        $table = $event === 'admin_credit'
+            ? 'billing_bank_reference_claims|billing_verified_receipts|billing_topups'
+            : 'billing_bank_reference_claims|billing_verified_receipts';
+
+        return preg_match('/\Ainsert\s+into\s+[\x60"]?(?:'.$table.')[\x60"]?\s/i', $exception->getSql()) === 1;
+    }
+
+    private static function expectedFulfillmentNoop(Throwable $exception): bool
+    {
+        if (! $exception instanceof RuntimeException) {
+            return false;
+        }
+
+        if (in_array($exception->getMessage(), [
+            'Order is unpaid, already claimed, or lacks its immutable fulfillment intent.',
+            'Renewal already claimed, unpaid or unlinked.',
+        ], true)) {
+            return true;
+        }
+
+        $cause = $exception->getPrevious();
+
+        return ($exception->getMessage() === 'Provider read temporarily unavailable; no renewal write attempted.'
+                && $cause instanceof ConnectionException)
+            || ($exception->getMessage() === 'Provider preflight failed; no renewal write attempted.'
+                && $cause instanceof RequestException
+                && ($cause->response->serverError() || $cause->response->status() === 429));
     }
 
     public static function reported(Throwable $exception): bool
@@ -118,6 +159,15 @@ final class CriticalOperationLog
         }
 
         $context = ['stage' => $stage, 'reason_code' => self::reason($exception)];
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof RequestException) {
+                $status = $cause->response->status();
+                if ($status >= 400 && $status <= 599) {
+                    $context['http_status'] = $status;
+                }
+                break;
+            }
+        }
         foreach (self::IDS as $key) {
             if (isset($ids[$key]) && $ids[$key] > 0) {
                 $context[$key] = $ids[$key];
@@ -136,7 +186,8 @@ final class CriticalOperationLog
     private static function integrityFailure(Throwable $exception): bool
     {
         return $exception instanceof ValidationException
-            && in_array('Paid order requires reconciliation.', $exception->errors()['order'] ?? [], true);
+            && (in_array('Paid order requires reconciliation.', $exception->errors()['order'] ?? [], true)
+                || in_array('Order debit already exists; reconcile the settlement.', $exception->errors()['payment'] ?? [], true));
     }
 
     private static function reason(Throwable $exception): string
@@ -145,6 +196,9 @@ final class CriticalOperationLog
             return 'integrity_failure';
         }
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof ValidationException && in_array('Managed plan or Squad changed; payment requires review.', $cause->errors()['plan'] ?? [], true)) {
+                return 'plan_not_ready';
+            }
             if ($cause instanceof ConnectionException) {
                 return 'provider_connection';
             }
@@ -170,6 +224,11 @@ final class CriticalOperationLog
                 'Bank settlement integrity check failed.',
                 'Trial linkage requires review.',
                 'Provider identity check needs operator review.',
+                'Order is unpaid, already claimed, or lacks its immutable fulfillment intent.',
+                'Renewal already claimed, unpaid or unlinked.',
+                'Order has no unique verified settlement.',
+                'Original service or immutable renewal terms changed.',
+                'Remote renewal target differs; manual inspection required.',
             ], true)) {
                 return 'integrity_failure';
             }

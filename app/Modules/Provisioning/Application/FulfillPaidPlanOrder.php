@@ -54,6 +54,7 @@ final readonly class FulfillPaidPlanOrder
             );
 
             $stage = 'local_completion';
+
             return $this->complete($orderId, $remoteId);
         } catch (Throwable $error) {
             $this->needsReview($orderId);
@@ -119,7 +120,14 @@ final readonly class FulfillPaidPlanOrder
 
             if ($order === null || $order->status !== 'paid' || $outbox === null
                 || $outbox->state !== 'pending' || $outbox->event_key !== self::operationKey($orderId)) {
-                throw new RuntimeException('Order is unpaid, already claimed, or lacks its immutable fulfillment intent.');
+                $exception = new RuntimeException('Order is unpaid, already claimed, or lacks its immutable fulfillment intent.');
+                // A stale/replayed job is routine; a paid order missing its immutable intent is not.
+                if ($order !== null && $order->status === 'paid'
+                    && ($outbox === null || $outbox->event_key !== self::operationKey($orderId))) {
+                    CriticalOperationLog::failure('activation', 'preflight', ['order_id' => $orderId], $exception);
+                }
+
+                throw $exception;
             }
 
             $this->assertSettlement($order);

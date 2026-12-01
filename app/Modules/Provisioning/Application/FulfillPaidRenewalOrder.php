@@ -41,13 +41,18 @@ final readonly class FulfillPaidRenewalOrder
         try {
             $remote = $this->lifecycle->subscription($source->reference);
         } catch (ConnectionException $error) {
-            $this->releaseBeforeWrite($orderId);
+            if (! $this->releaseBeforeWrite($orderId)) {
+                CriticalOperationLog::failure('renewal', 'preflight', ['order_id' => $orderId], $error);
+            }
             throw new RuntimeException('Provider read temporarily unavailable; no renewal write attempted.', 0, $error);
         } catch (RequestException $error) {
             if ($error->response->serverError() || $error->response->status() === 429) {
-                $this->releaseBeforeWrite($orderId);
+                if (! $this->releaseBeforeWrite($orderId)) {
+                    CriticalOperationLog::failure('renewal', 'preflight', ['order_id' => $orderId], $error);
+                }
             } else {
                 $this->needsReview($orderId);
+                CriticalOperationLog::failure('renewal', 'preflight', ['order_id' => $orderId], $error);
             }
             throw new RuntimeException('Provider preflight failed; no renewal write attempted.', 0, $error);
         } catch (Throwable $error) {
@@ -98,6 +103,7 @@ final readonly class FulfillPaidRenewalOrder
             $remoteId = $this->lifecycle->renew($source->reference, self::key($orderId), $expiry, $limit);
 
             $stage = 'local_completion';
+
             return $this->complete($orderId, $remoteId);
         } catch (Throwable $error) {
             $this->needsReview($orderId);
@@ -155,7 +161,13 @@ final readonly class FulfillPaidRenewalOrder
                 || $order->status !== 'paid' || $intent->state !== 'pending'
                 || (int) $intent->attempts !== 0 || $intent->event_key !== self::key($orderId)
                 || $mapping->target_expire_at !== null || $mapping->target_traffic_limit_bytes !== null) {
-                throw new RuntimeException('Renewal already claimed, unpaid or unlinked.');
+                $exception = new RuntimeException('Renewal already claimed, unpaid or unlinked.');
+                if ($order !== null && $order->status === 'paid'
+                    && ($intent === null || $mapping === null || $intent->event_key !== self::key($orderId))) {
+                    CriticalOperationLog::failure('renewal', 'preflight', ['order_id' => $orderId], $exception);
+                }
+
+                throw $exception;
             }
             $this->paid->assertSettlement($order);
 
@@ -229,9 +241,9 @@ final readonly class FulfillPaidRenewalOrder
      * provisioning reservation or remote write exists, so the existing
      * untouched-intent recovery may safely dispatch another read.
      */
-    private function releaseBeforeWrite(int $orderId): void
+    private function releaseBeforeWrite(int $orderId): bool
     {
-        DB::transaction(function () use ($orderId): void {
+        return DB::transaction(function () use ($orderId): bool {
             $intent = DB::table('sales_fulfillment_outbox')->where('sales_order_id', $orderId)
                 ->lockForUpdate()->first();
             $mapping = DB::table('sales_renewal_orders')->where('sales_order_id', $orderId)
@@ -242,12 +254,14 @@ final readonly class FulfillPaidRenewalOrder
                 || DB::table('provisioning_operations')->where('idempotency_key', self::key($orderId))->exists()) {
                 $this->needsReview($orderId);
 
-                return;
+                return false;
             }
 
             DB::table('sales_fulfillment_outbox')->where('id', $intent->id)->update([
                 'state' => 'pending', 'attempts' => 0, 'updated_at' => now(),
             ]);
+
+            return true;
         });
     }
 
