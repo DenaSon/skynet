@@ -173,6 +173,8 @@ final readonly class ManageAdminNodes
         if (count(array_unique($inboundUuids)) !== count($inboundUuids)) {
             throw new UnexpectedValueException('Node replacement inbound snapshot is duplicated.');
         }
+        // Active inbounds are a set; provider response order is not identity.
+        sort($inboundUuids, SORT_STRING);
 
         return [
             ...$safe,
