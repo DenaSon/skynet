@@ -604,10 +604,10 @@ it('copies the exact current remark in manual editing without any provider mutat
     $key = 'host02:draft:'.$root->id;
     $bot->hearCallbackQueryData('host2:prepare:'.HOST02_A.':remark')->reply();
     $choice = Cache::get($key);
-    $keyboard = ['reply_markup' => ['inline_keyboard' => [
+    $keyboard = ['reply_markup' => json_encode(['inline_keyboard' => [
         [['text' => '📋 کپی ریمارک', 'copy_text' => ['text' => $remark]]],
         [['text' => '❌ انصراف', 'callback_data' => 'host2:cancel']],
-    ]]];
+    ]], JSON_THROW_ON_ERROR)];
     $bot->hearCallbackQueryData('host2:remark:'.$choice['token'].':manual')->reply()
         ->assertReply('editMessageText', $keyboard, index: 1);
     expect(Cache::get($key)['stage'])->toBe('manual');
