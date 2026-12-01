@@ -89,7 +89,7 @@ final readonly class AdminArianetIpv4PreviewUi
         $impact = null;
         $standalone = false;
         try {
-            $impact = $this->dependencies->inspectPreview($root, $id, $result, $matchIp);
+            $impact = $this->dependencies->inspectPreview($root, $id, $result, $matchIp, minimalNodeIdentity: true);
             $standalone = $result['nodeUuid'] === null && $impact['standalone'] === true
                 && $impact['oldIp'] === $result['ipv4'];
             if ($journalAvailable

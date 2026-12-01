@@ -424,7 +424,7 @@ final readonly class ChangeAdminArianetIpv4
             throw new RuntimeException('Cloud or price readiness could not be verified.');
         }
 
-        $impact = $this->dependencies->handle($actorId, $serverId);
+        $impact = $this->dependencies->handle($actorId, $serverId, minimalNodeIdentity: true);
         if (! $impact['ready'] || $impact['issues'] !== [] || $impact['oldIp'] !== $ip) {
             throw new RuntimeException('Related DNS records or Host ownership require review.');
         }
@@ -448,8 +448,8 @@ final readonly class ChangeAdminArianetIpv4
             throw new RuntimeException('Cloud/Node/DNS or price readiness could not be verified.');
         }
 
-        // A reusable Profile/Inbound does not establish ownership. Include
-        // only verified Node memberships and their managed A records.
+        // Pin only the management endpoint as Node identity. Host ownership
+        // remains established independently by explicit membership or managed DNS evidence.
         if ($impact['standalone'] || $impact['dns'] === [] || $impact['directHostCount'] !== 0
             || $impact['nodeAddress'] !== ($preview['node']['address'] ?? null)
             || $impact['nodeSnapshot']['uuid'] !== $preview['nodeUuid']) {
@@ -457,7 +457,7 @@ final readonly class ChangeAdminArianetIpv4
         }
         $preview['dnsTargets'] = $impact['dns'];
         $preview['affectedHosts'] = $impact['hosts'];
-        $preview['nodeIdentity'] = array_diff_key($impact['nodeSnapshot'], ['connected' => true]);
+        $preview['nodeIdentity'] = self::nodeEndpointIdentity($impact['nodeSnapshot']);
 
         return $preview;
     }
@@ -483,9 +483,9 @@ final readonly class ChangeAdminArianetIpv4
             $preview['serverId'], $preview['ipv4'], $preview['status'],
             $preview['changeAllowed'], $preview['pending'], $preview['freeLeft'],
             $preview['changeUsed'], $preview['feeRials'], $preview['nodeUuid'],
-            $preview['node']['address'] ?? null, $preview['nodeState'], $preview['dns'],
+            $preview['nodeState'], $preview['dns'],
             $preview['dnsTargets'] ?? [], $preview['affectedHosts'] ?? [],
-            $preview['nodeIdentity'] ?? [],
+            self::nodeEndpointIdentity($preview['nodeIdentity'] ?? []),
         ];
 
         return hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
@@ -504,7 +504,15 @@ final readonly class ChangeAdminArianetIpv4
      */
     public static function scopeHash(array $node, array $dns, array $hosts): string
     {
-        return hash('sha256', json_encode([array_diff_key($node, ['connected' => true]), $dns, $hosts], JSON_THROW_ON_ERROR));
+        return hash('sha256', json_encode([self::nodeEndpointIdentity($node), $dns, $hosts], JSON_THROW_ON_ERROR));
+    }
+
+    /** @param array<string,mixed> $node
+     * @return array{uuid?:mixed,address?:mixed,port?:mixed}
+     */
+    private static function nodeEndpointIdentity(array $node): array
+    {
+        return array_intersect_key($node, array_flip(['uuid', 'address', 'port']));
     }
 
     /** @return array{mode:string,scopeHash:string,verifiedActionId:int|null,verifiedIp:string|null}|null */
