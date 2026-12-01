@@ -83,6 +83,7 @@ it('settles a reseller order atomically and queues intent without remote writes'
     expect($result->status)->toBe('paid')
         ->and($result->totalPriceRials)->toBe($expected)
         ->and(app(ViewWallet::class)->handle($buyer->id)->balanceRials)->toBe(1_000_000 - $expected)
+        ->and(app(ViewWallet::class)->balanceRials($buyer->id))->toBe(1_000_000 - $expected)
         ->and((int) DB::table('sales_order_settlements')->where('sales_order_id', $id)->value('amount_rials'))->toBe($expected)
         ->and(DB::table('sales_fulfillment_outbox')->where('sales_order_id', $id)->value('state'))->toBe('pending')
         ->and(DB::table('sales_fulfillment_outbox')->where('sales_order_id', $id)->value('attempts'))->toBe(0)

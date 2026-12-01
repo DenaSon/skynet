@@ -61,6 +61,47 @@ it('creates one empty wallet for active members and resellers without granting m
     expect(fn () => app(ViewWallet::class)->handle($reseller->id))->toThrow(AuthorizationException::class);
 });
 
+it('reads fresh wallet balances without loading history or inserting an existing wallet', function (): void {
+    $reseller = billingReseller();
+    $wallet = app(ViewWallet::class);
+
+    expect($wallet->balanceRials($reseller->id))->toBe(0)
+        ->and(DB::table('billing_wallets')->where('user_id', $reseller->id)->count())->toBe(1);
+
+    $root = billingRoot();
+    $id = app(RequestTopup::class)->handle($reseller->id, 1_000_000, 'perf:wallet:read:1');
+    app(SubmitTopupReference::class)->handle($reseller->id, $id, 'PERFREAD123');
+    app(ReviewTopup::class)->handle($root->id, $id, true, 'PERFREAD123', 1_000_000);
+
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    try {
+        $balance = $wallet->balanceRials($reseller->id);
+        $queries = $connection->getQueryLog();
+    } finally {
+        $connection->disableQueryLog();
+        $connection->flushQueryLog();
+    }
+
+    $sql = array_map(static fn (array $query): string => strtolower($query['query']), $queries);
+    expect($balance)->toBe(1_000_000)
+        ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'billing_postings')))->toHaveCount(1)
+        ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'billing_topups')))->toBe([])
+        ->and(array_filter($sql, static fn (string $query): bool => str_contains($query, 'insert') && str_contains($query, 'billing_wallets')))->toBe([])
+        ->and($wallet->hasAtLeast($reseller->id, 1_000_000))->toBeTrue()
+        ->and($wallet->hasAtLeast($reseller->id, 1_000_001))->toBeFalse()
+        ->and($wallet->handle($reseller->id)->balanceRials)->toBe($balance)
+        ->and($wallet->handle($reseller->id)->topups)->toHaveCount(1);
+
+    $reseller->forceFill(['is_active' => false])->save();
+    expect(fn () => $wallet->balanceRials($reseller->id))->toThrow(AuthorizationException::class);
+
+    $outsider = User::factory()->create();
+    $outsider->syncRoles([]);
+    expect(fn () => $wallet->balanceRials($outsider->id))->toThrow(AuthorizationException::class);
+});
+
 it('credits a manually verified transfer once using balanced liability and cash postings', function (): void {
     $reseller = billingReseller();
     $root = billingRoot();

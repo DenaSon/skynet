@@ -10,7 +10,7 @@ final class ViewWallet
     public function hasAtLeast(int $userId, int $minimumRials, bool $lockForUpdate = false): bool
     {
         if (! $lockForUpdate) {
-            return $this->handle($userId)->balanceRials >= $minimumRials;
+            return $this->balanceRials($userId) >= $minimumRials;
         }
         if (DB::transactionLevel() < 1) {
             throw new \LogicException('A locked wallet balance check requires a transaction.');
@@ -37,17 +37,16 @@ final class ViewWallet
         return $balance >= $minimumRials;
     }
 
+    /** Fresh balance only; do not load top-up history for display or preview. */
+    public function balanceRials(int $userId): int
+    {
+        return $this->balanceForWallet(app(WalletAccess::class)->customerWalletIdForRead($userId));
+    }
+
     public function handle(int $userId): WalletSnapshot
     {
-        $walletId = app(WalletAccess::class)->customerWalletId($userId);
-
-        // The wallet liability postings, not a mutable user.balance, are authoritative.
-        $credits = (int) DB::table('billing_postings')
-            ->where('wallet_id', $walletId)->where('account_code', 'wallet_liability')
-            ->where('side', 'credit')->sum('amount_rials');
-        $debits = (int) DB::table('billing_postings')
-            ->where('wallet_id', $walletId)->where('account_code', 'wallet_liability')
-            ->where('side', 'debit')->sum('amount_rials');
+        $walletId = app(WalletAccess::class)->customerWalletIdForRead($userId);
+        $balance = $this->balanceForWallet($walletId);
 
         $topups = DB::table('billing_topups')->where('wallet_id', $walletId)
             ->orderByDesc('id')->limit(10)->get(['id', 'amount_rials', 'status', 'created_at'])
@@ -58,6 +57,19 @@ final class ViewWallet
                 'created_at' => (string) $row->created_at,
             ])->all();
 
-        return new WalletSnapshot($credits - $debits, array_values($topups));
+        return new WalletSnapshot($balance, array_values($topups));
+    }
+
+    private function balanceForWallet(int $walletId): int
+    {
+        // Keep the ledger authoritative. Sum both sides in one statement, then
+        // subtract as integers in PHP (amount_rials is unsigned in MySQL).
+        $totals = DB::table('billing_postings')
+            ->where('wallet_id', $walletId)->where('account_code', 'wallet_liability')
+            ->selectRaw("COALESCE(SUM(CASE WHEN side = 'credit' THEN amount_rials ELSE 0 END), 0) as credits")
+            ->selectRaw("COALESCE(SUM(CASE WHEN side = 'debit' THEN amount_rials ELSE 0 END), 0) as debits")
+            ->first();
+
+        return (int) ($totals->credits ?? 0) - (int) ($totals->debits ?? 0);
     }
 }
