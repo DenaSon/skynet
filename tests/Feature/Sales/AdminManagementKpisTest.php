@@ -8,6 +8,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use App\Modules\Sales\Application\ReadAdminManagementKpis;
 use App\Modules\Sales\Application\ReadAdminSalesChannelKpis;
+use App\Modules\Sales\Application\ReadResellerSalesReport;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -114,6 +115,95 @@ function kpiSettlement(
 
     return $order;
 }
+
+it('aggregates reseller bank and wallet sources before combining them and retains exact report windows and counts', function (): void {
+    Role::findOrCreate('reseller', 'web');
+    $buyer = kpiUser('2026-09-01 12:00:00');
+    $buyer->assignRole('reseller');
+    $foreign = kpiUser('2026-09-02 12:00:00');
+    $foreign->assignRole('reseller');
+
+    // November 5 Tehran: the inclusive seven-day window begins October 30.
+    $old = kpiSettlement($buyer, 'bank', '2026-10-01 12:00:00', 1_000_000);
+    kpiSettlement($buyer, 'wallet', '2026-10-29 23:59:59', 200_000);
+    $named = kpiSettlement($buyer, 'bank', '2026-10-30 00:00:00', 300_000);
+    kpiSettlement($buyer, 'wallet', '2026-11-05 12:00:00', 400_000, renewal: true);
+    // A real bank deposit remains reportable after credit correction;
+    // a voided deposit and a refunded wallet purchase are excluded.
+    kpiSettlement($buyer, 'bank', '2026-11-05 10:00:00', 500_000, status: 'refunded');
+    $voided = kpiSettlement($buyer, 'bank', '2026-11-05 11:00:00', 900_000);
+    DB::table('sales_bank_payment_claims')->where('sales_order_id', $voided)->update(['status' => 'voided']);
+    kpiSettlement($buyer, 'wallet', '2026-11-05 13:00:00', 800_000, status: 'refunded');
+    kpiSettlement($buyer, 'wallet', '2026-11-06 00:00:00', 700_000);
+    kpiSettlement($foreign, 'bank', '2026-11-05 12:00:00', 2_000_000);
+    $pending = kpiBareOrder($buyer, 'pending_payment', 3_000_000);
+    kpiBareOrder($foreign, 'pending_payment', 1_000_000);
+
+    foreach ([$old, $named] as $order) {
+        $subscription = DB::table('provisioning_subscriptions')->insertGetId([
+            'reference' => 'report-source-'.$order,
+            'remote_username' => 'report_'.$order,
+            'state' => 'active', 'last_operation_key' => 'report-fixture',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('provisioning_order_links')->insert([
+            'sales_order_id' => $order,
+            'provisioning_subscription_id' => $subscription,
+            'created_at' => now(),
+        ]);
+    }
+
+    DB::table('sales_service_customer_labels')->insert([
+        ['sales_order_id' => $named, 'label' => 'Named service', 'created_at' => now(), 'updated_at' => now()],
+        ['sales_order_id' => $pending, 'label' => 'Pending customer', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    $reader = app(ReadResellerSalesReport::class);
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    try {
+        $week = $reader->handle($buyer->id, 7);
+        $queries = $connection->getQueryLog();
+    } finally {
+        $connection->disableQueryLog();
+        $connection->flushQueryLog();
+    }
+
+    $reportQueries = array_filter($queries, static fn (array $query): bool => str_contains(strtolower($query['query']), 'sales_orders'));
+    expect($reportQueries)->toHaveCount(2)
+        ->and($week['from'])->toBe('2026-10-30')
+        ->and($week['to'])->toBe('2026-11-05')
+        ->and($week['revenueRials'])->toBe(1_200_000)
+        ->and($week['transactions'])->toBe(3)
+        ->and($week['sales'])->toBe(2)
+        ->and($week['renewals'])->toBe(1)
+        ->and($week['services'])->toBe(2)
+        ->and($week['namedServices'])->toBe(1)
+        ->and($week['pending'])->toBe(1);
+
+    $month = $reader->handle($buyer->id, 30);
+    $lifetime = $reader->handle($buyer->id, 0);
+    expect($month['revenueRials'])->toBe(1_400_000)
+        ->and($month['transactions'])->toBe(4)
+        ->and($lifetime['revenueRials'])->toBe(2_400_000)
+        ->and($lifetime['transactions'])->toBe(5)
+        ->and($lifetime['from'])->toBe('2026-10-01')
+        ->and($lifetime['services'])->toBe(2)
+        ->and($lifetime['namedServices'])->toBe(1)
+        ->and($lifetime['pending'])->toBe(1);
+
+    $empty = kpiUser('2026-11-05 12:00:00');
+    $empty->assignRole('reseller');
+    $emptyReport = $reader->handle($empty->id, 0);
+    expect($emptyReport['from'])->toBe('2026-11-05')
+        ->and($emptyReport['revenueRials'])->toBe(0)
+        ->and($emptyReport['transactions'])->toBe(0)
+        ->and($emptyReport['services'])->toBe(0)
+        ->and($emptyReport['namedServices'])->toBe(0)
+        ->and($emptyReport['pending'])->toBe(0);
+    Http::assertNothingSent();
+});
 
 it('compares Tehran day-to-now fairly, excludes corrected wallet rows and reuses the existing sales report', function (): void {
     $root = kpiRoot();
