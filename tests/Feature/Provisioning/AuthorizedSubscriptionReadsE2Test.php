@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Identity\Application\AuthorizeSubscriptionViewer;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
@@ -177,6 +178,47 @@ it('reads a bounded owner-scoped batch of local summaries in requested order wit
     $owner->forceFill(['is_active' => false])->save();
     expect(fn () => $action->summaries($viewer, $ids))->toThrow(AuthorizationException::class);
     Http::assertNothingSent();
+});
+
+it('resolves subscription identity with one fresh lookup without loading unrelated permissions', function (): void {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $viewer = e2Telegram($owner, 770022);
+    $authorize = app(AuthorizeSubscriptionViewer::class);
+
+    $connection = DB::connection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    try {
+        $id = $authorize->userId($viewer);
+        $queries = $connection->getQueryLog();
+    } finally {
+        $connection->disableQueryLog();
+        $connection->flushQueryLog();
+    }
+
+    expect($id)->toBe($owner->id)
+        ->and($queries)->toHaveCount(1)
+        ->and(strtolower($queries[0]['query']))->toContain('telegram_accounts')
+        ->toContain('users');
+
+    $owner->forceFill(['is_active' => false])->save();
+    expect(fn () => $authorize->userId($viewer))->toThrow(AuthorizationException::class);
+
+    $owner->forceFill(['is_active' => true])->save();
+    expect($authorize->userId($viewer))->toBe($owner->id);
+
+    TelegramAccount::query()->where('telegram_user_id', 770022)->update(['user_id' => $other->id]);
+    expect($authorize->userId($viewer))->toBe($other->id);
+
+    TelegramAccount::query()->where('telegram_user_id', 770022)->delete();
+    expect(fn () => $authorize->userId($viewer))->toThrow(AuthorizationException::class)
+        ->and(fn () => $authorize->userId(SubscriptionViewer::telegram(0)))->toThrow(AuthorizationException::class);
+
+    Auth::login($owner);
+    expect($authorize->userId(SubscriptionViewer::web()))->toBe($owner->id);
+    $owner->forceFill(['is_active' => false])->save();
+    expect(fn () => $authorize->userId(SubscriptionViewer::web()))->toThrow(AuthorizationException::class);
 });
 
 it('reauthorizes every action and blocks forged order IDs and disabled or unlinked actors', function (): void {
