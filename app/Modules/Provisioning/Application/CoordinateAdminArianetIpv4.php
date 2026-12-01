@@ -684,7 +684,7 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /**
-     * @param array<string,mixed> $state
+     * @param  array<string,mixed>  $state
      * @return array{uuid:string,address:string,port:int}
      */
     private static function nodeIdentity(array $state): array
@@ -702,10 +702,6 @@ final readonly class CoordinateAdminArianetIpv4
     }
 
     /**
-     * @param array<string,mixed> $state
-     * @return array<string,mixed>
-     */
-    /**
      * @phpstan-assert-if-true array{name:string,disabled:bool,profileUuid:string,inboundUuids:array<array-key,mixed>,...} $node
      */
     private static function hasLegacyNodeSnapshot(array $node): bool
@@ -716,6 +712,10 @@ final readonly class CoordinateAdminArianetIpv4
             && is_array($node['inboundUuids'] ?? null);
     }
 
+    /**
+     * @param  array<string,mixed>  $state
+     * @return array<string,mixed>
+     */
     private static function legacyNodeIdentity(array $state): array
     {
         return array_intersect_key($state, array_flip([
