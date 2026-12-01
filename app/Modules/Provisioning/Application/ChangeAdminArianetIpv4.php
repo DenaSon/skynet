@@ -424,7 +424,7 @@ final readonly class ChangeAdminArianetIpv4
             throw new RuntimeException('Cloud or price readiness could not be verified.');
         }
 
-        $impact = $this->dependencies->handle($actorId, $serverId);
+        $impact = $this->dependencies->handle($actorId, $serverId, minimalNodeIdentity: true);
         if (! $impact['ready'] || $impact['issues'] !== [] || $impact['oldIp'] !== $ip) {
             throw new RuntimeException('Related DNS records or Host ownership require review.');
         }
