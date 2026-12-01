@@ -268,11 +268,12 @@ final readonly class CoordinateAdminArianetIpv4
             try {
                 $step = $state['steps'][$index];
                 if ($kind === 'node') {
-                    if ($state['version'] === 3) {
-                        $this->nodes->updateManagementAddress($actorId, self::nodeIdentity($state['node']), $state['newIp']);
-                    } else {
-                        $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp']);
-                    }
+                    $this->nodes->updateReplacementAddress(
+                        $actorId,
+                        $state['node'],
+                        $state['newIp'],
+                        addressOnly: $state['version'] === 3,
+                    );
                 } else {
                     $this->dns->changeA($actorId, $step['zoneId'], $step['zone'],
                         $step['record'], $state['newIp'], $step['record']['proxied'],
