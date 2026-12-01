@@ -124,9 +124,9 @@ function ari4State(): array
 }
 
 /** @param array<string,mixed> $state */
-function ari4Fake(array &$state): void
+function ari4Fake(array &$state, ?Closure $onCloudRead = null): void
 {
-    Http::fake(static function (Request $request) use (&$state) {
+    Http::fake(static function (Request $request) use (&$state, $onCloudRead) {
         if ($request->method() !== 'GET') {
             return Http::response(['error' => 'writes are forbidden'], 405);
         }
@@ -134,6 +134,13 @@ function ari4Fake(array &$state): void
         $path = parse_url($url, PHP_URL_PATH);
 
         if ($url === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI4_SERVER_ID) {
+            if ($onCloudRead !== null) {
+                $onCloudRead();
+            }
+            if ($state['cloudFail'] ?? false) {
+                return Http::response(['message' => 'Unavailable'], 503);
+            }
+
             return Http::response(['data' => [
                 'id' => ARI4_SERVER_ID,
                 'name' => '<script>OVH-Node</script>',
@@ -253,6 +260,54 @@ it('shows safe Rich preview with live paid fee, linked Node, matched managed DNS
 
     ari4OnlyGets();
     expect(count(Http::recorded()))->toBeGreaterThan(4);
+});
+
+it('acknowledges the preview before provider reads and reuses the discovery within the same request', function (): void {
+    ari4Root();
+    $state = ari4State();
+    $bot = ari4Bot();
+    ari4Fake($state, static function () use ($bot): void {
+        expect($bot)->toBeInstanceOf(FakeNutgram::class);
+        expect($bot->getRequestHistory())->toHaveCount(1);
+        expect((string) $bot->getRequestHistory()[0]['request']->getUri())->toBe('answerCallbackQuery');
+    });
+
+    $bot->hearCallbackQueryData('ari4:preview:'.ARI4_SERVER_ID.':1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari4Rich($r), 'fr.coreflare.ir'), index: 1);
+
+    expect($bot->getRequestHistory())->toHaveCount(2)
+        ->and(Http::recorded(static fn (Request $r): bool => $r->url() === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI4_SERVER_ID))->toHaveCount(1);
+    ari4OnlyGets();
+});
+
+it('renders a retryable preview error when Cloud is unavailable after acknowledging the click', function (): void {
+    ari4Root();
+    $state = ari4State();
+    $state['cloudFail'] = true;
+    ari4Fake($state);
+
+    ari4Bot()->hearCallbackQueryData('ari4:preview:'.ARI4_SERVER_ID.':1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains((string) (ari4Payload($r)['text'] ?? ''), 'دریافت پیش‌نمایش تعویض IP ممکن نیست')
+            && ari4Has($r, 'ari4:preview:'.ARI4_SERVER_ID.':1')
+            && ari4Has($r, 'ari2:view:'.ARI4_SERVER_ID.':1'), index: 1);
+    ari4OnlyGets();
+});
+
+it('shows the available Cloud preview and a clear retry warning if dependency inspection fails', function (): void {
+    $user = ari4Root();
+    ari4Link($user);
+    $state = ari4State();
+    $state['nodeFail'] = true;
+    ari4Fake($state);
+    config()->set('services.arianet_cloud.writes_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    config()->set('services.cloudflare.dns_writes_enabled', true);
+
+    ari4Bot()->hearCallbackQueryData('ari4:preview:'.ARI4_SERVER_ID.':1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari4Rich($r), 'بررسی دامنه‌ها و اتصال‌ها در دسترس نیست')
+            && ari4Has($r, 'ari4:preview:'.ARI4_SERVER_ID.':1')
+            && ! ari4Has($r, 'ari5:begin:'.ARI4_SERVER_ID.':1'), index: 1);
+    ari4OnlyGets();
 });
 
 it('auto-discovers a domain Node from its unique Cloudflare A record without a saved link', function (): void {
