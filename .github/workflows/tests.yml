@@ -223,15 +223,32 @@ jobs:
         id: pint
         run: vendor/bin/pint --test -v
 
-      - name: Prepare formatting-only patch on an eligible internal PR
-        id: patch
+      # The gate checks the synthetic merge commit. Generate the patch from
+      # the exact PR head instead, using that head's own locked dependencies.
+      - name: Checkout the exact original PR head for Pint correction
+        id: correction_head
         if: ${{ failure() && steps.pint.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.ref != 'master' && !endsWith(github.event.pull_request.head.ref, '.x') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Prepare formatting-only patch on the original PR head
+        id: patch
+        if: ${{ failure() && steps.correction_head.outcome == 'success' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]]
+          composer install --prefer-dist --no-interaction --no-progress --no-scripts --no-plugins
+          git diff --quiet
           vendor/bin/pint -v
-          git diff --binary --no-ext-diff > "${RUNNER_TEMP}/pint.patch"
-          if [[ -s "${RUNNER_TEMP}/pint.patch" ]]; then
-            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          git diff --binary --no-ext-diff > "$RUNNER_TEMP/pint.patch"
+          if [[ -s "$RUNNER_TEMP/pint.patch" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Original PR head has no Pint corrections; inspect the merge result."
           fi
 
       - name: Transfer the formatting patch to the isolated writer

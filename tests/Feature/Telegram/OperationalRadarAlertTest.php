@@ -48,6 +48,9 @@ it('queues the same safe error ID that was logged and suppresses only duplicate 
     Bus::assertDispatchedTimes(DispatchOperationalAlert::class, 2);
     $jobs = Bus::dispatched(DispatchOperationalAlert::class);
     $job = $jobs->first();
+    // Even a sync default must dispatch an operational alert asynchronously.
+
+
     expect($job->connection)->toBe('database')
         ->and($job->context['error_id'])->toMatch('/^ERR-[A-F0-9]{16}$/D')
         ->and($job->context)->not->toHaveKey('telegram_id')
