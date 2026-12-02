@@ -434,6 +434,22 @@ it('pages matching names and protects missing state, group chats and revoked res
                 && ! str_contains(rslRichHtml($request), 'مشتری آزمایشی 8');
         }, index: 1);
 
+    $secondPage = $labels->search($buyer->id, 'مشتری', 6, $cursor);
+    $order = $secondPage['items'][0]['orderId'];
+    foreach (['rich', 'simple'] as $mode) {
+        $bot->hearCallbackQueryData("sales:subs:search:detail:{$order}:{$cursor}:{$mode}")->reply()
+            ->assertRaw(static function (Request $request) use ($order, $cursor, $mode): bool {
+                $data = FakeNutgram::getActualData($request);
+                $keyboard = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+                return str_contains($keyboard, "sales:subs:search:page:{$cursor}")
+                    && str_contains($keyboard, "sales:subs:search:detail:{$order}:{$cursor}:{$mode}")
+                    && ! str_contains($keyboard, 'sales:subs:list:0');
+            }, index: 2);
+    }
+    $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
+        ->assertRaw(static fn (Request $request): bool => str_contains(rslRichHtml($request), 'مشتری آزمایشی 2'), index: 1);
+
     $bot->hearCallbackQueryData('sales:home')->reply();
     expect(Cache::has($key))->toBeFalse();
     $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
@@ -444,7 +460,7 @@ it('pages matching names and protects missing state, group chats and revoked res
     expect(Cache::has($key))->toBeFalse();
     $bot->setCommonChat(Chat::make(-977906, ChatType::GROUP));
     $bot->hearCallbackQueryData('sales:subs:search:start')->reply()->assertNoReply();
-    Http::assertNothingSent();
+    Http::assertNotSent(static fn (\Illuminate\Http\Client\Request $request): bool => $request->method() !== 'GET');
 });
 
 it('preserves old reseller phone records while searching only customer names', function (): void {
