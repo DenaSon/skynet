@@ -97,6 +97,9 @@ final class CriticalOperationLog
         'node_address_unverified' => 'آدرس جدید نود تأیید نشد',
         'dns_record_unverified' => 'تغییر رکورد DNS تأیید نشد',
         'install_failed' => 'نصب روی سرور ناموفق اعلام شد',
+        'coordination_targets_changed' => 'رکورد یا وابستگی هدف تغییر کرده است',
+        'resource_busy' => 'عملیات دیگری روی مقصد در حال اجرا است',
+        'cloud_ipv4_unverified' => 'آی‌پی جدید سرور هنوز تأیید نشده است',
         'trial_owner_unverified' => 'مالکیت حساب تأیید نشد',
         'trial_binding_unverified' => 'ارتباط تست با اشتراک تأیید نشد',
         'trial_provider_unverified' => 'مشخصات تست در ارائه‌دهنده تأیید نشد',
@@ -202,11 +205,9 @@ final class CriticalOperationLog
 
         $context = ['stage' => $stage, 'reason_code' => self::reason($exception)];
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
-            if ($cause instanceof RequestException) {
-                $status = $cause->response->status();
-                if ($status >= 400 && $status <= 599) {
-                    $context['http_status'] = $status;
-                }
+            $status = self::providerHttpStatus($cause);
+            if ($status !== null) {
+                $context['http_status'] = $status;
                 break;
             }
         }
@@ -235,6 +236,25 @@ final class CriticalOperationLog
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
         }
+    }
+
+    /** Return a verified HTTP status from existing provider transport exceptions only. */
+    public static function providerHttpStatus(Throwable $exception): ?int
+    {
+        $status = null;
+        if ($exception instanceof RequestException) {
+            $status = $exception->response->status();
+        } elseif ($exception instanceof RuntimeException && (
+            in_array($exception->getMessage(), [
+                'Cloudflare request failed or returned an invalid response.',
+                'Arianet Cloud rate limit reached.',
+            ], true)
+            || preg_match('/\AArianet Cloud request failed \(HTTP [45][0-9]{2}\)\.\z/D', $exception->getMessage()) === 1
+        )) {
+            $status = $exception->getCode();
+        }
+
+        return is_int($status) && $status >= 400 && $status <= 599 ? $status : null;
     }
 
     /** Provider resource identifiers only; never pass confirmation or installation tokens. */
@@ -266,15 +286,25 @@ final class CriticalOperationLog
                 return $cause->getMessage() === 'Arianet Cloud write outcome is unknown (connection failure).'
                     ? 'provider_connection' : 'provider_outcome_uncertain';
             }
-            if ($cause instanceof ConnectionException) {
+            if ($cause instanceof ConnectionException || $cause->getMessage() === 'Arianet Cloud connection failed.') {
                 return 'provider_connection';
             }
-            if ($cause instanceof RequestException) {
+            $status = self::providerHttpStatus($cause);
+            if ($status !== null) {
                 return match (true) {
-                    $cause->response->status() === 429 => 'provider_rate_limit',
-                    $cause->response->serverError() => 'provider_unavailable',
+                    $status === 429 => 'provider_rate_limit',
+                    $status >= 500 => 'provider_unavailable',
                     default => 'provider_rejected',
                 };
+            }
+            if ($cause instanceof LockTimeoutException) {
+                return 'resource_busy';
+            }
+            if ($cause instanceof ValidationException && in_array('Node changed since replacement preview.', $cause->errors()['node'] ?? [], true)) {
+                return 'node_endpoint_changed';
+            }
+            if ($cause instanceof ValidationException && in_array('The new IP is already assigned to another Node.', $cause->errors()['node'] ?? [], true)) {
+                return 'coordination_targets_changed';
             }
             if ($cause instanceof QueryException) {
                 return 'database_failure';
@@ -294,8 +324,10 @@ final class CriticalOperationLog
                 'Cloud DNS/Node coordination writes are disabled.' => 'coordination_write_gate_disabled',
                 'IPv4 coordination is unavailable or already registered.' => 'coordination_checkpoint_unavailable',
                 'Cloud IPv4 or operation status changed.' => 'cloud_ipv4_or_status_changed',
+                'New IPv4 is not independently verified.' => 'cloud_ipv4_unverified',
+                'Selected Node or DNS ownership requires review.', 'Selected Node or DNS targets changed; refresh the preview.', 'A selected DNS record changed after preview.', 'DNS record changed since preview.', 'The hostname has multiple DNS records; manual review required.' => 'coordination_targets_changed',
                 'Selected Node management endpoint changed.', 'Selected Node management endpoint changed before update.' => 'node_endpoint_changed',
-                'Node address update has not been verified.' => 'node_address_unverified',
+                'Node address update has not been verified.', 'Node address update identity could not be verified.', 'Node address update changed protected configuration.' => 'node_address_unverified',
                 'DNS update has not been verified.', 'DNS update outcome could not be verified.', 'Cloudflare DNS creation could not be verified.' => 'dns_record_unverified',
                 'Provider outcome requires GET reconciliation; do not repeat.', 'Remote SSH operation failed or outcome uncertain.' => 'provider_outcome_uncertain',
                 'Cloud action reported failure.' => 'provider_action_failed',

@@ -209,11 +209,11 @@ final class ArianetCloudReadClient
         }
 
         if ($response->status() === 429) {
-            throw new RuntimeException('Arianet Cloud rate limit reached.');
+            throw new RuntimeException('Arianet Cloud rate limit reached.', 429);
         }
 
         if ($response->redirect() || ! $response->successful()) {
-            throw new RuntimeException('Arianet Cloud request failed (HTTP '.$response->status().').');
+            throw new RuntimeException('Arianet Cloud request failed (HTTP '.$response->status().').', $response->status());
         }
 
         if (strlen($response->body()) > self::MAX_RESPONSE_BYTES) {

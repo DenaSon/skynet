@@ -545,15 +545,20 @@ final readonly class ChangeAdminArianetIpv4
             }
         }
 
-        DB::table(self::TABLE)->where('id', $active->id)
+        $query = DB::table(self::TABLE)->where('id', $active->id)
             ->where('status', 'awaiting_coordination')
-            ->where('active_server_id', $serverId)
-            ->where('coordination_state', $active->coordination_state)
-            ->update([
-                'status' => 'superseded',
-                'active_server_id' => null,
-                'updated_at' => now(),
-            ]);
+            ->where('active_server_id', $serverId);
+        if ($active->coordination_state !== null && DB::connection()->getDriverName() === 'mysql') {
+            $query->whereRaw('coordination_state = CAST(? AS JSON)', [$active->coordination_state]);
+        } else {
+            $query->where('coordination_state', $active->coordination_state);
+        }
+
+        $query->update([
+            'status' => 'superseded',
+            'active_server_id' => null,
+            'updated_at' => now(),
+        ]);
     }
 
     /** @param array<string,mixed> $node

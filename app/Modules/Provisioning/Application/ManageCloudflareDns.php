@@ -337,10 +337,14 @@ final readonly class ManageCloudflareDns
                 }
                 try {
                     $this->api->patchA($zoneId, $recordId, $ip, $proxied);
-                    $updated = $this->one($actorId, $zoneId, $zone, $recordId);
+                    // The zone was verified under this same hostname mutex before PATCH.
+                    $updated = $this->safeRecord($zone, $this->api->record($zoneId, $recordId));
                     if ($updated['name'] !== $current['name'] || $updated['type'] !== 'A'
                         || $updated['content'] !== $ip || $updated['proxied'] !== $proxied) {
                         throw new RuntimeException('DNS update outcome could not be verified.');
+                    }
+                    if ($requireUniqueHostname) {
+                        $this->assertUniqueARecord($zoneId, $updated);
                     }
                 } catch (Throwable $exception) {
                     // Replacement and coordinated IPv4 flows own their higher-level diagnostic.

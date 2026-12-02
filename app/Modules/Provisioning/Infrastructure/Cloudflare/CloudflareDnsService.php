@@ -147,7 +147,8 @@ final readonly class CloudflareDnsService
 
         $body = $response->json();
         if (! $response->successful() || ! is_array($body) || ($body['success'] ?? null) !== true) {
-            throw new RuntimeException('Cloudflare request failed or returned an invalid response.');
+            // Preserve only the HTTP status, never the upstream body or request credentials.
+            throw new RuntimeException('Cloudflare request failed or returned an invalid response.', $response->status());
         }
 
         return $body;
