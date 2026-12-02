@@ -141,11 +141,15 @@ final readonly class WalletTopupUi
         app(SalesCheckoutUi::class)->clearWalletDraft($userId);
         Cache::forget(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$userId));
         Cache::forget(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$userId));
+        $state = Cache::get($this->key($userId));
+        $sourceOrderId = is_array($state) && (($state['step'] ?? null) === 'resume'
+            || (string) ($state['topup_id'] ?? '') === $topupId)
+            ? $this->sourceOrderId($state) : null;
         $toman = intdiv((int) $pending->amount_rials, 10);
         Cache::put($this->key($userId), [
             'step' => 'payment', 'topup_id' => (int) $pending->id, 'amount_toman' => $toman,
-        ], now()->addMinutes(10));
-        $this->showPayment($bot, (int) $pending->id, $toman);
+        ] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
+        $this->showPayment($bot, (int) $pending->id, $toman, $sourceOrderId);
     }
 
     private function pendingTopup(int $userId, ?int $topupId = null): ?object
@@ -173,12 +177,15 @@ final readonly class WalletTopupUi
 
             return;
         }
-        Cache::put($this->key($userId), ['step' => 'amount'], now()->addMinutes(10));
+        $sourceOrderId = $this->sourceOrderId($state);
+        Cache::put($this->key($userId), ['step' => 'amount'] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ انتخاب مبلغ', callback_data: $sourceOrderId === null ? 'sales:wallet:topup' : 'sales:wallet:topup:shortfall:'.$sourceOrderId))
+            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
+        $this->addOrderBack($keyboard, $sourceOrderId);
         $this->render($bot,
             "<b>✏️ مبلغ دلخواه</b>\n\nمبلغ شارژ را به تومان بفرستید.\nمثلاً: <code>500000</code>\n\nحداقل ۱۰ هزار و حداکثر ۱۰ میلیون تومان.",
-            InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('◀️ انتخاب مبلغ', callback_data: 'sales:wallet:topup'))
-                ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel')),
+            $keyboard,
         );
     }
 
@@ -240,7 +247,7 @@ final readonly class WalletTopupUi
         }
         Cache::put($this->key($userId), [
             'step' => 'photo', 'topup_id' => (int) $topupId, 'amount_toman' => (int) $state['amount_toman'],
-        ], now()->addMinutes(10));
+        ] + $this->orderContext($this->sourceOrderId($state)), now()->addMinutes(10));
         $keyboard = InlineKeyboardMarkup::make();
         $card = app(ManualPaymentUi::class)->cardNumber();
         if ($card !== null) {
@@ -250,6 +257,7 @@ final readonly class WalletTopupUi
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به پرداخت', callback_data: 'sales:wallet:topup:back:'.$topupId))
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
+        $this->addOrderBack($keyboard, $this->sourceOrderId($state));
         $this->render($bot,
             "<b>📷 ارسال رسید شارژ #{$topupId}</b>\n\nمبلغ: <b>".TelegramUi::toman((int) $pending->amount_rials)." تومان</b>\n\nلطفاً یک عکس معمولی از رسید واریز را همین‌جا بفرستید.\n<blockquote>رسید برای بررسی مدیر ارسال می‌شود؛ تا زمان تأیید، اعتبار تغییری نمی‌کند.</blockquote>",
             $keyboard,
@@ -337,13 +345,15 @@ final readonly class WalletTopupUi
 
             return;
         }
+        $state = Cache::get($this->key($userId));
+        $sourceOrderId = is_array($state) ? $this->sourceOrderId($state) : null;
         Cache::put($this->key($userId), [
             'step' => 'payment', 'topup_id' => $id, 'amount_toman' => $toman,
-        ], now()->addMinutes(10));
-        $this->showPayment($bot, $id, $toman);
+        ] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
+        $this->showPayment($bot, $id, $toman, $sourceOrderId);
     }
 
-    private function showPayment(Nutgram $bot, int $id, int $toman): void
+    private function showPayment(Nutgram $bot, int $id, int $toman, ?int $sourceOrderId = null): void
     {
         $card = app(ManualPaymentUi::class)->cardNumber();
         if ($card === null) {
@@ -360,10 +370,12 @@ final readonly class WalletTopupUi
         }
         $message .= "\n\nپس از واریز، دکمه <b>ارسال رسید شارژ</b> را بزنید."
             ."\n<blockquote>حداکثر مبلغ هر واریز ۱۰ میلیون تومان است؛ ارسال رسید به‌معنای تأیید پرداخت نیست.</blockquote>";
-        $this->render($bot, $message, InlineKeyboardMarkup::make()
+        $keyboard = InlineKeyboardMarkup::make()
             ->addRow(TelegramUi::copy($card, '📋 کپی شماره کارت'), TelegramUi::copy((string) $toman, '📋 کپی مبلغ'))
             ->addRow(InlineKeyboardButton::make('📷 ارسال رسید شارژ', callback_data: 'sales:wallet:topup:receipt:'.$id, style: ButtonStyle::SUCCESS))
-            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel')));
+            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
+        $this->addOrderBack($keyboard, $sourceOrderId);
+        $this->render($bot, $message, $keyboard);
     }
 
     /** Only consume the photo if this authenticated Sales user awaits a top-up receipt. */
@@ -416,7 +428,7 @@ final readonly class WalletTopupUi
         }
 
         Cache::forget($this->key($userId));
-        $this->notice($bot, "<b>🕘 رسید شارژ #{$state['topup_id']} ثبت شد</b>\n\nوضعیت: <b>در انتظار بررسی</b>\nاعتبار پس از تأیید واریز توسط مدیر اضافه می‌شود. تا آن زمان موجودی تغییری نمی‌کند.");
+        $this->notice($bot, "<b>🕘 رسید شارژ #{$state['topup_id']} ثبت شد</b>\n\nوضعیت: <b>در انتظار بررسی</b>\nاعتبار پس از تأیید واریز توسط مدیر اضافه می‌شود. تا آن زمان موجودی تغییری نمی‌کند.", $this->sourceOrderId($state));
 
         return true;
     }
@@ -474,6 +486,20 @@ final readonly class WalletTopupUi
         return TelegramBotContext::current()->cacheKey('telegram:wallet:topup:'.$userId);
     }
 
+    /** @param array<string, mixed> $state */
+    private function sourceOrderId(array $state): ?int
+    {
+        $id = $state['source_order_id'] ?? null;
+
+        return is_int($id) && $id > 0 ? $id : null;
+    }
+
+    /** @return array<string, int> */
+    private function orderContext(?int $sourceOrderId): array
+    {
+        return $sourceOrderId === null ? [] : ['source_order_id' => $sourceOrderId];
+    }
+
     private function addOrderBack(InlineKeyboardMarkup $keyboard, ?int $sourceOrderId): void
     {
         if ($sourceOrderId !== null) {
@@ -481,11 +507,13 @@ final readonly class WalletTopupUi
         }
     }
 
-    private function notice(Nutgram $bot, string $message): void
+    private function notice(Nutgram $bot, string $message, ?int $sourceOrderId = null): void
     {
-        $this->render($bot, $message, InlineKeyboardMarkup::make()
+        $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('◀️ اعتبار من', callback_data: 'sales:wallet:topup:cancel'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home')));
+            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $this->addOrderBack($keyboard, $sourceOrderId);
+        $this->render($bot, $message, $keyboard);
     }
 
     private function render(Nutgram $bot, string $message, InlineKeyboardMarkup $keyboard): void
