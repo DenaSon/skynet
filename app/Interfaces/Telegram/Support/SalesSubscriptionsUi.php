@@ -575,14 +575,12 @@ final readonly class SalesSubscriptionsUi
                 ? ' پرداخت بعد از تأیید شما آغاز می‌شود؛ اعتبار همان سرویس افزایش خواهد یافت.</blockquote>'
                 : ' پرداخت تمدید هنوز فعال نیست و هیچ مبلغی دریافت نشده است.</blockquote>');
 
-        $buttons = $this->renewalButtons($sourceId, $cursor);
+        $buttons = $this->renewalButtons($sourceId, $cursor, retry: false);
         if (config('sales.renewal_enabled', false) === true) {
             $buttons = InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('✅ ادامه و انتخاب پرداخت',
                     callback_data: 'sales:subs:renew:checkout:'.$sourceId.':'.$cursor,
                     style: ButtonStyle::SUCCESS))
-                ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره',
-                    callback_data: 'sales:subs:renew:'.$sourceId.':'.$cursor))
                 ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس',
                     callback_data: 'sales:subs:view:'.$sourceId.':'.$cursor))
                 ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
@@ -649,12 +647,15 @@ final readonly class SalesSubscriptionsUi
         app(SalesCheckoutUi::class)->viewOrder($bot, (string) $order->id);
     }
 
-    private function renewalButtons(int $sourceId, string $cursor): InlineKeyboardMarkup
+    private function renewalButtons(int $sourceId, string $cursor, bool $retry = true): InlineKeyboardMarkup
     {
-        return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره',
-                callback_data: 'sales:subs:renew:'.$sourceId.':'.$cursor))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس',
+        $keyboard = InlineKeyboardMarkup::make();
+        if ($retry) {
+            $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره',
+                callback_data: 'sales:subs:renew:'.$sourceId.':'.$cursor));
+        }
+
+        return $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس',
                 callback_data: 'sales:subs:view:'.$sourceId.':'.$cursor))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
