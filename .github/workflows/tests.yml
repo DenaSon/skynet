@@ -57,8 +57,14 @@ jobs:
             exit 0
           fi
 
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
-            --jq '.[].filename' > "${RUNNER_TEMP}/pr_changed_files.txt"
+          # Include both sides of renames; an unknown source path must not bypass smoke.
+          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "${RUNNER_TEMP}/pr_changed_files.txt"; then
+            echo "mysql=true" >> "${GITHUB_OUTPUT}"
+            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
+            echo "PR files unavailable; require full MySQL/Redis smoke."
+            exit 0
+          fi
 
           mysql=false
           docs_only=true
@@ -77,7 +83,23 @@ jobs:
             esac
 
             case "${path}" in
-              docs/*|README.md|AGENTS.md|app/Interfaces/Telegram/Support/SalesSupportUi.php|app/Interfaces/Telegram/Support/TelegramUi.php|app/Interfaces/Telegram/Support/SalesNativeMenu.php|app/Interfaces/Telegram/Support/ReplyMenuLabels.php)
+              # Audited presentation/dispatch paths and exact non-smoke regression tests.
+              # Do not exempt whole UI, test, or Application directories.
+              docs/*|\
+              README.md|\
+              AGENTS.md|\
+              app/Interfaces/Telegram/Support/SalesSupportUi.php|\
+              app/Interfaces/Telegram/Support/TelegramUi.php|\
+              app/Interfaces/Telegram/Support/SalesNativeMenu.php|\
+              app/Interfaces/Telegram/Support/ReplyMenuLabels.php|\
+              app/Interfaces/Telegram/routes/admin.php|\
+              app/Interfaces/Telegram/routes/sales.php|\
+              app/Interfaces/Telegram/routes/shared.php|\
+              app/Interfaces/Telegram/routes/legacy_sales.php|\
+              resources/css/app.css|\
+              resources/css/crm.css|\
+              tests/Feature/Telegram/TelegramRouterIsolationTest.php|\
+              tests/Feature/Provisioning/AdminNodeReplacementNw05Test.php)
                 ;;
               *)
                 mysql=true
