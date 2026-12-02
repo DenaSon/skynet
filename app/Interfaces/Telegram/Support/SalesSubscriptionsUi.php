@@ -245,6 +245,7 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
+        $this->clearCustomerLabelDraft($actor->userId);
         $resellerId = in_array('reseller', $actor->roles, true) ? $actor->userId : null;
         $isOrdinaryMember = $resellerId === null && in_array('member', $actor->roles, true);
         $customerLabel = $resellerId === null ? null : $this->customerLabels->get($resellerId, $orderId);
@@ -472,7 +473,7 @@ final readonly class SalesSubscriptionsUi
         try {
             $quote = app(QuoteSimilarResellerService::class)->handle($viewer, (int) $id);
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'این ترکیب دیگر قابل خرید نیست. از بخش خرید، پلن دیگری انتخاب کنید.', $this->labelBackButtons((int) $id, $cursor));
+            $this->notice($bot, 'این ترکیب دیگر قابل خرید نیست. از بخش خرید، پلن دیگری انتخاب کنید.', $this->backButtons($cursor));
 
             return;
         }
@@ -502,7 +503,7 @@ final readonly class SalesSubscriptionsUi
         try {
             app(QuoteSimilarResellerService::class)->handle($viewer, (int) $id);
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'این ترکیب دیگر قابل خرید نیست. از بخش خرید، پلن دیگری انتخاب کنید.', $this->labelBackButtons((int) $id, $cursor));
+            $this->notice($bot, 'این ترکیب دیگر قابل خرید نیست. از بخش خرید، پلن دیگری انتخاب کنید.', $this->backButtons($cursor));
 
             return;
         }
@@ -675,11 +676,11 @@ final readonly class SalesSubscriptionsUi
                 throw new \RuntimeException('Invalid connection URL length.');
             }
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'لینک این اشتراک برای حساب شما در دسترس نیست.', $this->labelBackButtons((int) $id, $cursor));
+            $this->notice($bot, 'لینک این اشتراک برای حساب شما در دسترس نیست.', $this->backButtons($cursor));
 
             return;
         } catch (Throwable) {
-            $this->notice($bot, 'لینک اتصال فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.', $this->labelBackButtons((int) $id, $cursor));
+            $this->notice($bot, 'لینک اتصال فعلاً در دسترس نیست. کمی بعد دوباره تلاش کنید.', $this->backButtons($cursor));
 
             return;
         }
@@ -707,7 +708,7 @@ final readonly class SalesSubscriptionsUi
 
         if (! $this->pages->configured()) {
             $this->notice($bot, 'صفحه اشتراک هنوز آماده نیست. از نمایش کد اتصال استفاده کنید.',
-                $this->labelBackButtons((int) $id, $cursor));
+                $this->backButtons($cursor));
 
             return;
         }
@@ -720,12 +721,12 @@ final readonly class SalesSubscriptionsUi
                 throw new \RuntimeException('Subscription Page host mismatch.');
             }
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'صفحه این اشتراک برای حساب شما در دسترس نیست.', $this->labelBackButtons((int) $id, $cursor));
+            $this->notice($bot, 'صفحه این اشتراک برای حساب شما در دسترس نیست.', $this->backButtons($cursor));
 
             return;
         } catch (Throwable) {
             $this->notice($bot, 'صفحه اشتراک فعلاً در دسترس نیست. برای اتصال از لینک اختصاصی استفاده کنید.',
-                $this->labelBackButtons((int) $id, $cursor));
+                $this->backButtons($cursor));
 
             return;
         }
@@ -982,6 +983,7 @@ final readonly class SalesSubscriptionsUi
         $html = '<h4>🔎 نتایج جستجوی مشتری</h4><p>عبارت: <b>'
             .TelegramUi::escape($state['term']).'</b></p>';
         $keyboard = InlineKeyboardMarkup::make();
+        $plainKeyboard = InlineKeyboardMarkup::make();
         if ($items === []) {
             $lines[] = 'سرویسی با این نام در سرویس‌های شما پیدا نشد.';
         } else {
@@ -998,23 +1000,27 @@ final readonly class SalesSubscriptionsUi
                     .'<br>'.TelegramUi::escape($this->clean($summary->productName))
                     .' · '.($summary->trafficGb === null ? 'نامحدود' : $summary->trafficGb.' گیگ')
                     .'<br>وضعیت ثبت‌شده: '.TelegramUi::escape($this->status($summary->status)).'</p>';
+                $callback = 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':';
                 $keyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                    callback_data: 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':'.($rich ? 'rich' : 'simple')));
+                    callback_data: $callback.($rich ? 'rich' : 'simple')));
+                $plainKeyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
+                    callback_data: $callback.'simple'));
             }
 
-            if ($page['nextBeforeOrderId'] !== null) {
-                $keyboard->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
-                    callback_data: 'sales:subs:search:page:'.$page['nextBeforeOrderId']));
-            }
         }
 
-        $keyboard->addRow(InlineKeyboardButton::make('🔎 جستجوی جدید', callback_data: 'sales:subs:search:start'))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:search:cancel'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        foreach ([$keyboard, $plainKeyboard] as $buttons) {
+            if ($page['nextBeforeOrderId'] !== null) {
+                $buttons->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
+                    callback_data: 'sales:subs:search:page:'.$page['nextBeforeOrderId']));
+            }
+            $buttons->addRow(InlineKeyboardButton::make('🔎 جستجوی جدید', callback_data: 'sales:subs:search:start'))
+                ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:search:cancel'))
+                ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        }
 
         $text = trim(implode("\n", $lines));
         if ($rich && $items !== []) {
-            $plainKeyboard = clone $keyboard;
             $html .= '<p>برای بررسی وضعیت لحظه‌ای یا ویرایش نام، «جزئیات» همان سرویس را انتخاب کنید.</p>';
             try {
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $html, is_rtl: true), $keyboard);
@@ -1486,7 +1492,7 @@ final readonly class SalesSubscriptionsUi
     private function backButtons(string $cursor): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'sales:subs:list:'.$cursor))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $this->listCallback($cursor)))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 
