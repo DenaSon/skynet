@@ -208,6 +208,10 @@ final readonly class SalesSubscriptionsUi
         }
 
         TelegramUi::answerCallback($bot);
+        if ($searchCursor === null && str_starts_with($cursor, 's')) {
+            $searchCursor = substr($cursor, 1);
+            $cursor = '0';
+        }
         $orderId = $this->id($id);
         if ($orderId === null || $this->id($cursor, true) === null || ($searchCursor !== null && $this->id($searchCursor, true) === null)) {
             $this->notice($bot, 'اشتراک انتخاب‌شده معتبر نیست.', $this->homeButtons(), false);
@@ -215,7 +219,8 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        $back = $searchCursor === null ? 'sales:subs:list:'.$cursor : 'sales:subs:search:page:'.$searchCursor;
+        $cursor = $searchCursor === null ? $cursor : 's'.$searchCursor;
+        $back = $this->listCallback($cursor);
         $backKeyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
@@ -240,6 +245,7 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
+        $this->clearCustomerLabelDraft($actor->userId);
         $resellerId = in_array('reseller', $actor->roles, true) ? $actor->userId : null;
         $isOrdinaryMember = $resellerId === null && in_array('member', $actor->roles, true);
         $customerLabel = $resellerId === null ? null : $this->customerLabels->get($resellerId, $orderId);
@@ -391,12 +397,11 @@ final readonly class SalesSubscriptionsUi
             if ($reminder !== null && mb_strlen($reminder) <= 256) {
                 $keyboard->addRow(TelegramUi::copy($reminder, '📋 کپی یادآوری تمدید'));
             }
-            $keyboard->addRow(InlineKeyboardButton::make('خرید مشابه برای مشتری جدید',
-                callback_data: 'sales:subs:similar:'.$orderId.':'.$cursor));
             $keyboard->addRow(InlineKeyboardButton::make(
                 '✏️ ویرایش نام مشتری',
                 callback_data: 'sales:subs:label:edit:'.$orderId.':'.$cursor,
-            ));
+            ), InlineKeyboardButton::make('🛒 خرید مشابه',
+                callback_data: 'sales:subs:similar:'.$orderId.':'.$cursor));
         }
 
         // Both layouts retain exactly the same authorized service actions.
@@ -408,10 +413,10 @@ final readonly class SalesSubscriptionsUi
             ? 'sales:subs:view:'.$orderId.':'.$cursor
             : 'sales:subs:search:detail:'.$orderId.':'.$searchCursor.':rich';
         $simpleKeyboard = clone $keyboard;
-        $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'))
-            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
+            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
+                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         if (! $rich) {
             $this->render($bot, implode("\n", $lines), $simpleKeyboard, false);
@@ -419,10 +424,10 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'))
-            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
+            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
+                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         $heading = $resellerId !== null
             ? '👤 '.($customerLabel === null
@@ -462,7 +467,7 @@ final readonly class SalesSubscriptionsUi
     public function similar(Nutgram $bot, string $id, string $cursor): void
     {
         $viewer = $this->viewer($bot);
-        if ($viewer === null || $this->resellerId($bot) === null || $this->id($id) === null || $this->id($cursor, true) === null) {
+        if ($viewer === null || $this->resellerId($bot) === null || $this->id($id) === null || ! $this->validServiceCursor($cursor)) {
             return;
         }
         try {
@@ -492,7 +497,7 @@ final readonly class SalesSubscriptionsUi
     public function purchaseSimilar(Nutgram $bot, string $id, string $cursor): void
     {
         $viewer = $this->viewer($bot);
-        if ($viewer === null || $this->resellerId($bot) === null || $this->id($id) === null || $this->id($cursor, true) === null) {
+        if ($viewer === null || $this->resellerId($bot) === null || $this->id($id) === null || ! $this->validServiceCursor($cursor)) {
             return;
         }
         try {
@@ -514,7 +519,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         $sourceId = $this->id($id);
-        if ($sourceId === null || $this->id($cursor, true) === null) {
+        if ($sourceId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'این سرویس برای تمدید در دسترس نیست.', $this->homeButtons());
 
             return;
@@ -616,7 +621,7 @@ final readonly class SalesSubscriptionsUi
             return;
         }
         $sourceId = $this->id($id);
-        if ($sourceId === null || $this->id($cursor, true) === null) {
+        if ($sourceId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'این سرویس برای تمدید در دسترس نیست.', $this->homeButtons());
 
             return;
@@ -657,7 +662,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         $orderId = $this->id($id);
-        if ($orderId === null || $this->id($cursor, true) === null) {
+        if ($orderId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'درخواست معتبر نیست.', $this->homeButtons());
 
             return;
@@ -695,7 +700,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         $orderId = $this->id($id);
-        if ($orderId === null || $this->id($cursor, true) === null) {
+        if ($orderId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'درخواست معتبر نیست.', $this->homeButtons());
 
             return;
@@ -871,7 +876,7 @@ final readonly class SalesSubscriptionsUi
         Cache::put($this->searchKey($buyerId), ['mode' => 'input'], now()->addMinutes(10));
 
         $this->render($bot, '<b>🔎 جستجوی مشتری</b>'
-            ."\n\nنام کاربری مشتری یا بخشی از آن را ارسال کنید."
+            ."\n\nنام مشتری یا بخشی از آن را ارسال کنید."
             ."\nفقط اطلاعات مشتریان سرویس‌های شما جستجو می‌شوند."
             ."\n\n<blockquote>فرم تا ۱۰ دقیقه اعتبار دارد.</blockquote>",
             InlineKeyboardMarkup::make()
@@ -978,8 +983,9 @@ final readonly class SalesSubscriptionsUi
         $html = '<h4>🔎 نتایج جستجوی مشتری</h4><p>عبارت: <b>'
             .TelegramUi::escape($state['term']).'</b></p>';
         $keyboard = InlineKeyboardMarkup::make();
+        $plainKeyboard = InlineKeyboardMarkup::make();
         if ($items === []) {
-            $lines[] = 'سرویسی با این نام کاربری در سرویس‌های شما پیدا نشد.';
+            $lines[] = 'سرویسی با این نام در سرویس‌های شما پیدا نشد.';
         } else {
             foreach ($items as $index => $item) {
                 $position = $index + 1;
@@ -994,23 +1000,27 @@ final readonly class SalesSubscriptionsUi
                     .'<br>'.TelegramUi::escape($this->clean($summary->productName))
                     .' · '.($summary->trafficGb === null ? 'نامحدود' : $summary->trafficGb.' گیگ')
                     .'<br>وضعیت ثبت‌شده: '.TelegramUi::escape($this->status($summary->status)).'</p>';
+                $callback = 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':';
                 $keyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                    callback_data: 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':'.($rich ? 'rich' : 'simple')));
+                    callback_data: $callback.($rich ? 'rich' : 'simple')));
+                $plainKeyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
+                    callback_data: $callback.'simple'));
             }
 
-            if ($page['nextBeforeOrderId'] !== null) {
-                $keyboard->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
-                    callback_data: 'sales:subs:search:page:'.$page['nextBeforeOrderId']));
-            }
         }
 
-        $keyboard->addRow(InlineKeyboardButton::make('🔎 جستجوی جدید', callback_data: 'sales:subs:search:start'))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:search:cancel'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        foreach ([$keyboard, $plainKeyboard] as $buttons) {
+            if ($page['nextBeforeOrderId'] !== null) {
+                $buttons->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
+                    callback_data: 'sales:subs:search:page:'.$page['nextBeforeOrderId']));
+            }
+            $buttons->addRow(InlineKeyboardButton::make('🔎 جستجوی جدید', callback_data: 'sales:subs:search:start'))
+                ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:search:cancel'))
+                ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        }
 
         $text = trim(implode("\n", $lines));
         if ($rich && $items !== []) {
-            $plainKeyboard = clone $keyboard;
             $html .= '<p>برای بررسی وضعیت لحظه‌ای یا ویرایش نام، «جزئیات» همان سرویس را انتخاب کنید.</p>';
             try {
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $html, is_rtl: true), $keyboard);
@@ -1218,7 +1228,7 @@ final readonly class SalesSubscriptionsUi
 
         $buyerId = $this->resellerId($bot);
         $orderId = $this->id($id);
-        if ($buyerId === null || $orderId === null || $this->id($cursor, true) === null) {
+        if ($buyerId === null || $orderId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'این سرویس برای ثبت نام مشتری در دسترس نیست.', $this->homeButtons());
 
             return;
@@ -1233,7 +1243,10 @@ final readonly class SalesSubscriptionsUi
         }
 
         // This form takes precedence over other pending Sales text forms.
-        $this->clearCustomerSearch($buyerId);
+        $search = Cache::get($this->searchKey($buyerId));
+        if (! str_starts_with($cursor, 's') || ! is_array($search) || ($search['mode'] ?? null) !== 'results') {
+            $this->clearCustomerSearch($buyerId);
+        }
         $this->clearCustomerPhoneDraft($buyerId);
         app(PendingBuilderSelection::class)->forget($buyerId);
         app(SalesPanelRequestUi::class)->clear($buyerId);
@@ -1304,7 +1317,7 @@ final readonly class SalesSubscriptionsUi
 
         $buyerId = $this->resellerId($bot);
         $orderId = $this->id($id);
-        if ($buyerId === null || $orderId === null || $this->id($cursor, true) === null) {
+        if ($buyerId === null || $orderId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'درخواست معتبر نیست.', $this->homeButtons());
 
             return;
@@ -1336,7 +1349,7 @@ final readonly class SalesSubscriptionsUi
 
         $buyerId = $this->resellerId($bot);
         $orderId = $this->id($id);
-        if ($buyerId === null || $orderId === null || $this->id($cursor, true) === null) {
+        if ($buyerId === null || $orderId === null || ! $this->validServiceCursor($cursor)) {
             $this->notice($bot, 'درخواست معتبر نیست.', $this->homeButtons());
 
             return;
@@ -1359,10 +1372,16 @@ final readonly class SalesSubscriptionsUi
         }
 
         $buyerId = $this->resellerId($bot);
+        $buttons = $this->homeButtons();
         if ($buyerId !== null) {
+            $draft = Cache::get($this->labelKey($buyerId));
             $this->clearCustomerLabelDraft($buyerId);
+            if (is_array($draft) && is_int($draft['order_id'] ?? null) && is_string($draft['cursor'] ?? null)
+                && $this->validServiceCursor($draft['cursor'])) {
+                $buttons = $this->labelBackButtons($draft['order_id'], $draft['cursor']);
+            }
         }
-        $this->notice($bot, 'ثبت نام مشتری لغو شد.', $this->homeButtons());
+        $this->notice($bot, 'ثبت نام مشتری لغو شد.', $buttons);
     }
 
     public function clearCustomerLabelDraft(int $userId): void
@@ -1398,6 +1417,18 @@ final readonly class SalesSubscriptionsUi
         $id = $this->privateUser->id($bot);
 
         return $id === null ? null : SubscriptionViewer::telegram($id);
+    }
+
+    private function validServiceCursor(string $cursor): bool
+    {
+        return $this->id(str_starts_with($cursor, 's') ? substr($cursor, 1) : $cursor, true) !== null;
+    }
+
+    private function listCallback(string $cursor): string
+    {
+        return str_starts_with($cursor, 's')
+            ? 'sales:subs:search:page:'.substr($cursor, 1)
+            : 'sales:subs:list:'.$cursor;
     }
 
     private function id(string $value, bool $allowZero = false): ?int
@@ -1461,7 +1492,7 @@ final readonly class SalesSubscriptionsUi
     private function backButtons(string $cursor): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'sales:subs:list:'.$cursor))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $this->listCallback($cursor)))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 
