@@ -93,7 +93,7 @@ it('keeps a single green copy-card button and bold SQL amount on the reseller re
         $buttons = $keyboard['inline_keyboard'] ?? [];
         $copy = $buttons[0][0] ?? [];
 
-        return str_contains((string) ($payload['text'] ?? ''), 'مبلغ: <b>50,000 تومان</b>')
+        return str_contains((string) ($payload['text'] ?? ''), 'مبلغ: <b>۵۰٬۰۰۰ تومان</b>')
             && ($payload['parse_mode'] ?? null) === 'HTML'
             && count($buttons) === 3
             && ($copy['text'] ?? null) === '📋 کپی شماره کارت'
@@ -326,8 +326,8 @@ it('shows green in-content topup amounts, a single green add-credit action and a
                 : ($data['reply_markup'] ?? []);
             $buttons = $keyboard['inline_keyboard'] ?? [];
 
-            return str_contains($html, '📷 تکمیل شارژ · 750,000 تومان')
-                && str_contains($html, '📷 تکمیل شارژ · 1,000,000 تومان')
+            return str_contains($html, '📷 تکمیل شارژ · ۷۵۰٬۰۰۰ تومان')
+                && str_contains($html, '📷 تکمیل شارژ · ۱٬۰۰۰٬۰۰۰ تومان')
                 && str_contains($html, 'style="success" data="sales:wallet:topup:resume:'.$first.'"')
                 && str_contains($html, 'style="success" data="sales:wallet:topup:resume:'.$second.'"')
                 && str_contains($html, 'در انتظار ارسال رسید')
@@ -350,9 +350,9 @@ it('shows green in-content topup amounts, a single green add-credit action and a
 
             return ! isset($data['rich_message'])
                 && str_contains($text, 'در انتظار ارسال رسید')
-                && str_contains($buttons[0][0]['text'], '1,000,000 تومان')
+                && str_contains($buttons[0][0]['text'], '۱٬۰۰۰٬۰۰۰ تومان')
                 && $buttons[0][0]['callback_data'] === 'sales:wallet:topup:resume:'.$second
-                && str_contains($buttons[1][0]['text'], '750,000 تومان')
+                && str_contains($buttons[1][0]['text'], '۷۵۰٬۰۰۰ تومان')
                 && $buttons[1][0]['callback_data'] === 'sales:wallet:topup:resume:'.$first
                 && $buttons[count($buttons) - 1][0]['callback_data'] === 'sales:wallet:topup'
                 && $buttons[count($buttons) - 1][0]['style'] === 'success';
@@ -367,7 +367,7 @@ it('shows green in-content topup amounts, a single green add-credit action and a
             $html = (string) ($rich['html'] ?? '');
 
             return str_contains($html, '🧾 سوابق شارژ')
-                && str_contains($html, '750,000 تومان · در انتظار بررسی')
+                && str_contains($html, '۷۵۰٬۰۰۰ تومان · در انتظار بررسی')
                 && ! str_contains($html, 'data="sales:wallet:topup:resume:'.$first.'"')
                 && str_contains($html, 'data="sales:wallet:topup:resume:'.$second.'"');
         }, index: 1);

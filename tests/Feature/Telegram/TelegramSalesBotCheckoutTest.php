@@ -211,7 +211,7 @@ it('preserves unlimited traffic as NULL and lets only the owner view managed-pla
             $data = FakeNutgram::getActualData($request);
 
             return ! isset($data['rich_message'])
-                && str_contains((string) ($data['text'] ?? ''), 'سفارش‌های من')
+                && str_contains((string) ($data['text'] ?? ''), 'سوابق خرید')
                 && str_contains((string) ($data['reply_markup'] ?? ''), 'sales:checkout:view:');
         }, index: 1);
     $bot->hearCallbackQueryData('sales:checkout:view:'.$order->id)->reply()->assertCalled('editMessageText');

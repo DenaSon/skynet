@@ -584,7 +584,7 @@ it('makes the Sales report visible only to resellers and provides 7/30 day navig
         ->assertRaw(static function (Request $request): bool {
             $data = FakeNutgram::getActualData($request);
 
-            return str_contains(rslRichHtml($request), 'گزارش فروش')
+            return str_contains(rslRichHtml($request), 'گزارش‌ها')
                 && str_contains(rslRichHtml($request), 'مجموع خرید و تمدید از دناگیت')
                 && str_contains(rslRichHtml($request), '<summary>🛒 جزئیات فروش</summary>')
                 && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:report:7')
@@ -599,7 +599,7 @@ it('makes the Sales report visible only to resellers and provides 7/30 day navig
         $data = FakeNutgram::getActualData($request);
 
         return ! isset($data['rich_message'])
-            && str_contains((string) ($data['text'] ?? ''), 'گزارش‌های من · 7 روز اخیر');
+            && str_contains((string) ($data['text'] ?? ''), 'گزارش‌ها · 7 روز اخیر');
     }, index: 1);
     $buyer->syncRoles(['member']);
     $bot->hearCallbackQueryData('sales:report:simple:30')->reply()->assertRaw(static function (Request $request): bool {
@@ -646,7 +646,8 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[6]}:0"
                 && str_contains($callbacks, "sales:subs:list:{$orders[1]}")
                 && str_contains($callbacks, 'sales:subs:search:start')
-                && str_contains($callbacks, 'menu:plan-catalog')
+                && str_contains($callbacks, 'sales:buy')
+                && ! str_contains($callbacks, 'menu:plan-catalog')
                 && str_contains($callbacks, 'sales:checkout:orders')
                 && ! str_contains($callbacks, "sales:subs:view:{$foreignOrder}:0")
                 && ! str_contains($callbacks, 'sales:subs:link:')

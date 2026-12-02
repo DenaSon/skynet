@@ -744,7 +744,9 @@ final readonly class SalesCheckoutUi
             ."\n\n".($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
                 ? ($walletEligible
                     ? 'اعتبار کافی است. برای خرید، «پرداخت از اعتبار» را انتخاب کنید.'
-                    : 'برای خرید سرویس، اعتبار خود را در بخش «اعتبار من» بررسی کنید.')
+                    : ($balance === null
+                        ? 'پرداخت از اعتبار فعلاً در دسترس نیست. وضعیت را در «اعتبار من» بررسی کنید.'
+                        : 'اعتبار کافی نیست. وضعیت موجودی را در «اعتبار من» بررسی کنید.'))
                 : $this->orderHint($order, $latestReceipt)),
             $keyboard,
         );
