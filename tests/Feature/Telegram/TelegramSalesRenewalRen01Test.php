@@ -246,7 +246,7 @@ it('puts the owner-managed customer username in reseller renewal headings while 
                 && ! str_contains($html, '<h4>🔄 پیش‌نمایش تمدید سرویس #')
                 && ! str_contains($html, 'sensitive-credential')
                 && str_contains($buttons, 'sales:subs:renew:checkout:'.$data['order'].':0')
-                && str_contains($buttons, 'sales:subs:renew:'.$data['order'].':0')
+                && ! str_contains($buttons, 'sales:subs:renew:'.$data['order'].':0')
                 && str_contains($buttons, 'sales:subs:view:'.$data['order'].':0')
                 && str_contains($buttons, 'sales:home');
         }, index: 2);
