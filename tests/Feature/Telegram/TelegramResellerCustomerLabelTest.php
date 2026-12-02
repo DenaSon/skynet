@@ -460,7 +460,7 @@ it('pages matching names and protects missing state, group chats and revoked res
     expect(Cache::has($key))->toBeFalse();
     $bot->setCommonChat(Chat::make(-977906, ChatType::GROUP));
     $bot->hearCallbackQueryData('sales:subs:search:start')->reply()->assertNoReply();
-    Http::assertNotSent(static fn (\Illuminate\Http\Client\Request $request): bool => $request->method() !== 'GET');
+    Http::assertNotSent(static fn (Illuminate\Http\Client\Request $request): bool => $request->method() !== 'GET');
 });
 
 it('preserves old reseller phone records while searching only customer names', function (): void {
@@ -666,7 +666,6 @@ it('renders ordinary member services as Rich while retaining every native detail
         }, index: 1);
     Http::assertNothingSent();
 });
-
 
 it('dispatches specialized Sales callbacks exactly once through the real Nutgram router', function (): void {
     $buyer = rslUser();
