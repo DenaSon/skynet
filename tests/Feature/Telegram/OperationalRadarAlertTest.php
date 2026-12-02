@@ -52,7 +52,7 @@ it('queues the same safe error ID that was logged and suppresses only duplicate 
         ->and($job->context['error_id'])->toMatch('/^ERR-[A-F0-9]{16}$/D')
         ->and($job->context)->not->toHaveKey('telegram_id')
         ->and($job->context['error_id'])->not->toBe($jobs->last()->context['error_id']);
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', $job->context);
+    Log::shouldHaveReceived('error')->with('denagate.operation.ipv4_change', $job->context)->once();
     Log::shouldHaveReceived('error')->times(3);
     Http::assertNothingSent();
 
