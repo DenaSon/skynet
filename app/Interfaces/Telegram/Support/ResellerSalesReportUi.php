@@ -32,13 +32,13 @@ final readonly class ResellerSalesReportUi
         TelegramUi::answerCallback($bot);
         $actor = $this->actors->handle($id);
         if ($actor === null || ! in_array('reseller', $actor->roles, true)) {
-            $this->render($bot, 'گزارش‌ها فقط برای نمایندگان فعال در دسترس است.', $this->keyboard('30'));
+            $this->render($bot, 'گزارش‌ها فقط برای نمایندگان فعال در دسترس است.', $this->keyboard());
 
             return;
         }
 
         if (! in_array($days, ['0', '7', '30'], true)) {
-            $this->render($bot, 'بازه انتخاب‌شده معتبر نیست.', $this->keyboard('30'));
+            $this->render($bot, 'بازه انتخاب‌شده معتبر نیست.', $this->keyboard());
 
             return;
         }
@@ -76,7 +76,7 @@ final readonly class ResellerSalesReportUi
         } catch (Throwable) {
             $text = '<b>📊 گزارش‌ها</b>'."\n\nاطلاعات فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.";
         }
-        $keyboard = $this->keyboard($days);
+        $keyboard = $this->keyboard();
         if ($rich && $html !== null) {
             $plainKeyboard = clone $keyboard;
             try {
@@ -92,7 +92,7 @@ final readonly class ResellerSalesReportUi
         $this->render($bot, $text, $keyboard);
     }
 
-    private function keyboard(string $days): InlineKeyboardMarkup
+    private function keyboard(): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
             ->addRow(
@@ -101,7 +101,6 @@ final readonly class ResellerSalesReportUi
                 InlineKeyboardButton::make('از ابتدا', callback_data: 'sales:report:0'),
             )
             ->addRow(InlineKeyboardButton::make('📡 وضعیت سرویس‌ها', callback_data: 'sales:health:0'))
-            ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'sales:report:'.$days))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 
