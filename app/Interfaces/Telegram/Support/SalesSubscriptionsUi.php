@@ -656,7 +656,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         return $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس',
-                callback_data: 'sales:subs:view:'.$sourceId.':'.$cursor))
+            callback_data: 'sales:subs:view:'.$sourceId.':'.$cursor))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 
