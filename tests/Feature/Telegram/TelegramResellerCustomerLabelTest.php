@@ -181,7 +181,13 @@ it('lets a reseller name their service in Sales Bot and displays escaped labels 
                 && ($keyboard['inline_keyboard'][0][0]['text'] ?? null) === '👤 علی & <دوست> · 1'
                 && count($keyboard['inline_keyboard'][0]) === 1
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:')
-                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0";
+                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:list:0')
+                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === 'sales:subs:search:start'
+                && ($keyboard['inline_keyboard'][2][0]['callback_data'] ?? null) === 'sales:buy'
+                && ($keyboard['inline_keyboard'][2][0]['style'] ?? null) === 'success'
+                && ($keyboard['inline_keyboard'][3][0]['callback_data'] ?? null) === 'sales:checkout:orders'
+                && ($keyboard['inline_keyboard'][3][1]['callback_data'] ?? null) === 'sales:home';
         }, index: 1);
 
     $bot->hearCallbackQueryData("sales:subs:view:{$order}:0")->reply()
@@ -416,7 +422,12 @@ it('pages matching names and protects missing state, group chats and revoked res
     $bot = rslBot($buyer, 977906);
     $key = TelegramBotContext::current()->cacheKey('telegram:subs:customer_search:'.$buyer->id);
 
-    $bot->hearCallbackQueryData('sales:subs:search:start')->reply();
+    $bot->hearCallbackQueryData('sales:subs:search:start')->reply()
+        ->assertRaw(static function (Request $request): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return substr_count(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:search:cancel') === 1;
+        }, index: 1);
     $bot->hearText('مشتری')->reply()
         ->assertRaw(static function (Request $request): bool {
             $data = FakeNutgram::getActualData($request);
@@ -588,6 +599,8 @@ it('makes the Sales report visible only to resellers and provides 7/30 day navig
                 && str_contains(rslRichHtml($request), 'مجموع خرید و تمدید از دناگیت')
                 && str_contains(rslRichHtml($request), '<summary>🛒 جزئیات فروش</summary>')
                 && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:report:7')
+                && substr_count(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:report:30') === 1
+                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'تازه‌سازی')
                 && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:report:simple:30')
                 && ! str_contains(rslRichHtml($request), 'شماره موبایل');
         }, index: 1);
