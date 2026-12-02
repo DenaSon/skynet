@@ -345,15 +345,22 @@ it('describes existing wallet and bank checkout options in Rich and plain help w
     }, index: 1);
     $bot->hearCallbackQueryData('sales:help:purchase')->reply()->assertRaw(static function (Request $request): bool {
         $html = uxr01RichHtml($request);
+        $buy = collect(uxr01Payload($request)['reply_markup']['inline_keyboard'])->flatten(1)->firstWhere('callback_data', 'sales:buy');
 
-        return str_contains($html, 'پرداخت از اعتبار')
+        return ($buy['text'] ?? null) === '🟢 خرید سرویس'
+            && ($buy['style'] ?? null) === 'success'
+            && str_contains($html, 'پرداخت از اعتبار')
             && str_contains($html, 'ارسال رسید پرداخت')
             && str_contains($html, 'سوابق خرید');
     }, index: 1);
     $bot->hearCallbackQueryData('sales:help:simple:purchase')->reply()->assertRaw(static function (Request $request): bool {
         $body = uxr01Payload($request);
 
-        return ! isset($body['rich_message'])
+        $buy = collect($body['reply_markup']['inline_keyboard'])->flatten(1)->firstWhere('callback_data', 'sales:buy');
+
+        return ($buy['text'] ?? null) === '🟢 خرید سرویس'
+            && ($buy['style'] ?? null) === 'success'
+            && ! isset($body['rich_message'])
             && str_contains((string) ($body['text'] ?? ''), 'پرداخت از اعتبار')
             && str_contains((string) ($body['text'] ?? ''), 'ارسال رسید پرداخت');
     }, index: 1);
@@ -412,7 +419,7 @@ it('places My Credit on the second row for ordinary Sales members and accepts st
         $data = uxr01Payload($request);
 
         return str_contains(uxr01RichHtml($request), '<h4>💰 اعتبار من</h4>')
-            && str_contains(uxr01RichHtml($request), 'اعتبار قابل استفاده: <b>0 تومان</b>')
+            && str_contains(uxr01RichHtml($request), 'اعتبار قابل استفاده: <b>۰ تومان</b>')
             && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:wallet:simple');
     });
     $bot->hearText('💰 کیف پول')->reply()->assertCalled('sendRichMessage');
@@ -420,7 +427,7 @@ it('places My Credit on the second row for ordinary Sales members and accepts st
         $data = uxr01Payload($request);
 
         return ! isset($data['rich_message'])
-            && str_contains((string) ($data['text'] ?? ''), 'اعتبار قابل استفاده: <b>0 تومان</b>');
+            && str_contains((string) ($data['text'] ?? ''), 'اعتبار قابل استفاده: <b>۰ تومان</b>');
     }, index: 1);
     $bot->hearText(ReplyMenuLabels::WALLET)->reply()->assertCalled('sendRichMessage');
 
@@ -446,7 +453,7 @@ it('shows an ordinary active member their own zero wallet balance without a top-
         $data = uxr01Payload($request);
         $buttons = json_encode($data['reply_markup'], JSON_THROW_ON_ERROR);
 
-        return str_contains(uxr01RichHtml($request), 'اعتبار من: <b>0 تومان</b>')
+        return str_contains(uxr01RichHtml($request), 'اعتبار من: <b>۰ تومان</b>')
             && str_contains($buttons, 'sales:wallet')
             && ! str_contains($buttons, 'menu:builder');
     });
@@ -454,7 +461,7 @@ it('shows an ordinary active member their own zero wallet balance without a top-
         $data = uxr01Payload($request);
 
         return str_contains(uxr01RichHtml($request), '<h4>💰 اعتبار من</h4>')
-            && str_contains(uxr01RichHtml($request), 'اعتبار قابل استفاده: <b>0 تومان</b>')
+            && str_contains(uxr01RichHtml($request), 'اعتبار قابل استفاده: <b>۰ تومان</b>')
             && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:account');
     }, index: 1);
 

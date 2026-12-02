@@ -197,7 +197,7 @@ it('shows an owner-only Sales preview with escaped plan name and no payment or p
             return ($rich['is_rtl'] ?? false) === true
                 && str_contains($html, 'پیش‌نمایش تمدید')
                 && str_contains($html, '&lt;Dena &amp; Name&gt;')
-                && str_contains($html, '<b>100,000 تومان</b>')
+                && str_contains($html, '<b>۱۰۰٬۰۰۰ تومان</b>')
                 && str_contains($html, 'هیچ مبلغی')
                 && str_contains($html, '<summary>📋 شرایط تمدید</summary>')
                 && str_contains($markup, 'sales:subs:view:')

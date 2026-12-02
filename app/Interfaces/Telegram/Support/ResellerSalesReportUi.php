@@ -47,7 +47,7 @@ final readonly class ResellerSalesReportUi
         $html = null;
         try {
             $r = $this->reports->handle($actor->userId, (int) $days);
-            $text = '<b>📊 گزارش‌های من · '.$window.'</b>'
+            $text = '<b>📊 گزارش‌ها · '.$window.'</b>'
                 ."\n📅 ".PersianCalendar::date($r['from']).' تا '.PersianCalendar::date($r['to']).' (شمسی، تهران)'
                 ."\n\n<b>👥 مشتریان و سرویس‌ها</b>"
                 ."\n📦 کل سرویس‌های ثبت‌شده: ".number_format($r['services'])
@@ -56,14 +56,14 @@ final readonly class ResellerSalesReportUi
                 ."\n🛒 خریدهای جدید: ".number_format($r['sales'])
                 ."\n🔄 تمدیدها: ".number_format($r['renewals'])
                 ."\n🧾 تراکنش‌ها: ".number_format($r['transactions'])
-                ."\n💰 مجموع خرید و تمدید: <b>".number_format(intdiv($r['revenueRials'], 10)).' تومان</b>'
+                ."\n💰 مجموع خرید و تمدید: <b>".TelegramUi::tomanPersian($r['revenueRials']).' تومان</b>'
                 ."\n⏳ سفارش‌های در انتظار پرداخت: ".number_format($r['pending'])
                 ."\n\n<blockquote>آمار سرویس‌ها وضعیت فعلی را نشان می‌دهد؛ مبالغ فقط پرداخت شما به دناگیت هستند، نه فروش به مشتری یا سود شما.</blockquote>"
                 ."\n🕒 ".PersianCalendar::localDateTime($r['generatedAt']);
-            $html = '<h4>📊 گزارش فروش · '.$window.'</h4>'
+            $html = '<h4>📊 گزارش‌ها · '.$window.'</h4>'
                 .'<p>📅 '.TelegramUi::escape(PersianCalendar::date($r['from']))
                 .' تا '.TelegramUi::escape(PersianCalendar::date($r['to'])).' (شمسی، تهران)</p>'
-                .'<p>💰 مجموع خرید و تمدید از دناگیت: <b>'.TelegramUi::toman($r['revenueRials']).' تومان</b>'
+                .'<p>💰 مجموع خرید و تمدید از دناگیت: <b>'.TelegramUi::tomanPersian($r['revenueRials']).' تومان</b>'
                 .'<br>🧾 تراکنش‌های تأییدشده: <b>'.number_format($r['transactions']).'</b>'
                 .'<br>⏳ سفارش‌های در انتظار پرداخت: <b>'.number_format($r['pending']).'</b></p>'
                 .'<details><summary>🛒 جزئیات فروش</summary><p>خریدهای جدید: '.number_format($r['sales'])
@@ -74,7 +74,7 @@ final readonly class ResellerSalesReportUi
                 .'<p>آمار سرویس‌ها وضعیت فعلی سوابق داخلی است؛ مبالغ فقط پرداخت شما به دناگیت در بازه انتخاب‌شده هستند، نه فروش به مشتری یا سود شما.</p>'
                 .'<p>🕒 '.TelegramUi::escape(PersianCalendar::localDateTime($r['generatedAt'])).'</p>';
         } catch (Throwable) {
-            $text = '<b>📊 گزارش‌های من</b>'."\n\nاطلاعات فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.";
+            $text = '<b>📊 گزارش‌ها</b>'."\n\nاطلاعات فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.";
         }
         $keyboard = $this->keyboard($days);
         if ($rich && $html !== null) {

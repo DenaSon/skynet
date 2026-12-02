@@ -450,7 +450,7 @@ final readonly class SalesTrialUi
 
         return $keyboard
             ->addRow(InlineKeyboardButton::make('🔄 وضعیت تست', callback_data: 'sales:trial'))
-            ->addRow(InlineKeyboardButton::make('🛒 خرید اشتراک', callback_data: 'sales:buy'))
+            ->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('💬 پشتیبانی', callback_data: 'sales:support'),
                 InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }

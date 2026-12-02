@@ -57,7 +57,7 @@ final readonly class WalletTopupUi
             $this->addOrderBack($keyboard, $sourceOrderId);
             $this->render($bot,
                 '<b>🕘 درخواست شارژ نیمه‌تمام</b>'
-                ."\n\nدرخواست #{$pending->id}\nمبلغ: <b>".TelegramUi::toman((int) $pending->amount_rials).' تومان</b>'
+                ."\n\nدرخواست #{$pending->id}\nمبلغ: <b>".TelegramUi::tomanPersian((int) $pending->amount_rials).' تومان</b>'
                 ."\nوضعیت: در انتظار ارسال رسید\n\nمی‌توانید همین درخواست را ادامه دهید؛ شارژ جدید جداگانه ثبت می‌شود.",
                 $keyboard,
             );
@@ -104,12 +104,12 @@ final readonly class WalletTopupUi
         $keyboard = InlineKeyboardMarkup::make();
         if ($suggestedToman !== null) {
             $keyboard->addRow(InlineKeyboardButton::make(
-                '💰 شارژ کسری: '.TelegramUi::toman($suggestedToman * 10).' تومان',
+                '💰 شارژ کسری: '.TelegramUi::tomanPersian($suggestedToman * 10).' تومان',
                 callback_data: 'sales:wallet:topup:quick:'.$suggestedToman, style: ButtonStyle::SUCCESS,
             ));
         }
-        $keyboard->addRow(InlineKeyboardButton::make('💰 ۱,۰۰۰,۰۰۰ تومان', callback_data: 'sales:wallet:topup:quick:1000000', style: ButtonStyle::SUCCESS))
-            ->addRow(InlineKeyboardButton::make('💰 ۷۵۰,۰۰۰ تومان', callback_data: 'sales:wallet:topup:quick:750000', style: ButtonStyle::PRIMARY))
+        $keyboard->addRow(InlineKeyboardButton::make('💰 '.TelegramUi::tomanPersian(10_000_000).' تومان', callback_data: 'sales:wallet:topup:quick:1000000', style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('💰 '.TelegramUi::tomanPersian(7_500_000).' تومان', callback_data: 'sales:wallet:topup:quick:750000', style: ButtonStyle::PRIMARY))
             ->addRow(InlineKeyboardButton::make('✏️ مبلغ دلخواه', callback_data: 'sales:wallet:topup:custom'))
             ->addRow(InlineKeyboardButton::make('◀️ اعتبار من', callback_data: 'sales:wallet:topup:cancel'));
         $this->addOrderBack($keyboard, $sourceOrderId);
@@ -259,7 +259,7 @@ final readonly class WalletTopupUi
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
         $this->addOrderBack($keyboard, $this->sourceOrderId($state));
         $this->render($bot,
-            "<b>📷 ارسال رسید شارژ #{$topupId}</b>\n\nمبلغ: <b>".TelegramUi::toman((int) $pending->amount_rials)." تومان</b>\n\nلطفاً یک عکس معمولی از رسید واریز را همین‌جا بفرستید.\n<blockquote>رسید برای بررسی مدیر ارسال می‌شود؛ تا زمان تأیید، اعتبار تغییری نمی‌کند.</blockquote>",
+            "<b>📷 ارسال رسید شارژ #{$topupId}</b>\n\nمبلغ: <b>".TelegramUi::tomanPersian((int) $pending->amount_rials)." تومان</b>\n\nلطفاً یک عکس معمولی از رسید واریز را همین‌جا بفرستید.\n<blockquote>رسید برای بررسی مدیر ارسال می‌شود؛ تا زمان تأیید، اعتبار تغییری نمی‌کند.</blockquote>",
             $keyboard,
         );
     }
@@ -363,7 +363,7 @@ final readonly class WalletTopupUi
         }
         $instructions = trim((string) config('billing.payment_instructions', ''));
         $message = "<b>💳 شارژ اعتبار من</b>\n\nدرخواست #{$id}"
-            ."\nمبلغ: <b>".TelegramUi::toman($toman * 10).' تومان</b>'
+            ."\nمبلغ: <b>".TelegramUi::tomanPersian($toman * 10).' تومان</b>'
             ."\nشماره کارت: ".TelegramUi::code($card);
         if ($instructions !== '') {
             $message .= "\n".TelegramUi::escape(mb_substr($instructions, 0, 350));

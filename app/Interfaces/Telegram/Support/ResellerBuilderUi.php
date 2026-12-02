@@ -358,6 +358,9 @@ final readonly class ResellerBuilderUi
 
     private function showQuote(Nutgram $bot, PlanSummary $plan, PlanPriceQuote $quote, int $page, bool $rich = true): void
     {
+        $sales = TelegramBotContext::current()->key === TelegramBotContext::SALES;
+        $publicPrice = $sales ? TelegramUi::tomanPersian($quote->publicPriceRials) : TelegramUi::toman($quote->publicPriceRials);
+        $totalPrice = $sales ? TelegramUi::tomanPersian($quote->totalPriceRials) : TelegramUi::toman($quote->totalPriceRials);
         $lines = [
             '🧩 سرویس سفارشی شما',
             '',
@@ -365,9 +368,9 @@ final readonly class ResellerBuilderUi
             '📊 حجم: '.($quote->trafficGb === null ? 'نامحدود' : $quote->trafficGb.' گیگابایت'),
             "⏳ مدت: {$quote->durationDays} روز",
             '',
-            '💵 قیمت عمومی: '.number_format(intdiv($quote->publicPriceRials + 9, 10)).' تومان',
+            '💵 قیمت عمومی: '.$publicPrice.' تومان',
             "🎁 تخفیف پنل فروش: {$quote->discountPercent}٪",
-            '💰 مبلغ قابل پرداخت: '.number_format(intdiv($quote->totalPriceRials + 9, 10)).' تومان',
+            '💰 مبلغ قابل پرداخت: '.$totalPrice.' تومان',
             '',
             TelegramBotContext::current()->key === 'sales'
                 ? 'مبلغ و شرایط قبل از ثبت سفارش دوباره بررسی می‌شوند.'
@@ -397,9 +400,9 @@ final readonly class ResellerBuilderUi
                 .'<p>📦 <b>'.TelegramUi::escape($this->safe($plan->name)).'</b>'
                 .'<br>📊 حجم: '.($quote->trafficGb === null ? 'نامحدود' : $quote->trafficGb.' گیگابایت')
                 .'<br>⏳ مدت: '.$quote->durationDays.' روز</p>'
-                .'<p>💵 قیمت عمومی: '.TelegramUi::toman($quote->publicPriceRials).' تومان'
+                .'<p>💵 قیمت عمومی: '.$publicPrice.' تومان'
                 .'<br>🎁 تخفیف نماینده: '.$quote->discountPercent.'٪</p>'
-                .'<p><b>💰 مبلغ قابل پرداخت: '.TelegramUi::toman($quote->totalPriceRials).' تومان</b></p>'
+                .'<p><b>💰 مبلغ قابل پرداخت: '.$totalPrice.' تومان</b></p>'
                 .'<tg-button-row><tg-button type="callback_data" style="success" data="'.$checkout.'">'
                 .'🛒 ادامه خرید</tg-button></tg-button-row>'
                 .'<details><summary>📋 نکته پیش از خرید</summary><p>'

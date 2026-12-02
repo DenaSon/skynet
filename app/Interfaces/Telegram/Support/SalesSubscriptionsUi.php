@@ -181,7 +181,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'sales:subs:list:'.$cursor))
-            ->addRow(InlineKeyboardButton::make('🛒 خرید سرویس', callback_data: 'menu:plan-catalog'))
+            ->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
@@ -256,7 +256,7 @@ final readonly class SalesSubscriptionsUi
             ...($details->canRequestLink ? [] : ['وضعیت ثبت‌شده: '.$this->status($item->status)]),
             'حجم خرید: '.($item->trafficGb === null ? 'نامحدود' : $item->trafficGb.' گیگابایت'),
             'مدت خرید: '.$item->durationDays.' روز',
-            'مبلغ: <b>'.TelegramUi::toman($item->totalPriceRials).' تومان</b>',
+            'مبلغ: <b>'.TelegramUi::tomanPersian($item->totalPriceRials).' تومان</b>',
             '',
         ];
         $keyboard = InlineKeyboardMarkup::make();
@@ -361,7 +361,7 @@ final readonly class SalesSubscriptionsUi
                 } else {
                     $lines[] = '';
                     $lines[] = '<blockquote>این سرویس در حال حاضر قابل اتصال نیست. برای خرید سرویس جدید یا دریافت راهنمایی از دکمه‌های زیر استفاده کنید.</blockquote>';
-                    $keyboard->addRow(InlineKeyboardButton::make('🟢 خرید سرویس', callback_data: 'sales:buy'));
+                    $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS));
                 }
                 if ($canRenew && $usable) {
                     $keyboard->addRow(InlineKeyboardButton::make(
@@ -452,7 +452,7 @@ final readonly class SalesSubscriptionsUi
             .'<details><summary>🧾 مشخصات سفارش</summary><p>پلن: '.TelegramUi::escape($this->clean($item->productName))
             .'<br>حجم خرید: '.($item->trafficGb === null ? 'نامحدود' : $item->trafficGb.' گیگابایت')
             .'<br>مدت خرید: '.$item->durationDays.' روز'
-            .'<br>مبلغ: <b>'.TelegramUi::toman($item->totalPriceRials).' تومان</b></p></details>'
+            .'<br>مبلغ: <b>'.TelegramUi::tomanPersian($item->totalPriceRials).' تومان</b></p></details>'
             .'<details><summary>📱 راهنمای اتصال</summary><p>برای دریافت کد اتصال یا دیدن آموزش دستگاه خود از دکمه‌های همین صفحه استفاده کنید.</p></details>';
         try {
             TelegramUi::editRichText($bot, new InputRichMessage(html: $richHtml, is_rtl: true), $keyboard);
@@ -480,7 +480,7 @@ final readonly class SalesSubscriptionsUi
         $text = '<b>خرید مشابه برای مشتری جدید</b>'
             ."\n".TelegramUi::escape($quote->planName)
             ."\n".($quote->trafficGb === null ? 'حجم نامحدود' : $quote->trafficGb.' گیگابایت').' · '.$quote->durationDays.' روز'
-            ."\nقیمت فعلی: <b>".TelegramUi::toman($quote->totalPriceRials).' تومان</b>'
+            ."\nقیمت فعلی: <b>".TelegramUi::tomanPersian($quote->totalPriceRials).' تومان</b>'
             ."\nنام مشتری جدید را در مرحله بعد وارد کنید. پرداخت نیاز به تأیید جداگانه دارد.";
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('ادامه خرید برای مشتری جدید', callback_data: 'sales:subs:similar-buy:'.$id.':'.$cursor, style: ButtonStyle::SUCCESS))
@@ -564,7 +564,7 @@ final readonly class SalesSubscriptionsUi
             ."\nمدت تمدید: {$draft->durationDays} روز"
             ."\nحجم پلن: {$traffic}"
             .$orderReference
-            ."\nقیمت فعلی: <b>".TelegramUi::toman($draft->priceRials).' تومان</b>'
+            ."\nقیمت فعلی: <b>".TelegramUi::tomanPersian($draft->priceRials).' تومان</b>'
             ."\n\n<blockquote>این پیش‌نمایش فقط برای همین سرویس ذخیره شد."
             .(config('sales.renewal_enabled', false) === true
                 ? ' پرداخت بعد از تأیید شما آغاز می‌شود؛ اعتبار همان سرویس افزایش خواهد یافت.</blockquote>'
@@ -588,7 +588,7 @@ final readonly class SalesSubscriptionsUi
                 .'<p>پلن: <b>'.$name.'</b>'
                 .'<br>مدت تمدید: '.$draft->durationDays.' روز'
                 .'<br>حجم پلن: '.$traffic.'</p>'
-                .'<p>💰 قیمت فعلی: <b>'.TelegramUi::toman($draft->priceRials).' تومان</b></p>'
+                .'<p>💰 قیمت فعلی: <b>'.TelegramUi::tomanPersian($draft->priceRials).' تومان</b></p>'
                 .($resellerId === null ? '' : '<details><summary>🧾 مشخصات سفارش</summary><p>شماره سفارش: #'.$draft->sourceOrderId.'</p></details>')
                 .'<details><summary>📋 شرایط تمدید</summary><p>'
                 .(config('sales.renewal_enabled', false) === true
@@ -1485,7 +1485,7 @@ final readonly class SalesSubscriptionsUi
     private function homeButtons(): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('📦 اشتراک‌ها', callback_data: 'sales:subs:list:0'))
+            ->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_SUBSCRIPTIONS, callback_data: 'sales:subs:list:0'))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
 

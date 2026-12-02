@@ -150,7 +150,7 @@ final readonly class SalesCheckoutUi
                 $balance = $this->walletBalance($buyer);
                 if (($balance ?? 0) < $quote->totalPriceRials) {
                     $this->notice($bot, 'اعتبار شما برای این پلن کافی نیست و پرداخت بانکی فعلاً در دسترس نیست.'
-                        .($balance === null ? '' : "\nمبلغ سفارش: ".TelegramUi::toman($quote->totalPriceRials).' تومان'
+                        .($balance === null ? '' : "\nمبلغ سفارش: ".TelegramUi::tomanPersian($quote->totalPriceRials).' تومان'
                             .$this->shortfallText($balance, $quote->totalPriceRials)));
 
                     return;
@@ -225,8 +225,8 @@ final readonly class SalesCheckoutUi
         }
 
         $keyboard = InlineKeyboardMarkup::make();
-        $lines = ['📋 سفارش‌های من', ''];
-        $richHtml = '<h4>🧾 سوابق خرید</h4><p>آخرین سفارش‌ها و وضعیت ثبت‌شده هر سفارش را ببینید.</p>';
+        $lines = ['🧾 سوابق خرید', ''];
+        $richHtml = '<h4>🧾 سوابق خرید</h4><p>وضعیت آخرین سفارش‌ها</p>';
         foreach ($orders as $order) {
             [$status, $action] = match (true) {
                 $order->status === 'fulfilled' => ['✅ سرویس فعال یا تمدید شده', 'مشاهده جزئیات سرویس'],
@@ -239,9 +239,9 @@ final readonly class SalesCheckoutUi
                 default => ['🔎 نیازمند بررسی', 'مشاهده جزئیات'],
             };
             $richHtml .= '<p>📦 <b>#'.$order->id.' · '.TelegramUi::escape($this->safe($order->productName))
-                .'</b><br>مبلغ ثبت‌شده: <b>'.TelegramUi::toman($order->totalPriceRials)
+                .'</b><br>مبلغ ثبت‌شده: <b>'.TelegramUi::tomanPersian($order->totalPriceRials)
                 .' تومان</b><br>وضعیت سفارش: '.$status.'</p>';
-            $lines[] = '#'.$order->id.' — '.$this->safe($order->productName).' — '.TelegramUi::toman($order->totalPriceRials)." تومان\n".$status."\n";
+            $lines[] = '#'.$order->id.' — '.$this->safe($order->productName).' — '.TelegramUi::tomanPersian($order->totalPriceRials)." تومان\n".$status."\n";
             $keyboard->addRow(InlineKeyboardButton::make(
                 '📄 سفارش #'.$order->id.' · '.$action,
                 callback_data: 'sales:checkout:view:'.$order->id,
@@ -378,9 +378,9 @@ final readonly class SalesCheckoutUi
             '<b>💳 تأیید پرداخت از اعتبار</b>'
             ."\n\nسفارش #{$order->id}"
             ."\nپلن: ".TelegramUi::escape($this->safe($order->productName))
-            ."\nمبلغ قابل برداشت: <b>".TelegramUi::toman($order->totalPriceRials).' تومان</b>'
-            ."\nاعتبار فعلی: <b>".TelegramUi::toman($balance).' تومان</b>'
-            ."\nاعتبار پس از خرید: <b>".TelegramUi::toman($balance - $order->totalPriceRials).' تومان</b>'
+            ."\nمبلغ قابل برداشت: <b>".TelegramUi::tomanPersian($order->totalPriceRials).' تومان</b>'
+            ."\nاعتبار فعلی: <b>".TelegramUi::tomanPersian($balance).' تومان</b>'
+            ."\nاعتبار پس از خرید: <b>".TelegramUi::tomanPersian($balance - $order->totalPriceRials).' تومان</b>'
             ."\n\n<blockquote>با تأیید، کل مبلغ یک‌بار از اعتبار شما کسر می‌شود.</blockquote>",
             InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('✅ تأیید و پرداخت', callback_data: 'sales:walletpay:confirm:'.$order->id.':'.$token, style: ButtonStyle::SUCCESS))
@@ -418,7 +418,7 @@ final readonly class SalesCheckoutUi
         $key = $this->walletTokenKey($buyer, (int) $id);
         $expected = Cache::get($key);
         if (! is_array($expected) || ! hash_equals((string) ($expected['token'] ?? ''), $token)) {
-            $this->notice($bot, 'این دکمه منقضی یا قبلاً استفاده شده است. از سفارش‌های من دوباره وارد پرداخت شوید.');
+            $this->notice($bot, 'این دکمه منقضی یا قبلاً استفاده شده است. از سوابق خرید دوباره وارد پرداخت شوید.');
 
             return;
         }
@@ -514,7 +514,7 @@ final readonly class SalesCheckoutUi
             ."\n\n<blockquote>این نام فقط برای مدیریت سرویس شماست؛ نام کاربری تلگرام لازم نیست.</blockquote>",
             InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:checkout:name:cancel'))
-                ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders')),
+                ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders')),
             true,
         );
     }
@@ -549,19 +549,19 @@ final readonly class SalesCheckoutUi
                     '<b>👤 نام مشتری</b>'."\n\nنام مشتری باید بین ۱ تا ۶۰ کاراکتر و در یک خط باشد. دوباره نام را ارسال کنید.",
                     InlineKeyboardMarkup::make()
                         ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:checkout:name:cancel'))
-                        ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders')),
+                        ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders')),
                     true,
                 );
 
                 return true;
             }
             $this->clearCustomerName($actor->userId);
-            $this->notice($bot, 'این سفارش برای ثبت نام کاربری مشتری در دسترس نیست.');
+            $this->notice($bot, 'این سفارش برای ثبت نام مشتری در دسترس نیست.');
 
             return true;
         } catch (AuthorizationException) {
             $this->clearCustomerName($actor->userId);
-            $this->notice($bot, 'دسترسی ثبت نام کاربری مشتری فعال نیست.');
+            $this->notice($bot, 'دسترسی ثبت نام مشتری فعال نیست.');
 
             return true;
         }
@@ -668,7 +668,7 @@ final readonly class SalesCheckoutUi
             }
             $buttons->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'sales:wallet'))
                 ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس', callback_data: 'sales:subs:view:'.$sourceRenewal.':0'))
-                ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders'));
+                ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'));
 
             $guidance = $topupAvailable
                 ? 'برای تمدید این سرویس، ابتدا اعتبار پنل خود را افزایش دهید.'
@@ -681,7 +681,7 @@ final readonly class SalesCheckoutUi
                 ."\nپلن: ".TelegramUi::escape($this->safe($order->productName))
                 ."\nحجم: ".($order->trafficGb === null ? 'نامحدود' : $order->trafficGb.' گیگابایت')
                 ."\nمدت: {$order->durationDays} روز"
-                ."\nمبلغ تمدید: ".TelegramUi::toman($order->totalPriceRials).' تومان'
+                ."\nمبلغ تمدید: ".TelegramUi::tomanPersian($order->totalPriceRials).' تومان'
                 .$this->shortfallText($balance, $order->totalPriceRials).'</blockquote>',
                 $buttons,
                 html: true,
@@ -727,7 +727,7 @@ final readonly class SalesCheckoutUi
             $keyboard->addRow(InlineKeyboardButton::make('📦 سرویس اصلی',
                 callback_data: 'sales:subs:view:'.$sourceRenewal.':0'));
         }
-        $keyboard->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders'))
+        $keyboard->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'));
 
         $this->render($bot, ($sourceRenewal === null ? "✅ سفارش #{$order->id}" : "🔄 سفارش تمدید #{$order->id}")
@@ -735,7 +735,7 @@ final readonly class SalesCheckoutUi
             ."\nحجم: ".($order->trafficGb === null ? 'نامحدود' : $order->trafficGb.' گیگابایت')
             ."\nمدت: {$order->durationDays} روز"
             ."\n".($isReseller ? 'قیمت مخصوص پنل فروش' : 'مبلغ ثبت‌شده').': '
-            .TelegramUi::toman($order->totalPriceRials).' تومان'
+            .TelegramUi::tomanPersian($order->totalPriceRials).' تومان'
             ."\nوضعیت: {$status}"
             .($order->status === 'pending_payment' && $latestReceipt !== 'submitted' && $balance !== null && $balance < $order->totalPriceRials
                 ? $this->shortfallText($balance, $order->totalPriceRials) : '')
@@ -744,7 +744,9 @@ final readonly class SalesCheckoutUi
             ."\n\n".($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
                 ? ($walletEligible
                     ? 'اعتبار کافی است. برای خرید، «پرداخت از اعتبار» را انتخاب کنید.'
-                    : 'برای خرید سرویس از اعتبار خود استفاده کنید. اعتبار کافی نیست یا پرداخت از اعتبار موقتاً غیرفعال است؛ از بخش «اعتبار من» اعتبار خود را افزایش دهید.')
+                    : ($balance === null
+                        ? 'پرداخت از اعتبار فعلاً در دسترس نیست. وضعیت را در «اعتبار من» بررسی کنید.'
+                        : 'اعتبار کافی نیست. وضعیت موجودی را در «اعتبار من» بررسی کنید.'))
                 : $this->orderHint($order, $latestReceipt)),
             $keyboard,
         );
@@ -752,8 +754,8 @@ final readonly class SalesCheckoutUi
 
     private function shortfallText(int $balance, int $price): string
     {
-        return "\nاعتبار فعلی: ".TelegramUi::toman($balance).' تومان'
-            ."\nکسری اعتبار: ".TelegramUi::toman($price - $balance).' تومان';
+        return "\nاعتبار فعلی: ".TelegramUi::tomanPersian($balance).' تومان'
+            ."\nکسری اعتبار: ".TelegramUi::tomanPersian($price - $balance).' تومان';
     }
 
     private function orderHint(OrderDetails $order, ?string $receipt): string

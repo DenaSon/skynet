@@ -100,6 +100,7 @@ function sb02Plan(User $root, string $slug, string $audience = 'both', string $m
 }
 
 it('presents only current published plans to the linked member with working home, list and detail navigation', function (): void {
+    expect(TelegramBotContext::current()->key)->toBe(TelegramBotContext::ADMIN);
     $root = sb02Root();
     $publicId = sb02Plan($root, 'public-30');
     $privateId = sb02Plan($root, 'reseller-only', 'reseller');
@@ -133,6 +134,7 @@ it('presents only current published plans to the linked member with working home
 });
 
 it('shows reseller discounts once and safely previews custom builder volume and days in Sales', function (): void {
+    expect(TelegramBotContext::current()->key)->toBe(TelegramBotContext::ADMIN);
     $root = sb02Root();
     $presetId = sb02Plan($root, 'both-plan');
     $builderId = sb02Plan($root, 'reseller-builder', 'reseller', 'builder');
@@ -289,8 +291,8 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
         ? [$cheap, $mid, $discounted, $value, $premium]
         : [$cheap, $mid, $value, $premium, $discounted];
     $expectedPrices = $reseller
-        ? ['150,000 تومان', '250,000 تومان', '350,000 تومان', '400,000 تومان', '600,000 تومان']
-        : ['150,000 تومان', '250,000 تومان', '400,000 تومان', '600,000 تومان', '700,000 تومان'];
+        ? ['۱۵۰٬۰۰۰ تومان', '۲۵۰٬۰۰۰ تومان', '۳۵۰٬۰۰۰ تومان', '۴۰۰٬۰۰۰ تومان', '۶۰۰٬۰۰۰ تومان']
+        : ['۱۵۰٬۰۰۰ تومان', '۲۵۰٬۰۰۰ تومان', '۴۰۰٬۰۰۰ تومان', '۶۰۰٬۰۰۰ تومان', '۷۰۰٬۰۰۰ تومان'];
     $bot = sb02Bot(977040, $buyer);
     $payload = static function (Request $request): array {
         $body = FakeNutgram::getActualData($request);
@@ -314,7 +316,7 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
 
             return $callbacks === array_map(static fn (int $id): string => "catalog:detail:{$id}:1", $expected)
                 && array_map(static fn (array $row): string => $row[0]['text'], $rows) === $expectedPrices
-                && str_contains(sb02RichHtml($request), '<b>150,000 تومان</b>')
+                && str_contains(sb02RichHtml($request), '<b>۱۵۰٬۰۰۰ تومان</b>')
                 && str_contains(sb02RichHtml($request), '&lt;ارزان &amp; &quot;پایه&quot;&gt;')
                 && str_contains(sb02RichHtml($request), '<tg-button type="callback_data" style="success" data="catalog:detail:'.$expected[0].':1">🛒 خرید این پلن</tg-button>')
                 && substr_count(sb02RichHtml($request), '<tg-button-row>') === 5
@@ -329,7 +331,7 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
 
             return $body['reply_markup']['inline_keyboard'][0][0]['callback_data'] === "catalog:detail:{$expensive}:2"
                 && $body['reply_markup']['inline_keyboard'][0][1]['callback_data'] === "catalog:detail:{$expensive}:2"
-                && $body['reply_markup']['inline_keyboard'][0][0]['text'] === '900,000 تومان'
+                && $body['reply_markup']['inline_keyboard'][0][0]['text'] === '۹۰۰٬۰۰۰ تومان'
                 && substr_count(sb02RichHtml($request), '<tg-button-row>') === 1;
         }, index: 1);
     $bot->hearCallbackQueryData('sales:buy')->reply()
@@ -347,7 +349,7 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
 
             return $callbacks === array_map(static fn (int $id): string => "catalog:detail:{$id}:1", $expected)
                 && array_map(static fn (array $row): string => $row[0]['text'], $rows) === $expectedPrices
-                && str_contains(sb02RichHtml($request), '<b>150,000 تومان</b>')
+                && str_contains(sb02RichHtml($request), '<b>۱۵۰٬۰۰۰ تومان</b>')
                 && str_contains(sb02RichHtml($request), '<p>صفحه 1 از 2</p>')
                 && str_contains(sb02RichHtml($request), '<tg-button type="callback_data" style="success" data="catalog:detail:'.$expected[0].':1">🛒 خرید این پلن</tg-button>')
                 && substr_count(sb02RichHtml($request), '<tg-button-row>') === 5
@@ -359,7 +361,7 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
 
             return $body['reply_markup']['inline_keyboard'][0][0]['callback_data'] === "catalog:detail:{$expensive}:1"
                 && $body['reply_markup']['inline_keyboard'][0][1]['callback_data'] === "catalog:detail:{$expensive}:1"
-                && $body['reply_markup']['inline_keyboard'][0][0]['text'] === '900,000 تومان'
+                && $body['reply_markup']['inline_keyboard'][0][0]['text'] === '۹۰۰٬۰۰۰ تومان'
                 && str_contains(sb02RichHtml($request), '<p>صفحه 2 از 2</p>')
                 && ! str_contains(json_encode($body['reply_markup'], JSON_THROW_ON_ERROR), 'sales:buy:simple:2');
         }, index: 1);
@@ -383,7 +385,7 @@ it('shows bold escaped catalog prices and sorts both plan lists by each buyers p
                 && array_map(static fn (array $row): string => $row[0]['callback_data'], $rows)
                     === array_map(static fn (int $id): string => "catalog:detail:{$id}:1", $expected)
                 && str_contains((string) $body['text'], '&lt;ارزان &amp; &quot;پایه&quot;&gt;')
-                && str_contains((string) $body['text'], '<b>150,000 تومان</b>');
+                && str_contains((string) $body['text'], '<b>۱۵۰٬۰۰۰ تومان</b>');
         }, index: 1);
     $bot->hearCallbackQueryData('sales:catalog:simple:1')->reply()
         ->assertRaw(static function (Request $request) use ($payload, $expected): bool {
@@ -423,7 +425,7 @@ it('buys directly from Rich catalog but retains read-only legacy quote links and
         $buyer->assignRole('reseller');
     }
     $bot = sb02Bot(977071, $buyer);
-    $expectedPrice = $isReseller ? '65,000 تومان' : '100,000 تومان';
+    $expectedPrice = $isReseller ? '۶۵٬۰۰۰ تومان' : '۱۰۰٬۰۰۰ تومان';
 
     $bot->hearCallbackQueryData('catalog:list:1')->reply()->assertRaw(static function (Request $request) use ($plan, $expectedPrice): bool {
         $body = FakeNutgram::getActualData($request);
@@ -544,7 +546,7 @@ it('shows real Sales main navigation and keeps bounded buyer-quoted ready plans 
                 && $markup['inline_keyboard'][0][1]['text'] === '<Home> & offer · 30گیگ/30روز'
                 && $markup['inline_keyboard'][0][0]['callback_data'] === 'catalog:detail:'.$ready[0].':1'
                 && $markup['inline_keyboard'][0][0]['style'] === 'primary'
-                && str_contains(sb02RichHtml($request), '<b>100,000 تومان</b>')
+                && str_contains(sb02RichHtml($request), '<b>۱۰۰٬۰۰۰ تومان</b>')
                 && substr_count(sb02RichHtml($request), '<tg-button-row>') === 5
                 && str_contains($encoded, 'catalog:detail:'.$ready[0].':1')
                 && ! str_contains($encoded, 'catalog:detail:'.$ready[5].':1')
@@ -567,7 +569,7 @@ it('shows real Sales main navigation and keeps bounded buyer-quoted ready plans 
     $bot->hearCallbackQueryData('sales:home:1')->reply()->assertRaw(static function (Request $request): bool {
         $body = FakeNutgram::getActualData($request);
 
-        return str_contains(sb02RichHtml($request), '<b>90,000 تومان</b>');
+        return str_contains(sb02RichHtml($request), '<b>۹۰٬۰۰۰ تومان</b>');
     }, index: 1);
     config()->set('services.remnawave.squad_bindings_live_verified', false);
     $bot->hearCallbackQueryData('sales:home:invalid')->reply()->assertRaw(static function (Request $request): bool {

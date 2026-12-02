@@ -156,8 +156,8 @@ it('confirms member wallet purchase once and retains existing bank payment as an
         $body = uxr02Payload($req);
 
         return str_contains($body['text'], 'تأیید پرداخت از اعتبار')
-            && str_contains($body['text'], '<b>100,000 تومان</b>')
-            && str_contains($body['text'], '<b>50,000 تومان</b>')
+            && str_contains($body['text'], '<b>۱۰۰٬۰۰۰ تومان</b>')
+            && str_contains($body['text'], '<b>۵۰٬۰۰۰ تومان</b>')
             && ($body['parse_mode'] ?? null) === 'HTML';
     }, index: 1);
     $key = TelegramBotContext::current()->cacheKey('telegram:sales:walletpay:'.$buyer->id.':'.$order);
@@ -333,7 +333,7 @@ it('shows one copyable bank payment page without arming purchase receipt intake'
             return $body['parse_mode'] === 'HTML'
                 && str_contains($body['text'], 'پرداخت سفارش')
                 && str_contains($body['text'], '&lt;Plan &amp; Name&gt;')
-                && str_contains($body['text'], '<b>100,000 تومان</b>')
+                && str_contains($body['text'], '<b>۱۰۰٬۰۰۰ تومان</b>')
                 && str_contains($body['text'], '۳۰') === false
                 && str_contains($body['text'], '30 گیگابایت')
                 && str_contains($body['text'], '&lt;Test &amp; Bank&gt;')
@@ -388,7 +388,7 @@ it('rechecks the changed price before opening another payment and preserves the 
         ->assertRaw(static function (Request $request): bool {
             $body = uxr02Payload($request);
 
-            return str_contains($body['text'] ?? '', '<b>150,000 تومان</b>');
+            return str_contains($body['text'] ?? '', '<b>۱۵۰٬۰۰۰ تومان</b>');
         }, index: 1);
     expect(DB::table('sales_orders')->count())->toBe(2)
         ->and(DB::table('sales_orders')->where('id', $old)->value('total_price_rials'))->toBe(1_000_000)
@@ -414,7 +414,7 @@ it('keeps receipt input private, scoped to Sales, expiring and cancelable withou
     Cache::put('telegram:payphoto:'.$buyer->id, 999, 600); // Admin-only legacy state.
     $bot->hearCallbackQueryData('sales:payment:receipt:'.$order)->reply()->assertCalled('editMessageText');
     $bot->hearText('فیش نوشتم')->reply()->assertReplyText(
-        'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سفارش‌های من» را باز کنید.'
+        'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سوابق خرید» را باز کنید.'
     );
     $bot->hearText('/cancel')->reply()->assertCalled('sendRichMessage', 1);
     expect(Cache::has($key))->toBeFalse()
@@ -473,7 +473,7 @@ it('accepts a numeric-string order ID from cache and registers the member receip
     Queue::fake();
 
     $bot->hearText('رسید پرداخت')->reply()->assertReplyText(
-        'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سفارش‌های من» را باز کنید.'
+        'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سوابق خرید» را باز کنید.'
     );
     $bot->hearMessage(['message_id' => 105, 'photo' => [
         ['file_id' => 'member-string-photo-105', 'file_unique_id' => 'member-string-unique-105', 'width' => 400, 'height' => 400],
@@ -653,7 +653,7 @@ it('recognizes numeric-string recent orders after the active receipt window expi
     $bot->hearMessage(['message_id' => 106, 'photo' => [
         ['file_id' => 'stale-member-photo-106', 'file_unique_id' => 'stale-member-unique-106', 'width' => 400, 'height' => 400],
     ]])->reply()->assertReplyText(
-        'زمان دریافت رسید تمام شده است. از «سفارش‌های من» ادامه پرداخت را باز کنید.'
+        'زمان دریافت رسید تمام شده است. از «سوابق خرید» ادامه پرداخت را باز کنید.'
     );
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0);
     Http::assertNothingSent();
@@ -1161,6 +1161,8 @@ it('shows receipt-aware owned order history with one contextual action in both l
             }
 
             return ! $buttons->has('sales:checkout:view:'.$foreignId)
+                && str_contains($text, '🧾 سوابق خرید')
+                && str_contains($text, '۱۰۰٬۰۰۰ تومان')
                 && str_contains($text, 'در انتظار پرداخت')
                 && str_contains($text, 'رسید ثبت شد؛ در انتظار بررسی مدیر')
                 && str_contains($text, 'رسید تأیید نشده')

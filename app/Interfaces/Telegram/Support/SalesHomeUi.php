@@ -111,7 +111,7 @@ final readonly class SalesHomeUi
         if ($hasWallet) {
             try {
                 $walletLine = "\n💰 اعتبار من: <b>"
-                    .TelegramUi::toman($this->wallets->balanceRials($actor->userId)).' تومان</b>';
+                    .TelegramUi::tomanPersian($this->wallets->balanceRials($actor->userId)).' تومان</b>';
             } catch (Throwable) {
                 $walletLine = "\n💰 اعتبار من: فعلاً در دسترس نیست";
             }
@@ -271,20 +271,20 @@ final readonly class SalesHomeUi
                 .' · '.$entry->quote->durationDays.' روز';
             $lines[] = '📦 <b>'.$this->name($entry->plan->name).'</b> · <b>'.$spec.'</b>';
             $lines[] = ($isReseller ? '💰 قیمت شما: <b>' : '💰 <b>')
-                .TelegramUi::toman($entry->quote->totalPriceRials).' تومان</b>';
+                .TelegramUi::tomanPersian($entry->quote->totalPriceRials).' تومان</b>';
             $lines[] = '';
             $callback = 'catalog:detail:'.$entry->plan->id.':1';
             $richHtml .= '<p>📦 <b>'.$this->name($entry->plan->name).'</b> · <b>'.$spec.'</b><br>'
                 .($isReseller
-                    ? '🏷️ عمومی: '.TelegramUi::toman($entry->quote->publicPriceRials).' تومان'
+                    ? '🏷️ عمومی: '.TelegramUi::tomanPersian($entry->quote->publicPriceRials).' تومان'
                         .' · تخفیف: '.$entry->quote->discountPercent.'٪<br>'
                     : '')
-                .'💰 <b>'.TelegramUi::toman($entry->quote->totalPriceRials).' تومان</b></p>'
+                .'💰 <b>'.TelegramUi::tomanPersian($entry->quote->totalPriceRials).' تومان</b></p>'
                 .'<tg-button-row><tg-button type="callback_data" style="success" data="'.$callback.'">🛒 خرید این پلن</tg-button></tg-button-row>';
             // Both native buttons open the same validated plan detail, as in the original layout.
             $keyboard->addRow(
                 InlineKeyboardButton::make(
-                    TelegramUi::toman($entry->quote->totalPriceRials).' تومان',
+                    TelegramUi::tomanPersian($entry->quote->totalPriceRials).' تومان',
                     callback_data: $callback,
                     style: ButtonStyle::PRIMARY,
                 ),
@@ -545,10 +545,10 @@ final readonly class SalesHomeUi
         if (in_array('member', $actor->roles, true) || in_array('reseller', $actor->roles, true)) {
             $label = 'اعتبار من';
             try {
-                $balance = "\n💼 {$label}: <b>".TelegramUi::toman($this->wallets->balanceRials($actor->userId)).' تومان</b>';
+                $balance = "\n💰 {$label}: <b>".TelegramUi::tomanPersian($this->wallets->balanceRials($actor->userId)).' تومان</b>';
                 $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_WALLET, callback_data: 'sales:wallet'));
             } catch (Throwable) {
-                $balance = "\n💼 {$label}: فعلاً در دسترس نیست";
+                $balance = "\n💰 {$label}: فعلاً در دسترس نیست";
             }
         }
         if (in_array('reseller', $actor->roles, true)) {
@@ -575,7 +575,7 @@ final readonly class SalesHomeUi
             ."\nسرویس‌های ثبت‌شده: ".$services['total']
             ."\nفعال در سوابق: ".$services['activeRecorded']
             ."\nخریدهای پرداخت‌شده: ".$purchases['count']
-            ."\nمجموع پرداخت‌ها: <b>".TelegramUi::toman($purchases['amountRials']).' تومان</b>'
+            ."\nمجموع پرداخت‌ها: <b>".TelegramUi::tomanPersian($purchases['amountRials']).' تومان</b>'
             .$balance
             ."\n\n<blockquote>برای وضعیت لحظه‌ای و انقضا، جزئیات هر سرویس را ببینید.</blockquote>";
 
@@ -589,7 +589,7 @@ final readonly class SalesHomeUi
                 .'<br>🧾 خریدهای پرداخت‌شده: <b>'.$purchases['count'].'</b></p>'
                 .($balance === '' ? '' : '<p>'.str_replace("\n", '', $balance).'</p>')
                 .'<details><summary>📊 سوابق مالی حساب</summary><p>مجموع پرداخت‌ها: <b>'
-                .TelegramUi::toman($purchases['amountRials']).' تومان</b></p></details>'
+                .TelegramUi::tomanPersian($purchases['amountRials']).' تومان</b></p></details>'
                 .'<details><summary>🪪 اطلاعات عضویت</summary><p>شناسه: '
                 .TelegramUi::escape((string) $actor->userId)
                 .'<br>تاریخ عضویت: '.($joined === null ? 'نامشخص' : TelegramUi::escape(PersianCalendar::date($joined)))
@@ -630,7 +630,7 @@ final readonly class SalesHomeUi
             $canResume = config('billing.topups_enabled', false) === true
                 && app(ManualPaymentUi::class)->cardNumber() !== null;
 
-            $balance = TelegramUi::toman($wallet->balanceRials).' تومان';
+            $balance = TelegramUi::tomanPersian($wallet->balanceRials).' تومان';
             $message = '<b>💰 اعتبار من</b>'."\n\nاعتبار قابل استفاده: <b>".$balance.'</b>';
             $richHtml = '<h4>💰 اعتبار من</h4><p>اعتبار قابل استفاده: <b>'.$balance.'</b></p>';
 
@@ -639,7 +639,7 @@ final readonly class SalesHomeUi
                 $richHtml .= '<h4>🕒 شارژهای نیمه‌تمام</h4>';
                 $amounts = array_count_values(array_column($pendingTopups, 'amount_rials'));
                 foreach ($pendingTopups as $topup) {
-                    $amount = TelegramUi::toman($topup['amount_rials']).' تومان';
+                    $amount = TelegramUi::tomanPersian($topup['amount_rials']).' تومان';
                     $duplicate = ($amounts[$topup['amount_rials']] ?? 0) > 1;
                     $suffix = $duplicate ? ' · #'.$topup['id'] : '';
                     $message .= "\n📷 ".$amount.$suffix.' · در انتظار ارسال رسید';
@@ -655,7 +655,7 @@ final readonly class SalesHomeUi
                 $message .= "\n\n<b>🧾 سوابق شارژ</b>";
                 $richHtml .= '<details><summary>🧾 سوابق شارژ</summary><p>';
                 foreach ($history as $topup) {
-                    $line = TelegramUi::toman($topup['amount_rials']).' تومان · '
+                    $line = TelegramUi::tomanPersian($topup['amount_rials']).' تومان · '
                         .TelegramUi::topupStatus($topup['status']);
                     $message .= "\n▫️ ".$line;
                     $richHtml .= TelegramUi::escape($line).'<br>';
@@ -674,7 +674,7 @@ final readonly class SalesHomeUi
         $plainKeyboard = InlineKeyboardMarkup::make();
         if ($canResume) {
             foreach ($pendingTopups as $topup) {
-                $label = '📷 تکمیل شارژ · '.TelegramUi::toman($topup['amount_rials']).' تومان';
+                $label = '📷 تکمیل شارژ · '.TelegramUi::tomanPersian($topup['amount_rials']).' تومان';
                 if (count(array_filter($pendingTopups, static fn (array $item): bool => $item['amount_rials'] === $topup['amount_rials'])) > 1) {
                     $label .= ' · #'.$topup['id'];
                 }

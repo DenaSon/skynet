@@ -185,7 +185,7 @@ final readonly class ManualPaymentUi
                 ."\n\n📦 پلن: <b>".TelegramUi::escape($order->productName).'</b>'
                 ."\nحجم: ".($order->trafficGb === null ? 'نامحدود' : $order->trafficGb.' گیگابایت')
                 ." · مدت: {$order->durationDays} روز"
-                ."\n\nمبلغ دقیق: <b>".TelegramUi::toman($order->totalPriceRials).' تومان</b>'
+                ."\n\nمبلغ دقیق: <b>".TelegramUi::tomanPersian($order->totalPriceRials).' تومان</b>'
                 ."\nشماره کارت: ".TelegramUi::code($card)
                 .($instructions === '' ? '' : "\n".TelegramUi::escape($instructions))
                 ."\n\n<blockquote>پس از واریز، «ارسال رسید پرداخت» را انتخاب کنید. نتیجه بررسی را در همین بات دریافت می‌کنید.</blockquote>";
@@ -231,7 +231,7 @@ final readonly class ManualPaymentUi
         if ($orderId === null) {
             return false;
         }
-        $this->notice($bot, 'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سفارش‌های من» را باز کنید.');
+        $this->notice($bot, 'لطفاً عکس رسید را بفرستید، یا از «خانه» خارج شوید. برای ادامه بعدی، «سوابق خرید» را باز کنید.');
 
         return true;
     }
@@ -267,7 +267,7 @@ final readonly class ManualPaymentUi
                 );
                 $this->notice($bot, $receipt === 'submitted'
                     ? 'رسید این سفارش قبلاً دریافت شده؛ منتظر بررسی مدیر باشید.'
-                    : 'زمان دریافت رسید تمام شده است. از «سفارش‌های من» ادامه پرداخت را باز کنید.');
+                    : 'زمان دریافت رسید تمام شده است. از «سوابق خرید» ادامه پرداخت را باز کنید.');
             }
 
             return;
@@ -1004,7 +1004,7 @@ final readonly class ManualPaymentUi
     {
         $keyboard = TelegramBotContext::current()->key === TelegramBotContext::SALES
             ? InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders'))
+                ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'))
                 ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'))
             : $this->backKeyboard();
         $this->render($bot, $text, $keyboard);

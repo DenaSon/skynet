@@ -171,7 +171,7 @@ final readonly class SalesSupportUi
                     ."۴. 💳 برای واریز بانکی، شماره کارت را در صفحه پرداخت ببینید؛ پس از واریز «ارسال رسید پرداخت» را بزنید و عکس رسید را بفرستید.\n\n"
                     ."۵. وضعیت پرداخت و فعال‌سازی را از «سوابق خرید» پیگیری کنید.\n\n"
                     .'<blockquote>روش‌های پرداخت بر اساس موجودی و تنظیمات فعلی نمایش داده می‌شوند. سفارش ناتمام را از «سوابق خرید» ادامه دهید؛ ارسال رسید به‌معنای تأیید پرداخت نیست.</blockquote>';
-                $keyboard->addRow(InlineKeyboardButton::make('🛒 خرید سرویس', callback_data: 'menu:plan-catalog'))
+                $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
                     ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'));
                 break;
 
