@@ -414,7 +414,7 @@ final readonly class SalesSubscriptionsUi
             : 'sales:subs:search:detail:'.$orderId.':'.$searchCursor.':rich';
         $simpleKeyboard = clone $keyboard;
         $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
-                InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
+            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
             ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
                 InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
@@ -425,7 +425,7 @@ final readonly class SalesSubscriptionsUi
         }
 
         $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
-                InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
+            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
             ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
                 InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
