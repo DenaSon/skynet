@@ -2,6 +2,7 @@
 
 namespace App\Interfaces\Telegram\Handlers;
 
+use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Interfaces\Telegram\Support\MenuRenderer;
 use App\Interfaces\Telegram\Support\PendingBuilderSelection;
 use App\Interfaces\Telegram\Support\PendingReferral;
@@ -9,6 +10,7 @@ use App\Interfaces\Telegram\Support\PrivateTelegramUser;
 use App\Interfaces\Telegram\Support\ProductAdminDrafts;
 use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
 use App\Modules\Identity\Application\ResolveTelegramActor;
+use App\Modules\Provisioning\Application\LogSanitizer;
 use SergiX44\Nutgram\Nutgram;
 
 final class StartHandler
@@ -28,6 +30,15 @@ final class StartHandler
         $id = $this->privateUser->id($bot);
 
         if ($id === null) {
+            return;
+        }
+
+        if (! $bot->isCallbackQuery() && $payload !== null && str_starts_with($payload, 'ops_')) {
+            $errorId = LogSanitizer::errorId(substr($payload, 4));
+            if ($errorId !== null) {
+                app(AdminSystemLogsUi::class)->show($bot, 'error', '1', $errorId);
+            }
+
             return;
         }
 

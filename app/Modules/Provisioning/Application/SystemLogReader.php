@@ -74,7 +74,7 @@ final readonly class SystemLogReader
             $message = $operation['message'] ?? LogSanitizer::message($first);
             $frames = $operation['detail'] ?? LogSanitizer::frames($record);
             $entries[] = [
-                'id' => substr(hash('sha256', $header[0][0].$record), 0, 20),
+                'id' => $operation['error_id'] ?? substr(hash('sha256', $header[0][0].$record), 0, 20),
                 'time' => $header[1][0],
                 'level' => $header[2][0],
                 'message' => $message === '' ? '[details omitted]' : $message,

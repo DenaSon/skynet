@@ -236,3 +236,38 @@ it('renders a safe trial-monitor failure with the claim and provider status', fu
         unlink($path);
     }
 });
+
+it('opens an exact operational alert from a private Admin deep link only for trusted root', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        $id = 'ERR-1234567890ABCDEF';
+        file_put_contents($path, "[2026-12-02 10:00:00] production.ERROR: denagate.operation.ipv4_change {\"stage\":\"dns_update\",\"reason_code\":\"provider_unavailable\",\"error_id\":\"{$id}\",\"operation_id\":82,\"password\":\"hidden-value\"} []\n"
+            ."[2026-12-02 10:01:00] production.ERROR: unrelated failure\n");
+        $entries = app(SystemLogReader::class)->handle($root->id)['entries'];
+        expect($entries[1]['id'])->toBe($id)->and($entries[1]['detail'])->toContain($id);
+
+        $bot = Nutgram::fake();
+        require base_path('app/Interfaces/Telegram/routes/shared.php');
+        require base_path('app/Interfaces/Telegram/routes/admin.php');
+        $bot->setCommonUser(TelegramUser::make(994801, false, 'Root'));
+        $bot->setCommonChat(Chat::make(994801, ChatType::PRIVATE));
+        $bot->hearText('/start ops_'.$id)->reply()
+            ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
+                $payload = json_encode(FakeNutgram::getActualData($request), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+                return str_contains($payload, $id) && str_contains($payload, '#82')
+                    && ! str_contains($payload, 'hidden-value') && ! str_contains($payload, 'unrelated failure');
+            });
+        $bot->setCommonChat(Chat::make(-994801, ChatType::GROUP));
+        $bot->hearText('/start ops_'.$id)->reply()->assertNoReply();
+        $bot->setCommonChat(Chat::make(994801, ChatType::PRIVATE));
+        $root->syncRoles(['member']);
+        $bot->hearText('/start ops_'.$id)->reply()->assertReply('sendMessage', ['text' => 'دسترسی مجاز نیست.']);
+    } finally {
+        unlink($path);
+    }
+});
