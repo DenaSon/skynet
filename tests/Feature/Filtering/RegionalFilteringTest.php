@@ -359,9 +359,9 @@ it('logs bounded poll timings for completed checks at debug level without exposi
             && ! array_key_exists('request_id', $context)
             && ! array_key_exists('url', $context),
     );
-    Log::shouldNotHaveReceived('info')->withArgs(
+    Log::shouldHaveReceived('info')->withArgs(
         static fn (string $message, array $context): bool => $message === 'Filtering Check-Host TCP results complete',
-    );
+    )->never();
 });
 
 it('skips checks when four distinct Iran ASNs are unavailable', function (): void {
