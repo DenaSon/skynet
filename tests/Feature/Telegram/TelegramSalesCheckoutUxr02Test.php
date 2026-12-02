@@ -146,6 +146,7 @@ it('confirms member wallet purchase once and retains existing bank payment as an
 
         return str_contains($kb, 'sales:checkout:wallet:')
             && str_contains($kb, 'sales:payment:receipt:')
+            && ! str_contains($kb, 'sales:checkout:new:')
             && str_contains($body['text'], 'شماره کارت: 6037991234567890')
             && str_contains($kb, 'copy_text')
             && ! str_contains($body['text'], 'پرداخت سفارش');
@@ -339,7 +340,15 @@ it('shows one copyable bank payment page without arming purchase receipt intake'
                 && str_contains($body['text'], '&lt;Test &amp; Bank&gt;')
                 && $keyboard[0][0]['copy_text']['text'] === '6037991234567890'
                 && $keyboard[0][1]['copy_text']['text'] === '100000'
-                && str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:payment:receipt:');
+                && count($keyboard) === 3
+                && count($keyboard[0]) === 2
+                && count($keyboard[1]) === 1
+                && count($keyboard[2]) === 2
+                && str_starts_with($keyboard[1][0]['callback_data'], 'sales:payment:receipt:')
+                && $keyboard[1][0]['style'] === 'success'
+                && $keyboard[2][0]['callback_data'] === 'menu:plan-catalog'
+                && $keyboard[2][1]['callback_data'] === 'menu:home'
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:checkout:new:');
         }, index: 1);
     $payKey = TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$buyer->id);
     expect(Cache::has($payKey))->toBeFalse();
