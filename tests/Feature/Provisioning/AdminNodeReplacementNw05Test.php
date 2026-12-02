@@ -1366,14 +1366,22 @@ it('NW-05 offers prepared and automatic replacement paths and keeps their checkp
         ->and(Cache::get('nw05:confirm:'.$ready['actor']->id))->toBeNull()
         ->and(Cache::get('nw05:ready:confirm:'.$ready['actor']->id))->toBeNull();
 
-    $ui->beginReadyReplacement($bot, NW05_NODE);
+    $router = Nutgram::fake();
+    $router->setCommonUser(TelegramUser::make(985501, false, 'Operator'));
+    $router->setCommonChat(Chat::make(985501, ChatType::PRIVATE));
+    // Register the production Admin routes on the real Nutgram dispatcher.
+    (static function (Nutgram $bot): void {
+        require base_path('app/Interfaces/Telegram/routes/admin.php');
+    })($router);
+    $router->hearCallbackQueryData('nw5:ready:'.NW05_NODE)->reply()
+        ->assertCalled('answerCallbackQuery')->assertCalled('editMessageText');
     expect(Cache::get($key)['preparedNode'])->toBeTrue();
 
     $ui->beginInstallReplacement($bot, NW05_NODE);
     expect(Cache::get($key)['preparedNode'] ?? false)->toBeFalse();
 });
 
-it('NW-05 verifies a prepared Node without queuing installation or retaining the SSH password', function (): void {
+it('NW-05 verifies and confirms a prepared Node through the Admin router without installation or provider writes', function (): void {
     $ready = nw05ReplacementReady();
     nw05ReplacementApi();
     Queue::fake();
@@ -1416,6 +1424,26 @@ it('NW-05 verifies a prepared Node without queuing installation or retaining the
     ])->and(is_array($confirmation) && ! array_key_exists('secret', $confirmation))->toBeTrue()
         ->and(Cache::get($key))->toBeNull()
         ->and(Cache::get('nw02:ready:'.$ready['actor']->id))->toBeNull();
+
+    $router = Nutgram::fake();
+    $router->setCommonUser(TelegramUser::make(985501, false, 'Operator'));
+    $router->setCommonChat(Chat::make(985501, ChatType::PRIVATE));
+    (static function (Nutgram $bot): void {
+        require base_path('app/Interfaces/Telegram/routes/admin.php');
+    })($router);
+    // Before the fix, the broad ready:{uuid} handler also runs and overwrites the preview with an error.
+    $router->hearCallbackQueryData('nw5:ready:confirm:'.$confirmation['token'])->reply()
+        ->assertCalled('answerCallbackQuery')->assertCalled('editMessageText');
+
+    $identifier = Cache::get('nw02:last:'.$ready['actor']->id);
+    expect($identifier)->toBeString()->not->toBe($ready['id']);
+    $preview = Cache::get('nw05:confirm:'.$ready['actor']->id);
+    expect($preview)->toMatchArray([
+        'id' => $identifier,
+        'expected' => ['newIp' => NW05_NEW_IP, 'node' => ['uuid' => NW05_NODE]],
+    ])->and(Cache::get('nw05:ready:confirm:'.$ready['actor']->id))->toBeNull()
+        ->and(Cache::get($key))->toBeNull()
+        ->and(Cache::get('nw02:access:'.$identifier))->toBeNull();
 
     Queue::assertNothingPushed();
     expect(nw05MutationCount())->toBe(0);
