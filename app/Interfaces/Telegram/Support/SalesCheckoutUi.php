@@ -146,11 +146,15 @@ final readonly class SalesCheckoutUi
 
                 return;
             }
-            if (! $bankAvailable && ! app(ResolveSalesBuyer::class)->isReseller($buyer)
-                && ($this->walletBalance($buyer) ?? 0) < $quote->totalPriceRials) {
-                $this->notice($bot, 'اعتبار شما برای این پلن کافی نیست و پرداخت بانکی فعلاً در دسترس نیست.');
+            if (! $bankAvailable && ! app(ResolveSalesBuyer::class)->isReseller($buyer)) {
+                $balance = $this->walletBalance($buyer);
+                if (($balance ?? 0) < $quote->totalPriceRials) {
+                    $this->notice($bot, 'اعتبار شما برای این پلن کافی نیست و پرداخت بانکی فعلاً در دسترس نیست.'
+                        .($balance === null ? '' : "\nمبلغ سفارش: ".TelegramUi::toman($quote->totalPriceRials).' تومان'
+                            .$this->shortfallText($balance, $quote->totalPriceRials)));
 
-                return;
+                    return;
+                }
             }
 
             // Lock the buyer's selection; durable order snapshots remain the
@@ -303,7 +307,6 @@ final readonly class SalesCheckoutUi
             $receipt = $this->payments->latestReceiptStatus(
                 SubscriptionViewer::telegram((int) $this->private->id($bot)), $order->id,
             );
-            $this->customerLabels->assertPendingDetails($buyer, $order->id);
         } catch (AuthorizationException|ValidationException) {
             $this->notice($bot, 'سفارش در دسترس نیست.');
 
@@ -314,6 +317,14 @@ final readonly class SalesCheckoutUi
         if ($order->status !== 'pending_payment' || $receipt === 'submitted'
             || $balance === null || $balance >= $order->totalPriceRials) {
             $this->showOrder($bot, $order);
+
+            return;
+        }
+
+        try {
+            $this->customerLabels->assertPendingDetails($buyer, $order->id);
+        } catch (AuthorizationException|ValidationException) {
+            $this->viewOrder($bot, $id);
 
             return;
         }
