@@ -20,7 +20,7 @@ Trusted Super Admin only, private Admin Bot Control Panel → «گزارش‌ه�
 
 The latest approved NW-05 contract supersedes earlier replacement-specific approval, inventory-equality and persistent reservation rules. Select existing Node and destination VPS, prepare the server using the existing ready/installer path, show one final cutover preview, confirm once, execute only the selected DNS/Host/Node address changes and show the result. Recheck exact target IDs, addresses, proxy flags, existence and endpoint ownership/conflicts; do not compare unrelated inventory, DNS revision timestamps, Node connection telemetry or unrelated metadata. Preserve authorization, public IPv4 validation, the existing address-only writes and short execution mutexes; do not use previous Arianet IPv4/Cloud journals or NW-05 receipts as admission locks. Stop at an unverified write, record each target as verified, unverified or not attempted, and offer GET-only status inspection; never replay a consumed confirmation. Successful address verification ends the operation immediately, with no mandatory client-test acceptance. Recommend a real client test before retiring the old VPS; retirement is not automated. Older checkpoints retain their read-only recovery/acceptance actions without reserving either IP. Existing unrelated Cloud operations, paid actions and SSH installer safeguards are not redesigned; purchased VPS identity/IP verification remains. No migration, ENV, dependency or live provider action in this patch. CI, deployment and real traffic remain separate evidence.
 
-## NW-05 — replacement confirmation and recovery hardening (2026-11-30; source patch)
+## NW-05 — replacement confirmation and recovery hardening (2026-11-30; historical, superseded by #661)
 
 - Ignore only the live Node connection flag when comparing confirmed and fresh replacement inventories. Keep all other Node/Host/DNS evidence, revisions, ownership, write gates, locks and one-shot checkpoint policy unchanged.
 - Distinguish proven preflight rejection from uncertain or already-started transfer. Offer a fresh review for preflight failure and GET-only reconciliation for ambiguous transfer; never retry a consumed write. Log only allowlisted guard reason categories, exception type/code and failure phase, never raw Provider messages or payloads.
@@ -36,12 +36,12 @@ The latest approved NW-05 contract supersedes earlier replacement-specific appro
 ## DenaGate Live — performance checkpoints (2026-11-29)
 
 - LIVE-PERF-01A merged through PR #645 as `7c9c8f86`; post-merge master CI run 46290020705 passed. It batches reseller service-order reads and removes the unused order-page read from service counts.
-- LIVE-PERF-01B is the next bounded increment: a Livewire 4 named Island pilot for the existing sales report, with request-scoped `#[Computed]`, report-window controls inside the Island and dashboard navigation outside. No persistent report cache or business/Provider changes.
+- LIVE-PERF-01B through 03B are now merged (#646–651): named report, service, credit and shop Islands, request-scoped computed reads and targeted/batched catalog pricing. The visual-only UI-01–05 sequence (#652–657, excluding #655) is also merged; live/demo parity and real-device latency remain separately verifiable. Cloudflare Radar was removed from the Live Mini App in #643; do not restore it through the demo or confuse it with the Admin Radar alert group.
 - The detailed acceptance boundary and later sequence are maintained in [docs/033-DENAGATE-LIVE-MINIAPP.md](033-DENAGATE-LIVE-MINIAPP.md). Source CI does not establish real device rendering or measured Production latency.
 
 ## DenaGate Identity — Telegram OIDC for CRM (2026-11-28)
 
-The reusable Telegram OIDC connector is implemented inside the existing Identity module; CRM is the first consumer. CRM login requires the existing password plus OIDC verification of the already-linked Telegram account. The signed token's numeric `id` claim is matched against `telegram_accounts.telegram_user_id`; `sub` is not used as the Telegram account ID. No new identity table or migration is needed. OIDC Client ID/Secret are separate from the existing Bot API token. Bot webhooks, Nutgram, reseller bot authentication and DenaGate Live Mini App authentication are out of scope and unchanged. See [docs/058-IDENTITY-TELEGRAM-OIDC.md](058-IDENTITY-TELEGRAM-OIDC.md). Source PR is under review; production activation requires BotFather callback registration and Runflare secrets before merge.
+The reusable Telegram OIDC connector is implemented inside the existing Identity module; CRM is the first consumer. CRM login requires the existing password plus OIDC verification of the already-linked Telegram account. The signed token's numeric `id` claim is matched against `telegram_accounts.telegram_user_id`; `sub` is not used as the Telegram account ID. No new identity table or migration is needed. OIDC Client ID/Secret are separate from the existing Bot API token. Bot webhooks, Nutgram, reseller bot authentication and DenaGate Live Mini App authentication are out of scope and unchanged. See [docs/058-IDENTITY-TELEGRAM-OIDC.md](058-IDENTITY-TELEGRAM-OIDC.md). [PR #622](https://github.com/DenaSon/skynet/pull/622) is merged (`fa0f00a6`), with cross-tab callback/challenge correction #633 and progressive CRM-only Turnstile #634. BotFather configuration, Runflare secrets and actual deployed authentication are operational evidence, not inferred from source merge.
 
 ## CRM-01 — پنل وب مدیریت مشتریان (2026-11-27; scope corrected)
 
@@ -62,7 +62,7 @@ The reusable Telegram OIDC connector is implemented inside the existing Identity
 - مسیر آماده از SSH با اثر انگشت تأییدشده استفاده می‌کند و فقط Linux، وجود Docker فعال، کانتینر remnanode در وضعیت Running و تصویر رسمی remnawave/node را بررسی می‌کند.
 - پورت مدیریت Node و پورت‌های سرویس کاربران روی سرور جدید Probe نمی‌شوند؛ اتصال SSH روی پورت انتخاب‌شده برای بررسی هویت و Docker لازم است. Inbound UUIDهای فعلی فقط از موجودی پنل برای حفظ تنظیمات خوانده می‌شوند و دسترسی زنده آن‌ها روی سرور جدید پیش‌شرط نیست.
 - مسیر آماده هیچ Keygen، Job نصب، SSH write، تغییر VPS یا تغییر Provider اجرا نمی‌کند. فقط Checkpoint بدون Credential در وضعیت running و با نشانگر preparedNode در وضعیت موجود NW-02 ثبت می‌شود.
-- پس از آن همان Preview، تأیید یک‌بارمصرف، انتقال DNS/Host/Node در NW-05، بررسی اتصال پنل و تأیید تست واقعی کلاینت استفاده می‌شود. VPS قبلی تا پذیرش تست واقعی حفظ می‌شود.
+- پس از بررسی آماده‌بودن، همان پیش‌نمایش نهایی و تأیید یک‌بارمصرف NW-05 برای انتقال آدرس‌های DNS/Host/Node استفاده می‌شود. طبق قرارداد جدید #661، تأیید آدرس‌ها عملیات را خاتمه می‌دهد؛ تست واقعی کلاینت پیش از کنارگذاشتن VPS قبلی توصیه می‌شود اما شرط اجباری تکمیل نیست. اصلاح مسیریابی دکمه ادامه در #699 ادغام شده است.
 - بدون Migration، Dependency، جدول، Flag یا Installer موازی. CI و تست‌های Mock جایگزین پذیرش عملی روی VPS و کلاینت واقعی نیستند.
 
 ## NW-05 — اصلاح تشخیص مالکیت Hostهای نودهای دیگر (2026-11-27; merged PR #581, commit ae1bf8c0)
@@ -88,18 +88,18 @@ The reusable Telegram OIDC connector is implemented inside the existing Identity
 - این تغییر فقط نصب‌های آینده را شامل می‌شود و کانتینرهای نود موجود را به‌روزرسانی یا بازسازی نمی‌کند.
 - تنظیمات Docker، شبکه میزبان، پورت مدیریت نود، احراز هویت SSH و مسیر ثبت نود بدون تغییر باقی مانده‌اند.
 
-## CI/CD fast and nightly split — operator-approved (2026-11-18; implementation pending review)
+## CI/CD fast and nightly split — current implementation (2026-12-02)
 
 The operator approved separating routine feedback from full compatibility validation while preserving critical pre-merge database checks:
 
 - **Fast CI:** Every code PR and push runs the full Pest suite on PHP 8.4, PHPStan, Pint, Composer/shell checks, and the Livewire/Vite production build plus JavaScript regression.
 - **Nightly/manual full CI:** PHP 8.5 full compatibility, plus disposable MySQL 8.4 / Redis 7 migration, concurrency, financial-idempotency, queue and rollback smoke tests. PHP 8.4 remains in the nightly run too. Manual `workflow_dispatch` runs the same full suite.
-- **Sensitive PRs:** MySQL/Redis smoke remains pre-merge mandatory for persistence, migration, financial/ledger, concurrency, queue, Provider-lifecycle and unknown/unclassified changes. Only a narrow allowlist of documentation and presentation-only paths skips it.
+- **Sensitive PRs:** MySQL/Redis smoke remains pre-merge mandatory for persistence, migration, financial/ledger, concurrency, queue, Provider-lifecycle and unknown/unclassified changes. Only the exact audited documentation, presentation, Telegram routing and specific regression-test paths listed in `.github/workflows/tests.yml` may skip it ([PR #700](https://github.com/DenaSon/skynet/pull/700)); unknown paths, both sides of renames and unavailable file lists remain fail-closed.
 - **Docs-only PRs:** If every changed path is under `docs/` or is `README.md` / `AGENTS.md`, run `git diff --check` only. Mixed or unknown paths run normal Fast CI.
 - **JavaScript:** Node 22, cache npm downloads (not `node_modules`) keyed by `package.json`, and use `npm install --prefer-offline`. There is currently no npm lockfile; caching does not claim deterministic transitive dependency resolution. No lockfile is hand-authored.
 - `master` remains auto-deploying. Database-sensitive checks must pass on the PR before merge; a post-merge MySQL run cannot protect an already-triggered Production deploy.
 
-Normative policy: [docs/004-STANDARDS.md — CI execution and release validation](004-STANDARDS.md#ci-execution-and-release-validation-policy-normative-2026-11-18). The implementation is in a separate, unmerged CI PR; completion requires its own green PR checks and review. No Production deploy behavior or application feature is changed.
+Normative policy: [docs/004-STANDARDS.md — CI execution and release validation](004-STANDARDS.md#ci-execution-and-release-validation-policy-normative-2026-11-18). The implementation is merged, including Pint preflight and exact-head correction (#697–698) and audited MySQL/Redis path classification (#700). Master pushes run Fast CI; full smoke remains mandatory on sensitive PRs and scheduled/manual runs. See the current standards for the exact gates. No Production deploy behavior or application feature is changed.
 
 ## Reseller daily UX — similar purchases and manual renewal reminders (2026-11-18)
 
