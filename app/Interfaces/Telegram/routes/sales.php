@@ -118,7 +118,7 @@ $bot->onCallbackQueryData('sales:help:simple:{page}', function (Nutgram $bot, st
 
 $bot->onCallbackQueryData('sales:help:{page}', function (Nutgram $bot, string $page): void {
     app(SalesSupportUi::class)->show($bot, $page);
-});
+})->where('page', '[^:]+');
 
 // Plain variants recheck fresh reseller/ownership/Provider rules before display.
 $bot->onCallbackQueryData('sales:health:simple:{cursor}', function (Nutgram $bot, string $cursor): void {
@@ -127,7 +127,7 @@ $bot->onCallbackQueryData('sales:health:simple:{cursor}', function (Nutgram $bot
 
 $bot->onCallbackQueryData('sales:health:{cursor}', function (Nutgram $bot, string $cursor): void {
     app(ResellerServiceHealthUi::class)->show($bot, $cursor);
-});
+})->where('cursor', '[^:]+');
 
 $bot->onCallbackQueryData('sales:report:simple:{days}', function (Nutgram $bot, string $days): void {
     app(ResellerSalesReportUi::class)->show($bot, $days, false);
@@ -135,7 +135,7 @@ $bot->onCallbackQueryData('sales:report:simple:{days}', function (Nutgram $bot, 
 
 $bot->onCallbackQueryData('sales:report:{days}', function (Nutgram $bot, string $days): void {
     app(ResellerSalesReportUi::class)->show($bot, $days);
-});
+})->where('days', '[^:]+');
 
 $bot->onCallbackQueryData('sales:wallet:simple', function (Nutgram $bot): void {
     app(SalesHomeUi::class)->wallet($bot, false);
@@ -247,7 +247,7 @@ $bot->onCallbackQueryData('sales:catalog:preview:simple:{id}:{page}', function (
 
 $bot->onCallbackQueryData('sales:catalog:preview:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(PlanCatalogUi::class)->detail($bot, $id, $page);
-});
+})->where('id', '[^:]+');
 
 $bot->onCallbackQueryData('catalog:list:{page}', function (Nutgram $bot, string $page): void {
     app(PlanCatalogUi::class)->browse($bot, ctype_digit($page) ? min(10000, (int) $page) : 1);
@@ -284,7 +284,7 @@ $bot->onCallbackQueryData('builder:quote:simple:{id}:{gb}:{days}:{page}', functi
 
 $bot->onCallbackQueryData('builder:quote:{id}:{gb}:{days}:{page}', function (Nutgram $bot, string $id, string $gb, string $days, string $page): void {
     app(ResellerBuilderUi::class)->quote($bot, $id, $gb, $days, $page);
-});
+})->where('id', '[^:]+');
 
 $bot->onCallbackQueryData('builder:custom:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(ResellerBuilderUi::class)->custom($bot, $id, $page);
@@ -504,6 +504,10 @@ $bot->onCallbackQueryData('sales:subs:search:page:{cursor}', function (Nutgram $
     app(SalesSubscriptionsUi::class)->customerSearchResults($bot, $cursor);
 });
 
+$bot->onCallbackQueryData('sales:subs:search:detail:{id}:{cursor}:{mode}', function (Nutgram $bot, string $id, string $cursor, string $mode): void {
+    app(SalesSubscriptionsUi::class)->detail($bot, $id, '0', $mode === 'rich', $cursor);
+})->where('id', '[^:]+')->where('cursor', '[^:]+')->where('mode', 'rich|simple');
+
 $bot->onCallbackQueryData('sales:subs:search:cancel', function (Nutgram $bot): void {
     app(SalesSubscriptionsUi::class)->cancelCustomerSearch($bot);
 });
@@ -546,7 +550,7 @@ $bot->onCallbackQueryData('sales:subs:renew:simple:{id}:{cursor}', function (Nut
 
 $bot->onCallbackQueryData('sales:subs:renew:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
     app(SalesSubscriptionsUi::class)->renewal($bot, $id, $cursor);
-});
+})->where('id', '[^:]+');
 
 $bot->onCallbackQueryData('sales:subs:renew:checkout:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
     app(SalesSubscriptionsUi::class)->renewalCheckout($bot, $id, $cursor);
