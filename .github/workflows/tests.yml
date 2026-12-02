@@ -22,6 +22,7 @@ jobs:
   changes:
     name: Detect MySQL-sensitive changes
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     outputs:
       mysql: ${{ steps.detect.outputs.mysql }}
       docs_only: ${{ steps.detect.outputs.docs_only }}
@@ -96,6 +97,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true' }}
     name: Documentation-only validation
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout PR files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,10 +113,11 @@ jobs:
         run: git diff --check "${BASE_SHA}...${HEAD_SHA}"
 
   tests:
-    needs: changes
+    needs: [changes, formatting]
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: PHP 8.4
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,10 +131,11 @@ jobs:
           run-frontend: 'true'
 
   php85:
-    needs: changes
+    needs: [changes, formatting]
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: PHP 8.5
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,10 +149,11 @@ jobs:
           run-frontend: 'false'
 
   static-analysis:
-    needs: changes
+    needs: [changes, formatting]
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Static analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,6 +192,9 @@ jobs:
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Formatting verification
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      patch_ready: ${{ steps.patch.outputs.ready }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,23 +216,119 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-composer-php8.4-
 
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-interaction --no-progress
-
-      - name: Copy environment file
-        run: cp .env.example .env
-
-      - name: Generate app key
-        run: php artisan key:generate
+      - name: Install locked Composer dependencies for Pint
+        run: composer install --prefer-dist --no-interaction --no-progress --no-scripts --no-plugins
 
       - name: Formatting verification
+        id: pint
         run: vendor/bin/pint --test -v
 
+      - name: Prepare formatting-only patch on an eligible internal PR
+        id: patch
+        if: ${{ failure() && steps.pint.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.ref != 'master' && !endsWith(github.event.pull_request.head.ref, '.x') }}
+        run: |
+          set -euo pipefail
+          vendor/bin/pint -v
+          git diff --binary --no-ext-diff > "${RUNNER_TEMP}/pint.patch"
+          if [[ -s "${RUNNER_TEMP}/pint.patch" ]]; then
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Transfer the formatting patch to the isolated writer
+        if: ${{ failure() && steps.patch.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pint-autofix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pint.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  pint-autofix:
+    needs: formatting
+    if: ${{ always() && !cancelled() && needs.formatting.result == 'failure' && needs.formatting.outputs.patch_ready == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.ref != 'master' && !endsWith(github.event.pull_request.head.ref, '.x') }}
+    name: Apply Pint corrections
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      # No Composer/PHP/project scripts are executed with a write-capable token.
+      - name: Checkout the exact original PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the patch from this workflow attempt
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: pint-autofix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pint-patch
+
+      - name: Validate patch and commit on the unchanged development branch
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ secrets.PINT_AUTOFIX_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          target="refs/heads/${HEAD_REF}"
+          git check-ref-format "${target}"
+          case "${HEAD_REF}" in master|*.x) exit 1 ;; esac
+          [[ "$(git rev-parse HEAD)" == "${HEAD_SHA}" ]]
+          if [[ "$(git log -1 --format=%s)" == 'style: apply Pint formatting' ]]; then
+            echo "Pint correction already attempted for this head; inspect manually."
+            exit 1
+          fi
+
+          # Reject stale, closed, retargeted or moved PRs before writing.
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '[.state,.base.ref,.head.repo.full_name,.head.ref,.head.sha] | @tsv' > "${RUNNER_TEMP}/current-pr"
+          IFS=$'\t' read -r state base repo branch sha < "${RUNNER_TEMP}/current-pr"
+          [[ "${state}" == open && "${base}" == master && "${repo}" == "${GITHUB_REPOSITORY}" \
+            && "${branch}" == "${HEAD_REF}" && "${sha}" == "${HEAD_SHA}" ]]
+
+          git apply --index "${RUNNER_TEMP}/pint-patch/pint.patch"
+          # Only ordinary content modifications to PHP files already in this PR.
+          # Reject additions/deletions/renames/mode changes and unrelated paths.
+          git diff --cached --diff-filter=ACDRTUXB --quiet
+          [[ -z "$(git diff --cached --summary)" ]]
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          def paths(*args):
+              return set(subprocess.check_output(["git", "diff", "--name-only", "-z", *args]).split(b"\0")) - {b""}
+
+          changed = paths("--cached")
+          allowed = paths(os.environ["BASE_SHA"] + "...HEAD")
+          if not changed or not changed <= allowed or any(
+              not p.endswith(b".php") or p.startswith(b".github/") or os.path.islink(p)
+              for p in changed
+          ):
+              raise SystemExit("Unsafe or out-of-scope formatting patch; correct manually.")
+          PY
+
+          git -c core.hooksPath=/dev/null -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'style: apply Pint formatting'
+          [[ "$(git rev-parse HEAD^)" == "${HEAD_SHA}" ]]
+          gh auth setup-git
+          # Exact lease rejects a concurrent push or deletion; this commit is
+          # a verified direct child of the original head, not a history rewrite.
+          git push --force-with-lease="${target}:${HEAD_SHA}" origin "HEAD:${target}"
+          echo "Formatting correction committed. The new head must pass fresh PR CI."
+
   mysql-migration:
-    needs: changes
+    needs: [changes, formatting]
     if: ${{ needs.changes.outputs.mysql == 'true' }}
     name: MySQL migration and rollback
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       redis:
         image: redis:7-alpine
