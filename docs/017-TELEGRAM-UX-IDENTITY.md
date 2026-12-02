@@ -14,6 +14,10 @@ Trusted Super Admin only, private Admin Bot Control Panel → «گزارش‌ه�
 
 On the existing private Admin Bot receipt-review amount step, keep free-text Toman entry and add fixed shortcuts. Purchase receipts show **125,000**, **275,000**, **65,000**, **175,000** and **525,000 toman**, in that order; wallet top-up receipts show **1,000,000** then **750,000 toman**. Button captions contain only the amount. A selection is accepted only from the active matching Admin review stage and is passed through the same amount parsing and exact order/top-up comparison as manual text. Mismatches remain blocked and retain the shortcuts for correction. No automatic approval, price/checkout change, ledger write or change to the existing final reference and one-use approval is introduced.
 
+## Host remark — manual editing (2026-12-01)
+
+Use the native CopyTextButton to copy the complete current Host remark without altering it, including emoji, punctuation and placeholders (#688). Retain copy and cancel on invalid/unchanged input and keep the existing preview and confirmation for changes. Copying does not perform a Provider mutation. Real Telegram rendering remains separate from source tests.
+
 ## NW-05 — final replacement UX (2026-11-30)
 
 One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. Preserve status/recovery actions for legacy checkpoints. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
@@ -343,7 +347,7 @@ The nine-phase [Sales and Reseller Rich UX roadmap](032-SALES-RICH-UX-ROADMAP.md
 
 **Permanent design guidance for these Sales scopes:** show status, final quoted price, balance and primary action without requiring a `<details>` expansion; use Rich expandable blocks only for secondary data. Prefer in-content contextual CTA buttons (`RichMessageButton`/`callback_data`) on supported clients, but **do not presume** they work everywhere: pilot them in Phase 03 and preserve native InlineKeyboard fallback. Native multi-step forms, Contact input and all sensitive payment confirmations remain unchanged. Every callback must recheck role, owner, current quote/plan readiness and transaction safety. Preserve old callback navigation, copy, RTL, Persian calendar and safe escapes. Never add public credentials to a Rich body.
 
-**Current CI release contract (PR #253):** full PHP 8.4 test suite plus PHPStan/Pint on every PR; conservative MySQL/Redis trigger on PR changes, full MySQL/Redis on master and nightly, PHP 8.5 full suite nightly. Run additional sensitive checks when warranted. Historical PHP 8.4/8.5-per-PR statements elsewhere in this document describe earlier policy and are superseded for future Sales UI PRs; they are not evidence of live acceptance.
+**Current CI release contract (2026-12-02):** full PHP 8.4 test suite plus PHPStan/Pint and frontend validation on code PRs; conditional MySQL/Redis on PR changes using the exact audited allowlist (#700), Fast CI on master pushes, full MySQL/Redis and PHP 8.5 on nightly/manual runs. Docs-only PRs use the existing documentation check. See [CI standards](004-STANDARDS.md). Run additional sensitive checks when warranted. Historical PHP 8.4/8.5-per-PR statements elsewhere in this document describe earlier policy and are superseded for future Sales UI PRs; they are not evidence of live acceptance.
 
 ## Sales service Rich Messages — opt-in client validation (2026-10-27)
 
@@ -525,8 +529,8 @@ Review this standard before every future Telegram UI feature.
 - In the replacement wizard, offer two explicit paths: «استفاده از Node آماده» and «نصب خودکار روی سرور خالی». The purchased Cloud VPS handoff continues to use automatic installation.
 - The prepared path requires private root SSH and explicit approval of the displayed host fingerprint. Its read-only baseline checks only Linux, Docker availability, the running remnanode container and the official remnawave/node image.
 - Do not probe Node management/client ports, Inbound reachability on the new VPS or real-client connectivity before activation. Existing Inbound UUIDs are read only from the current panel inventory to preserve the existing Node configuration.
-- The prepared path must not generate a key, queue an installer, write over SSH or mutate the VPS/provider. After a separate one-use handoff confirmation, reuse the existing NW-05 preview, DNS/Host/Node transfer, reconciliation and client-acceptance flow.
-- Keep the old VPS online until a real client test is accepted. Refresh/status screens must not imply that a prepared checkpoint is a live panel connection.
+- The prepared path must not generate a key, queue an installer, write over SSH or mutate the VPS/provider. After the one-use prepared-server handoff, reuse the existing NW-05 final preview, one-use cutover confirmation, DNS/Host/Node transfer and read-only reconciliation. The `nw5:ready:{uuid}` and `nw5:ready:confirm:{token}` routes use disjoint UUID and 32-character hexadecimal token constraints ([#699](https://github.com/DenaSon/skynet/pull/699)); preserve existing payloads.
+- Under the current #661 contract, verified address transfer completes the operation. Recommend keeping the old VPS online until a real client test succeeds, but do not require a separate client acceptance to close the operation. Refresh/status screens must not imply that a prepared checkpoint is a live panel connection.
 
 ## UXR-03 Sales/Admin payment-to-connection message contract
 

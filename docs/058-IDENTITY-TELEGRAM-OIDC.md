@@ -1,6 +1,6 @@
 # DenaGate Identity — Telegram OpenID Connect
 
-**Status:** Source implementation in [PR #622](https://github.com/DenaSon/skynet/pull/622); required CI is green. Not merged or deployed; BotFather configuration, Runflare secrets and real browser acceptance remain.
+**Status (2026-12-02):** [PR #622](https://github.com/DenaSon/skynet/pull/622) is merged to master (`fa0f00a6`); follow-up cross-tab challenge correction [#633](https://github.com/DenaSon/skynet/pull/633) and progressive CRM-only Turnstile [#634](https://github.com/DenaSon/skynet/pull/634) are merged. Actual BotFather/Runflare configuration and deployed browser authentication are separate operational evidence.
 **Date:** 2026-11-28
 **First consumer:** Root-only CRM at `crm.denagate.ir`
 
