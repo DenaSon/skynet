@@ -714,7 +714,7 @@ final readonly class SalesCheckoutUi
             }
             $keyboard->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'sales:wallet'));
         }
-        if ($order->planId !== null && $sourceRenewal === null) {
+        if ($order->status === 'fulfilled' && $order->planId !== null && $sourceRenewal === null) {
             $keyboard->addRow(InlineKeyboardButton::make(
                 '🛒 خرید جدید همین پلن',
                 callback_data: 'sales:checkout:new:'.$order->id,

@@ -146,6 +146,7 @@ it('confirms member wallet purchase once and retains existing bank payment as an
 
         return str_contains($kb, 'sales:checkout:wallet:')
             && str_contains($kb, 'sales:payment:receipt:')
+            && ! str_contains($kb, 'sales:checkout:new:')
             && str_contains($body['text'], 'شماره کارت: 6037991234567890')
             && str_contains($kb, 'copy_text')
             && ! str_contains($body['text'], 'پرداخت سفارش');
@@ -339,7 +340,15 @@ it('shows one copyable bank payment page without arming purchase receipt intake'
                 && str_contains($body['text'], '&lt;Test &amp; Bank&gt;')
                 && $keyboard[0][0]['copy_text']['text'] === '6037991234567890'
                 && $keyboard[0][1]['copy_text']['text'] === '100000'
-                && str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:payment:receipt:');
+                && count($keyboard) === 3
+                && count($keyboard[0]) === 2
+                && count($keyboard[1]) === 1
+                && count($keyboard[2]) === 2
+                && str_starts_with($keyboard[1][0]['callback_data'], 'sales:payment:receipt:')
+                && $keyboard[1][0]['style'] === 'success'
+                && $keyboard[2][0]['callback_data'] === 'menu:plan-catalog'
+                && $keyboard[2][1]['callback_data'] === 'menu:home'
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:checkout:new:');
         }, index: 1);
     $payKey = TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$buyer->id);
     expect(Cache::has($payKey))->toBeFalse();
@@ -943,6 +952,7 @@ it('sends zero-balance reseller to wallet top-up without purchase receipt', func
         return str_contains($buttons, 'sales:wallet:topup:shortfall:')
             && str_contains((string) $body['text'], 'اعتبار فعلی:')
             && str_contains((string) $body['text'], 'کسری اعتبار:')
+            && ! str_contains($buttons, 'sales:checkout:new:')
             && ! str_contains($buttons, 'sales:payment:start:');
     }, index: 0);
     $amount = intdiv((int) DB::table('sales_orders')->where('id', $id)->value('total_price_rials') + 9, 10);
@@ -1169,6 +1179,16 @@ it('shows receipt-aware owned order history with one contextual action in both l
                 && str_contains($text, 'پرداخت تأیید شده؛ در انتظار فعال‌سازی')
                 && str_contains($text, 'سرویس فعال یا تمدید شده');
         }, index: 1);
+    }
+
+    foreach ($orders as $state => $id) {
+        $bot->hearCallbackQueryData('sales:checkout:view:'.$id)->reply()
+            ->assertRaw(static function (Request $request) use ($state, $id): bool {
+                $body = uxr02Payload($request);
+                $buttons = collect($body['reply_markup']['inline_keyboard'])->flatten(1)->keyBy('callback_data');
+
+                return $buttons->has('sales:checkout:new:'.$id) === ($state === 'fulfilled');
+            }, index: 1);
     }
 
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(2)
