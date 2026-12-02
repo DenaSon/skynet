@@ -180,10 +180,9 @@ final readonly class SalesSubscriptionsUi
             $keyboard->addRow(InlineKeyboardButton::make('🔎 جستجوی مشتری', callback_data: 'sales:subs:search:start'));
         }
 
-        $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'sales:subs:list:'.$cursor))
-            ->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
-            ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'),
+                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         $plain = trim(implode("\n", $lines));
         if ($memberRich !== null) {
@@ -269,6 +268,7 @@ final readonly class SalesSubscriptionsUi
         $resellerOverview = '';
         $resellerGuidance = '';
         $reminder = null;
+        $usageUnavailable = false;
 
         if ($details->canRequestLink) {
             TelegramUi::activity($bot);
@@ -371,6 +371,7 @@ final readonly class SalesSubscriptionsUi
                     ));
                 }
             } catch (Throwable) {
+                $usageUnavailable = true;
                 $reminder = null;
                 $lines[] = 'وضعیت سرویس: <b>⚪ فعلاً قابل بررسی نیست</b>';
                 $lines[] = '<blockquote>دریافت وضعیت لحظه‌ای ممکن نشد. کمی بعد «بررسی دوباره» را بزنید.</blockquote>';
@@ -413,10 +414,12 @@ final readonly class SalesSubscriptionsUi
             ? 'sales:subs:view:'.$orderId.':'.$cursor
             : 'sales:subs:search:detail:'.$orderId.':'.$searchCursor.':rich';
         $simpleKeyboard = clone $keyboard;
-        $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
-            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
-                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'));
+        if ($usageUnavailable) {
+            $simpleKeyboard->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh));
+        }
+        $simpleKeyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
+            InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         if (! $rich) {
             $this->render($bot, implode("\n", $lines), $simpleKeyboard, false);
@@ -424,10 +427,12 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'),
-            InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
-                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'));
+        if ($usageUnavailable) {
+            $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back),
+            InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         $heading = $resellerId !== null
             ? '👤 '.($customerLabel === null
@@ -880,8 +885,7 @@ final readonly class SalesSubscriptionsUi
             ."\nفقط اطلاعات مشتریان سرویس‌های شما جستجو می‌شوند."
             ."\n\n<blockquote>فرم تا ۱۰ دقیقه اعتبار دارد.</blockquote>",
             InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:subs:search:cancel'))
-                ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:search:cancel')));
+                ->addRow(InlineKeyboardButton::make('◀️ انصراف و بازگشت', callback_data: 'sales:subs:search:cancel')));
     }
 
     /** Consume only the pending search input; unrelated free-text routes remain untouched. */
