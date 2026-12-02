@@ -30,7 +30,13 @@ final class OrderReader
         return $this->visibleInPurchaseLists(
             DB::table('sales_orders')->where('buyer_user_id', $buyerId)->whereNotNull('plan_id'),
             'sales_orders',
-        )->orderByDesc('id')->limit(10)->get()
+        )->select('sales_orders.*')->addSelect([
+            'latest_receipt_status' => DB::table('sales_bank_payment_claims as claims')
+                ->select('claims.status')
+                ->whereColumn('claims.sales_order_id', 'sales_orders.id')
+                ->whereColumn('claims.buyer_user_id', 'sales_orders.buyer_user_id')
+                ->orderByDesc('claims.id')->limit(1),
+        ])->orderByDesc('sales_orders.id')->limit(10)->get()
             ->map(fn (object $row): OrderDetails => $this->map($row))->all();
     }
 
@@ -303,6 +309,7 @@ final class OrderReader
             pricingRevision: ($row->pricing_revision ?? null) === null ? null : (int) $row->pricing_revision,
             internalSquadUuid: ($row->internal_squad_uuid ?? null) === null ? null : (string) $row->internal_squad_uuid,
             buyerCategory: ($row->buyer_category ?? null) === null ? null : (string) $row->buyer_category,
+            latestReceiptStatus: ($row->latest_receipt_status ?? null) === null ? null : (string) $row->latest_receipt_status,
         );
     }
 }
