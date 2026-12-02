@@ -24,5 +24,6 @@ final readonly class OrderDetails
         public ?int $pricingRevision = null,
         public ?string $internalSquadUuid = null,
         public ?string $buyerCategory = null,
+        public ?string $latestReceiptStatus = null,
     ) {}
 }
