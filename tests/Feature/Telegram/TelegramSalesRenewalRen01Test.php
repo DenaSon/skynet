@@ -435,11 +435,11 @@ function ren01PendingResellerRenewal(bool $topupsEnabled): array
     return ['bot' => ren01Bot($data['telegram']), 'renewal' => $renewal];
 }
 
-it('shows a short bold quoted renewal credit warning with exactly two ordered buttons', function (): void {
+it('shows a short bold quoted renewal credit warning with amounts and contextual navigation', function (): void {
     $data = ren01PendingResellerRenewal(true);
 
     $data['bot']->hearCallbackQueryData('sales:checkout:view:'.$data['renewal'])->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
+        ->assertRaw(static function (NutgramRequest $request) use ($data): bool {
             $payload = ren01Payload($request);
             $text = (string) ($payload['text'] ?? '');
             $buttons = $payload['reply_markup']['inline_keyboard'] ?? [];
@@ -454,13 +454,17 @@ it('shows a short bold quoted renewal credit warning with exactly two ordered bu
                 && str_contains($text, 'مبلغ تمدید:')
                 && ! str_contains($text, 'اعتبار کافی نیست یا پرداخت از اعتبار موقتاً غیرفعال است')
                 && ! str_contains($text, 'در انتظار پرداخت')
-                && count($buttons) === 2
+                && str_contains($text, 'اعتبار فعلی:')
+                && str_contains($text, 'کسری اعتبار:')
+                && count($buttons) === 4
                 && count($buttons[0]) === 1
                 && ($buttons[0][0]['text'] ?? null) === '➕ افزایش اعتبار'
                 && ($buttons[0][0]['style'] ?? null) === 'success'
-                && ($buttons[0][0]['callback_data'] ?? null) === 'sales:wallet:topup'
+                && ($buttons[0][0]['callback_data'] ?? null) === 'sales:wallet:topup:shortfall:'.$data['renewal']
                 && ($buttons[1][0]['text'] ?? null) === '💰 اعتبار من'
-                && ($buttons[1][0]['callback_data'] ?? null) === 'sales:wallet';
+                && ($buttons[1][0]['callback_data'] ?? null) === 'sales:wallet'
+                && str_starts_with((string) ($buttons[2][0]['callback_data'] ?? ''), 'sales:subs:view:')
+                && ($buttons[3][0]['callback_data'] ?? null) === 'sales:checkout:orders';
         }, index: 1);
 
     expect(DB::table('sales_orders')->where('id', $data['renewal'])->value('status'))->toBe('pending_payment')
@@ -481,8 +485,10 @@ it('never advertises an unavailable top-up action on an insufficient renewal', f
 
             return str_contains($text, '<b>❌ اعتبار شما کافی نیست</b>')
                 && str_contains($text, 'افزایش اعتبار فعلاً در دسترس نیست')
-                && count($buttons) === 1
+                && count($buttons) === 3
                 && ($buttons[0][0]['callback_data'] ?? null) === 'sales:wallet'
+                && str_starts_with((string) ($buttons[1][0]['callback_data'] ?? ''), 'sales:subs:view:')
+                && ($buttons[2][0]['callback_data'] ?? null) === 'sales:checkout:orders'
                 && ! str_contains(json_encode($buttons, JSON_THROW_ON_ERROR), 'sales:wallet:topup');
         }, index: 1);
     expect(DB::table('sales_order_settlements')->count())->toBe(0);

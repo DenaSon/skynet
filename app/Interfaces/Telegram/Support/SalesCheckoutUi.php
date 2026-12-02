@@ -146,11 +146,15 @@ final readonly class SalesCheckoutUi
 
                 return;
             }
-            if (! $bankAvailable && ! app(ResolveSalesBuyer::class)->isReseller($buyer)
-                && ($this->walletBalance($buyer) ?? 0) < $quote->totalPriceRials) {
-                $this->notice($bot, 'اعتبار شما برای این پلن کافی نیست و پرداخت بانکی فعلاً در دسترس نیست.');
+            if (! $bankAvailable && ! app(ResolveSalesBuyer::class)->isReseller($buyer)) {
+                $balance = $this->walletBalance($buyer);
+                if (($balance ?? 0) < $quote->totalPriceRials) {
+                    $this->notice($bot, 'اعتبار شما برای این پلن کافی نیست و پرداخت بانکی فعلاً در دسترس نیست.'
+                        .($balance === null ? '' : "\nمبلغ سفارش: ".TelegramUi::toman($quote->totalPriceRials).' تومان'
+                            .$this->shortfallText($balance, $quote->totalPriceRials)));
 
-                return;
+                    return;
+                }
             }
 
             // Lock the buyer's selection; durable order snapshots remain the
@@ -283,6 +287,49 @@ final readonly class SalesCheckoutUi
         }
 
         $this->showOrder($bot, $order);
+    }
+
+    /** Recalculate an owned order's shortfall before offering a normal top-up. */
+    public function topupShortfall(Nutgram $bot, string $id): void
+    {
+        $buyer = $this->buyer($bot);
+        if ($buyer === null) {
+            return;
+        }
+        if (! $this->positive($id)) {
+            $this->notice($bot, 'سفارش در دسترس نیست.');
+
+            return;
+        }
+
+        try {
+            $order = $this->orders->findPlan($buyer, (int) $id);
+            $receipt = $this->payments->latestReceiptStatus(
+                SubscriptionViewer::telegram((int) $this->private->id($bot)), $order->id,
+            );
+        } catch (AuthorizationException|ValidationException) {
+            $this->notice($bot, 'سفارش در دسترس نیست.');
+
+            return;
+        }
+
+        $balance = $this->walletBalance($buyer);
+        if ($order->status !== 'pending_payment' || $receipt === 'submitted'
+            || $balance === null || $balance >= $order->totalPriceRials) {
+            $this->showOrder($bot, $order);
+
+            return;
+        }
+
+        try {
+            $this->customerLabels->assertPendingDetails($buyer, $order->id);
+        } catch (AuthorizationException|ValidationException) {
+            $this->viewOrder($bot, $id);
+
+            return;
+        }
+
+        app(WalletTopupUi::class)->start($bot, intdiv($order->totalPriceRials - $balance + 9, 10), $order->id);
     }
 
     /** First confirmation step: read-only, expires after five minutes. */
@@ -616,10 +663,12 @@ final readonly class SalesCheckoutUi
             $buttons = InlineKeyboardMarkup::make();
             if ($topupAvailable) {
                 $buttons->addRow(InlineKeyboardButton::make(
-                    '➕ افزایش اعتبار', callback_data: 'sales:wallet:topup', style: ButtonStyle::SUCCESS,
+                    '➕ افزایش اعتبار', callback_data: 'sales:wallet:topup:shortfall:'.$order->id, style: ButtonStyle::SUCCESS,
                 ));
             }
-            $buttons->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'sales:wallet'));
+            $buttons->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'sales:wallet'))
+                ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس', callback_data: 'sales:subs:view:'.$sourceRenewal.':0'))
+                ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders'));
 
             $guidance = $topupAvailable
                 ? 'برای تمدید این سرویس، ابتدا اعتبار پنل خود را افزایش دهید.'
@@ -632,7 +681,8 @@ final readonly class SalesCheckoutUi
                 ."\nپلن: ".TelegramUi::escape($this->safe($order->productName))
                 ."\nحجم: ".($order->trafficGb === null ? 'نامحدود' : $order->trafficGb.' گیگابایت')
                 ."\nمدت: {$order->durationDays} روز"
-                ."\nمبلغ تمدید: ".TelegramUi::toman($order->totalPriceRials).' تومان</blockquote>',
+                ."\nمبلغ تمدید: ".TelegramUi::toman($order->totalPriceRials).' تومان'
+                .$this->shortfallText($balance, $order->totalPriceRials).'</blockquote>',
                 $buttons,
                 html: true,
             );
@@ -659,7 +709,7 @@ final readonly class SalesCheckoutUi
             && ! $walletEligible) {
             if (config('billing.topups_enabled', false) === true) {
                 $keyboard->addRow(InlineKeyboardButton::make(
-                    '➕ افزایش اعتبار', callback_data: 'sales:wallet:topup',
+                    '➕ افزایش اعتبار', callback_data: $balance === null ? 'sales:wallet:topup' : 'sales:wallet:topup:shortfall:'.$order->id,
                 ));
             }
             $keyboard->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'sales:wallet'));
@@ -687,6 +737,8 @@ final readonly class SalesCheckoutUi
             ."\n".($isReseller ? 'قیمت مخصوص پنل فروش' : 'مبلغ ثبت‌شده').': '
             .TelegramUi::toman($order->totalPriceRials).' تومان'
             ."\nوضعیت: {$status}"
+            .($order->status === 'pending_payment' && $latestReceipt !== 'submitted' && $balance !== null && $balance < $order->totalPriceRials
+                ? $this->shortfallText($balance, $order->totalPriceRials) : '')
             .($card !== null && $walletEligible
                 ? "\nشماره کارت: {$card}\nپس از واریز، «ارسال رسید پرداخت» را انتخاب کنید." : '')
             ."\n\n".($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
@@ -696,6 +748,12 @@ final readonly class SalesCheckoutUi
                 : $this->orderHint($order, $latestReceipt)),
             $keyboard,
         );
+    }
+
+    private function shortfallText(int $balance, int $price): string
+    {
+        return "\nاعتبار فعلی: ".TelegramUi::toman($balance).' تومان'
+            ."\nکسری اعتبار: ".TelegramUi::toman($price - $balance).' تومان';
     }
 
     private function orderHint(OrderDetails $order, ?string $receipt): string

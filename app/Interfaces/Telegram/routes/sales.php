@@ -149,6 +149,10 @@ $bot->onCallbackQueryData('sales:wallet:topup', function (Nutgram $bot): void {
     app(WalletTopupUi::class)->start($bot);
 });
 
+$bot->onCallbackQueryData('sales:wallet:topup:shortfall:{id}', function (Nutgram $bot, string $id): void {
+    app(SalesCheckoutUi::class)->topupShortfall($bot, $id);
+})->where('id', '[1-9][0-9]{0,14}');
+
 $bot->onCallbackQueryData('sales:wallet:topup:quick:{toman}', function (Nutgram $bot, string $toman): void {
     app(WalletTopupUi::class)->quick($bot, $toman);
 });

@@ -940,9 +940,29 @@ it('sends zero-balance reseller to wallet top-up without purchase receipt', func
         $body = uxr02Payload($req);
         $buttons = json_encode($body['reply_markup'], JSON_THROW_ON_ERROR);
 
-        return str_contains($buttons, 'sales:wallet:topup')
+        return str_contains($buttons, 'sales:wallet:topup:shortfall:')
+            && str_contains((string) $body['text'], 'اعتبار فعلی:')
+            && str_contains((string) $body['text'], 'کسری اعتبار:')
             && ! str_contains($buttons, 'sales:payment:start:');
     }, index: 0);
+    $amount = intdiv((int) DB::table('sales_orders')->where('id', $id)->value('total_price_rials') + 9, 10);
+    $bot->hearCallbackQueryData('sales:wallet:topup:shortfall:'.$id)->reply()
+        ->assertRaw(static function (Request $request) use ($id, $amount): bool {
+            $buttons = json_encode(uxr02Payload($request)['reply_markup'], JSON_THROW_ON_ERROR);
+
+            return str_contains($buttons, 'sales:wallet:topup:quick:'.$amount)
+                && str_contains($buttons, 'sales:checkout:view:'.$id);
+        }, index: 1);
+    expect(DB::table('billing_topups')->count())->toBe(0);
+    $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.($amount + 1))->reply();
+    expect(DB::table('billing_topups')->count())->toBe(0);
+    $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.$amount)->reply()
+        ->assertRaw(static fn (Request $request): bool => str_contains(json_encode(uxr02Payload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:checkout:view:'.$id), index: 1);
+    $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.$amount)->reply();
+    expect(DB::table('billing_topups')->count())->toBe(1)
+        ->and((int) DB::table('billing_topups')->value('amount_rials'))->toBe($amount * 10)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+
     expect(DB::table('sales_orders')->where('id', $id)->value('status'))->toBe('pending_payment')
         ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0);
 });
