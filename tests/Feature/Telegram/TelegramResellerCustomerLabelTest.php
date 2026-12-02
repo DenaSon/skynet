@@ -447,6 +447,25 @@ it('pages matching names and protects missing state, group chats and revoked res
                     && ! str_contains($keyboard, 'sales:subs:list:0');
             }, index: 2);
     }
+    $bot->hearCallbackQueryData("sales:subs:label:edit:{$order}:s{$cursor}")->reply()
+        ->assertRaw(static function (Request $request) use ($order, $cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:view:{$order}:s{$cursor}");
+        }, index: 1);
+    expect(Cache::get($key)['mode'])->toBe('results');
+    $bot->hearCallbackQueryData('sales:subs:label:cancel')->reply()
+        ->assertRaw(static function (Request $request) use ($order, $cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:view:{$order}:s{$cursor}");
+        }, index: 1);
+    $bot->hearCallbackQueryData("sales:subs:view:{$order}:s{$cursor}")->reply()
+        ->assertRaw(static function (Request $request) use ($cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:search:page:'.$cursor);
+        }, index: 2);
     $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
         ->assertRaw(static fn (Request $request): bool => str_contains(rslRichHtml($request), 'مشتری آزمایشی 2'), index: 1);
 
