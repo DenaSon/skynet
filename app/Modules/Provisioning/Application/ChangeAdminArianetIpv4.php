@@ -555,10 +555,10 @@ final readonly class ChangeAdminArianetIpv4
         }
 
         $query->update([
-                'status' => 'superseded',
-                'active_server_id' => null,
-                'updated_at' => now(),
-            ]);
+            'status' => 'superseded',
+            'active_server_id' => null,
+            'updated_at' => now(),
+        ]);
     }
 
     /** @param array<string,mixed> $node
