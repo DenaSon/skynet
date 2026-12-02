@@ -115,10 +115,8 @@ final readonly class ResellerServiceHealthUi
         $lines[] = '<blockquote>آمار و انقضای نزدیک فقط برای همین صفحه است (حداکثر ۶ سرویس). '
             .'اگر استعلامی ممکن نباشد، «نامشخص» نمایش داده می‌شود؛ وضعیت داخلی به‌معنای تأیید لحظه‌ای نیست. '
             .'«نیازمند پیگیری» می‌تواند شامل سرویس فعال با حجم یا اعتبار رو به پایان باشد.</blockquote>';
-        $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی صفحه',
-            callback_data: 'sales:health:'.$cursor))
-            ->addRow(InlineKeyboardButton::make('📊 گزارش فروش', callback_data: 'sales:report:30'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+        $buttons->addRow(InlineKeyboardButton::make('📊 گزارش فروش', callback_data: 'sales:report:30'),
+            InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         $text = trim(implode("\n", $lines));
         if ($rich) {
