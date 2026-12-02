@@ -129,7 +129,7 @@ final readonly class SalesTrialUi
                 'ACTIVE' => '🟢 فعال', 'DISABLED' => '⏸️ غیرفعال', default => 'فعلاً قابل استفاده نیست',
             };
             $readyToConnect = ! $live->ended() && $live->providerStatus === 'ACTIVE';
-            $keyboard = $this->buttons(connection: $readyToConnect, guide: $readyToConnect);
+            $keyboard = $this->buttons(connection: $readyToConnect, guide: $readyToConnect, status: ! $readyToConnect);
             $text = '<b>🧪 تست رایگان</b>'."\n\nوضعیت: {$label}"
                 ."\nحجم باقی‌مانده: <b>".number_format($live->remainingBytes / 1048576, 1).' مگابایت</b>'
                 ."\nزمان باقی‌مانده: <b>".intdiv($minutes, 60).' ساعت و '.($minutes % 60).' دقیقه</b>';
@@ -433,7 +433,7 @@ final readonly class SalesTrialUi
         return 'telegram:sales:trial:'.$userId;
     }
 
-    private function buttons(bool $connection = false, bool $guide = false, ?string $copyLink = null): InlineKeyboardMarkup
+    private function buttons(bool $connection = false, bool $guide = false, ?string $copyLink = null, bool $status = true): InlineKeyboardMarkup
     {
         $keyboard = InlineKeyboardMarkup::make();
         if ($connection) {
@@ -448,9 +448,11 @@ final readonly class SalesTrialUi
             $keyboard->addRow(InlineKeyboardButton::make('📚 راهنمای اتصال', callback_data: 'sales:help:apps'));
         }
 
-        return $keyboard
-            ->addRow(InlineKeyboardButton::make('🔄 وضعیت تست', callback_data: 'sales:trial'))
-            ->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
+        if ($status) {
+            $keyboard->addRow(InlineKeyboardButton::make('🔄 وضعیت تست', callback_data: 'sales:trial'));
+        }
+
+        return $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('💬 پشتیبانی', callback_data: 'sales:support'),
                 InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
