@@ -956,7 +956,8 @@ it('sends zero-balance reseller to wallet top-up without purchase receipt', func
     expect(DB::table('billing_topups')->count())->toBe(0);
     $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.($amount + 1))->reply();
     expect(DB::table('billing_topups')->count())->toBe(0);
-    $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.$amount)->reply();
+    $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.$amount)->reply()
+        ->assertRaw(static fn (Request $request): bool => str_contains(json_encode(uxr02Payload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:checkout:view:'.$id), index: 1);
     $bot->hearCallbackQueryData('sales:wallet:topup:quick:'.$amount)->reply();
     expect(DB::table('billing_topups')->count())->toBe(1)
         ->and((int) DB::table('billing_topups')->value('amount_rials'))->toBe($amount * 10)
