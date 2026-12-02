@@ -401,10 +401,10 @@ $bot->onCallbackQueryData('nw5:install:{uuid}', function (Nutgram $bot, string $
 });
 $bot->onCallbackQueryData('nw5:ready:confirm:{token}', function (Nutgram $bot, string $token): void {
     app(AdminNodeSetupUi::class)->confirmReadyReplacement($bot, $token);
-});
+})->where('token', '[a-f0-9]{32}');
 $bot->onCallbackQueryData('nw5:ready:{uuid}', function (Nutgram $bot, string $uuid): void {
     app(AdminNodeSetupUi::class)->beginReadyReplacement($bot, $uuid);
-});
+})->where('uuid', '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}');
 $bot->onCallbackQueryData('nw5:resume:{identifier}', function (Nutgram $bot, string $identifier): void {
     app(AdminNodeSetupUi::class)->replacementOverview($bot, $identifier);
 });
