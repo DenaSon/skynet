@@ -247,7 +247,7 @@ $bot->onCallbackQueryData('sales:catalog:preview:simple:{id}:{page}', function (
 
 $bot->onCallbackQueryData('sales:catalog:preview:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(PlanCatalogUi::class)->detail($bot, $id, $page);
-})->where('id', '[^:]+');
+})->where('id', '[^:]+')->where('page', '[^:]+');
 
 $bot->onCallbackQueryData('catalog:list:{page}', function (Nutgram $bot, string $page): void {
     app(PlanCatalogUi::class)->browse($bot, ctype_digit($page) ? min(10000, (int) $page) : 1);
@@ -284,7 +284,7 @@ $bot->onCallbackQueryData('builder:quote:simple:{id}:{gb}:{days}:{page}', functi
 
 $bot->onCallbackQueryData('builder:quote:{id}:{gb}:{days}:{page}', function (Nutgram $bot, string $id, string $gb, string $days, string $page): void {
     app(ResellerBuilderUi::class)->quote($bot, $id, $gb, $days, $page);
-})->where('id', '[^:]+');
+})->where('id', '[^:]+')->where('gb', '[^:]+')->where('days', '[^:]+')->where('page', '[^:]+');
 
 $bot->onCallbackQueryData('builder:custom:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(ResellerBuilderUi::class)->custom($bot, $id, $page);
@@ -550,7 +550,7 @@ $bot->onCallbackQueryData('sales:subs:renew:simple:{id}:{cursor}', function (Nut
 
 $bot->onCallbackQueryData('sales:subs:renew:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
     app(SalesSubscriptionsUi::class)->renewal($bot, $id, $cursor);
-})->where('id', '[^:]+');
+})->where('id', '[^:]+')->where('cursor', '[^:]+');
 
 $bot->onCallbackQueryData('sales:subs:renew:checkout:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
     app(SalesSubscriptionsUi::class)->renewalCheckout($bot, $id, $cursor);
