@@ -343,11 +343,11 @@ it('sets the polling deadline to sixteen seconds without relaxing per-request ti
         ->and($timeout->invoke(null, 99_999_999))->toBeNull();
 });
 
-it('logs bounded poll timings for completed checks without exposing targets', function (): void {
+it('logs bounded poll timings for completed checks at debug level without exposing targets', function (): void {
     Log::spy();
     flt03Scan();
 
-    Log::shouldHaveReceived('info')->once()->withArgs(
+    Log::shouldHaveReceived('debug')->once()->withArgs(
         static fn (string $message, array $context): bool => $message === 'Filtering Check-Host TCP results complete'
             && $context['selected'] === 4 && $context['completed'] === 4
             && $context['pending'] === 0 && $context['polls'] === 1
@@ -359,6 +359,7 @@ it('logs bounded poll timings for completed checks without exposing targets', fu
             && ! array_key_exists('request_id', $context)
             && ! array_key_exists('url', $context),
     );
+    Log::shouldNotHaveReceived('info');
 });
 
 it('skips checks when four distinct Iran ASNs are unavailable', function (): void {
