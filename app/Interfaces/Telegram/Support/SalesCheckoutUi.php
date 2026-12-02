@@ -224,19 +224,22 @@ final readonly class SalesCheckoutUi
         $lines = ['📋 سفارش‌های من', ''];
         $richHtml = '<h4>🧾 سوابق خرید</h4><p>آخرین سفارش‌ها و وضعیت ثبت‌شده هر سفارش را ببینید.</p>';
         foreach ($orders as $order) {
-            $status = match ($order->status) {
-                'pending_payment' => '🟠 در انتظار پرداخت',
-                'paid' => '🕘 پرداخت تأیید شده؛ در انتظار فعال‌سازی',
-                'fulfilled' => '✅ سرویس فعال یا تمدید شده',
-                'rejected' => '❌ تأیید نشده',
-                default => '🔎 نیازمند بررسی',
+            [$status, $action] = match (true) {
+                $order->status === 'fulfilled' => ['✅ سرویس فعال یا تمدید شده', 'مشاهده جزئیات سرویس'],
+                $order->status === 'paid' => ['🕘 پرداخت تأیید شده؛ در انتظار فعال‌سازی', 'پیگیری فعال‌سازی'],
+                $order->status === 'rejected' => ['❌ سفارش تأیید نشده', 'مشاهده جزئیات'],
+                $order->status === 'pending_payment' && $order->latestReceiptStatus === 'submitted' => ['🕘 رسید ثبت شد؛ در انتظار بررسی مدیر', 'پیگیری رسید'],
+                $order->status === 'pending_payment' && $order->latestReceiptStatus === 'rejected' => ['❌ رسید تأیید نشده', 'بررسی پرداخت'],
+                $order->status === 'pending_payment' && $order->latestReceiptStatus === 'approved' => ['🔎 رسید تأیید شده؛ وضعیت سفارش نیازمند بررسی', 'مشاهده جزئیات'],
+                $order->status === 'pending_payment' => ['🟠 در انتظار پرداخت', 'ادامه پرداخت'],
+                default => ['🔎 نیازمند بررسی', 'مشاهده جزئیات'],
             };
             $richHtml .= '<p>📦 <b>#'.$order->id.' · '.TelegramUi::escape($this->safe($order->productName))
                 .'</b><br>مبلغ ثبت‌شده: <b>'.TelegramUi::toman($order->totalPriceRials)
                 .' تومان</b><br>وضعیت سفارش: '.$status.'</p>';
-            $lines[] = '#'.$order->id.' — '.$this->safe($order->productName).' — '.TelegramUi::toman($order->totalPriceRials).' تومان';
+            $lines[] = '#'.$order->id.' — '.$this->safe($order->productName).' — '.TelegramUi::toman($order->totalPriceRials)." تومان\n".$status."\n";
             $keyboard->addRow(InlineKeyboardButton::make(
-                $order->status === 'pending_payment' ? '▶️ سفارش #'.$order->id.' · ادامه پرداخت' : '📄 سفارش #'.$order->id,
+                '📄 سفارش #'.$order->id.' · '.$action,
                 callback_data: 'sales:checkout:view:'.$order->id,
             ));
         }
