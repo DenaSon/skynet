@@ -1083,3 +1083,73 @@ it('disarms the old purchase photo when selecting a fresh funded order without c
         ->and(DB::table('sales_order_settlements')->count())->toBe(0);
     Http::assertNothingSent();
 });
+
+it('shows receipt-aware owned order history with one contextual action in both layouts', function (): void {
+    $data = uxr02Plan();
+    $buyer = User::factory()->create();
+    $foreign = User::factory()->create();
+    $bot = uxr02Bot(973399, $buyer);
+
+    $orders = [];
+    foreach (['unpaid', 'submitted', 'rejected', 'paid', 'fulfilled'] as $state) {
+        $bot->hearCallbackQueryData('catalog:detail:'.$data['plan'].':1')->reply();
+        $orders[$state] = (int) DB::table('sales_orders')->where('buyer_user_id', $buyer->id)->max('id');
+    }
+
+    expect(array_unique($orders))->toHaveCount(5);
+    foreach (['paid', 'fulfilled'] as $state) {
+        DB::table('sales_orders')->where('id', $orders[$state])->update(['status' => $state]);
+    }
+    foreach (['submitted', 'rejected'] as $state) {
+        DB::table('sales_bank_payment_claims')->insert([
+            'sales_order_id' => $orders[$state],
+            'buyer_user_id' => $buyer->id,
+            'photo_encrypted' => 'test-only',
+            'photo_fingerprint' => hash('sha256', 'ux02-'.$state),
+            'telegram_message_key' => 'tg:sales:973399:'.$orders[$state],
+            'source_bot_key' => 'sales',
+            'status' => $state,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    $foreignBot = uxr02Bot(973398, $foreign);
+    $foreignBot->hearCallbackQueryData('catalog:detail:'.$data['plan'].':1')->reply();
+    $foreignId = (int) DB::table('sales_orders')->where('buyer_user_id', $foreign->id)->max('id');
+
+    $expected = [
+        'unpaid' => 'ادامه پرداخت',
+        'submitted' => 'پیگیری رسید',
+        'rejected' => 'بررسی پرداخت',
+        'paid' => 'پیگیری فعال‌سازی',
+        'fulfilled' => 'مشاهده جزئیات سرویس',
+    ];
+    foreach (['sales:checkout:orders', 'sales:checkout:orders:simple'] as $callback) {
+        $bot->hearCallbackQueryData($callback)->reply()->assertRaw(static function (Request $request) use ($orders, $expected, $foreignId): bool {
+            $body = uxr02Payload($request);
+            $rich = $body['rich_message'] ?? null;
+            if (is_string($rich)) {
+                $rich = json_decode($rich, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $text = $rich['html'] ?? $body['text'] ?? '';
+            $buttons = collect($body['reply_markup']['inline_keyboard'])->flatten(1)->keyBy('callback_data');
+            foreach ($expected as $state => $label) {
+                if (($buttons->get('sales:checkout:view:'.$orders[$state])['text'] ?? null) !== '📄 سفارش #'.$orders[$state].' · '.$label) {
+                    return false;
+                }
+            }
+
+            return ! $buttons->has('sales:checkout:view:'.$foreignId)
+                && str_contains($text, 'در انتظار پرداخت')
+                && str_contains($text, 'رسید ثبت شد؛ در انتظار بررسی مدیر')
+                && str_contains($text, 'رسید تأیید نشده')
+                && str_contains($text, 'پرداخت تأیید شده؛ در انتظار فعال‌سازی')
+                && str_contains($text, 'سرویس فعال یا تمدید شده');
+        }, index: 1);
+    }
+
+    expect(DB::table('sales_bank_payment_claims')->count())->toBe(2)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+    Http::assertNothingSent();
+});
