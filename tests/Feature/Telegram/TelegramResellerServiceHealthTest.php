@@ -274,7 +274,7 @@ it('bounds remote checks to six latest services and keeps unauthorized users and
     Http::assertSentCount(6);
 });
 
-it('renders a compact RTL status table and retains every native health callback', function (): void {
+it('renders a compact RTL status table without redundant refresh', function (): void {
     $buyer = rshUser();
     $order = rshOrder($buyer);
     app(ManageResellerServiceLabels::class)->save($buyer->id, $order, 'علی <دوست> &');
@@ -300,7 +300,7 @@ it('renders a compact RTL status table and retains every native health callback'
                 && ! str_contains($html, 'علی <دوست> &')
                 && ! str_contains($html, 'private-health.test')
                 && str_contains($buttons, "sales:subs:view:{$order}:0")
-                && str_contains($buttons, 'sales:health:0')
+                && ! str_contains($buttons, 'sales:health:0')
                 && ! str_contains($buttons, 'sales:health:simple:0')
                 && str_contains($buttons, 'sales:report:30')
                 && str_contains($buttons, 'sales:home');
@@ -313,7 +313,8 @@ it('renders a compact RTL status table and retains every native health callback'
             return ! isset($data['rich_message'])
                 && str_contains((string) ($data['text'] ?? ''), 'بررسی لحظه‌ای')
                 && str_contains((string) ($data['text'] ?? ''), 'نیازمند پیگیری')
-                && ! str_contains((string) ($data['text'] ?? ''), '<table');
+                && ! str_contains((string) ($data['text'] ?? ''), '<table')
+                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:health:0');
         }, index: 1);
     Http::assertSentCount(2);
 });

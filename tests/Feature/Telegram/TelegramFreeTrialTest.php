@@ -269,6 +269,7 @@ it('shows live minutes and MiB and uses the existing QR renderer after activatio
             && str_contains($markup, 'sales:trial:link')
             && str_contains($markup, 'sales:help:apps')
             && ! str_contains($markup, 'sales:trial:simple')
+            && ! str_contains($markup, 'وضعیت تست')
             && ! str_contains($html, 'vless://');
     }, index: 1);
     $bot->hearCallbackQueryData('sales:trial:simple')->reply()

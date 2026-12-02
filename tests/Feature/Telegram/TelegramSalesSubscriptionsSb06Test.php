@@ -241,7 +241,12 @@ it('shows one plan-named member entry while retaining private link access inside
                 && str_contains($html, 'وضعیت لحظه‌ای')
                 && str_contains($html, 'اشتراک آزمایشی')
                 && ! str_contains($html, 'private-sb06-credential')
-                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:');
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:')
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:list:0')
+                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === 'sales:buy'
+                && ($keyboard['inline_keyboard'][1][0]['style'] ?? null) === 'success'
+                && ($keyboard['inline_keyboard'][2][0]['callback_data'] ?? null) === 'sales:checkout:orders'
+                && ($keyboard['inline_keyboard'][2][1]['callback_data'] ?? null) === 'sales:home';
         }, index: 1);
     // Listing must never request live provider usage or private link credentials.
     Http::assertNothingSent();
@@ -707,7 +712,7 @@ it('opens Rich service details by default and preserves the old pilot and simple
                 && ! str_contains($html, 'private-sb06-credential')
                 && str_contains($buttons, "sales:subs:link:{$order}:0")
                 && ! str_contains($buttons, "sales:subs:simple:{$order}:0")
-                && str_contains($buttons, "sales:subs:view:{$order}:0")
+                && ! str_contains($buttons, "sales:subs:view:{$order}:0")
                 && str_contains($buttons, 'sales:help:apps')
                 && ! str_contains($buttons, '✨ نمایش جدید');
         }, index: 2);
@@ -716,7 +721,7 @@ it('opens Rich service details by default and preserves the old pilot and simple
     $bot->hearCallbackQueryData("sales:subs:rich:{$order}:0")->reply()
         ->assertRaw(static fn (NutgramRequest $request): bool => str_contains(sb06RichHtml($request), '<details>'), index: 2);
 
-    // The explicit compatibility route uses plain text and refreshes itself.
+    // The explicit compatibility route uses plain text without a redundant refresh.
     $bot->hearCallbackQueryData("sales:subs:simple:{$order}:0")->reply()
         ->assertRaw(static function (NutgramRequest $request) use ($order): bool {
             $data = FakeNutgram::getActualData($request);
@@ -724,7 +729,7 @@ it('opens Rich service details by default and preserves the old pilot and simple
 
             return ! isset($data['rich_message'])
                 && str_contains((string) ($data['text'] ?? ''), 'وضعیت سرویس:')
-                && str_contains($buttons, "sales:subs:simple:{$order}:0")
+                && ! str_contains($buttons, "sales:subs:simple:{$order}:0")
                 && str_contains($buttons, "sales:subs:link:{$order}:0")
                 && ! str_contains($buttons, '✨ نمایش جدید');
         }, index: 2);
@@ -856,11 +861,15 @@ it('does not claim exhaustion for a merely limited member and never fabricates u
     config()->set('services.remnawave.url', 'https://offline-remna.test');
     Http::fake(['https://offline-remna.test/api/users/42' => Http::response([], 503)]);
     $bot->hearCallbackQueryData('sales:subs:view:'.$order.':0')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
+        ->assertRaw(static function (NutgramRequest $request) use ($order): bool {
             $html = sb06RichHtml($request);
+            $markup = FakeNutgram::getActualData($request)['reply_markup'];
+            $keyboard = is_string($markup) ? json_decode($markup, true, flags: JSON_THROW_ON_ERROR) : $markup;
+            $retry = collect($keyboard['inline_keyboard'])->flatten(1)->firstWhere('callback_data', "sales:subs:view:{$order}:0");
 
             return str_contains($html, 'وضعیت سرویس: <b>⚪ فعلاً قابل بررسی نیست</b>')
                 && str_contains($html, 'وضعیت و مصرف لحظه‌ای نامشخص است')
+                && ($retry['text'] ?? null) === '🔄 بررسی دوباره'
                 && ! str_contains($html, 'حجم باقی‌مانده: <b>۰ مگابایت</b>');
         }, index: 2);
 });
@@ -977,11 +986,15 @@ it('does not claim quota exhaustion from LIMITED alone or expose false live rese
     config()->set('services.remnawave.url', 'https://offline-remna.test');
     Http::fake(['https://offline-remna.test/api/users/42' => Http::response([], 503)]);
     $bot->hearCallbackQueryData('sales:subs:view:'.$order.':0')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
+        ->assertRaw(static function (NutgramRequest $request) use ($order): bool {
             $html = sb06RichHtml($request);
+            $markup = FakeNutgram::getActualData($request)['reply_markup'];
+            $keyboard = is_string($markup) ? json_decode($markup, true, flags: JSON_THROW_ON_ERROR) : $markup;
+            $retry = collect($keyboard['inline_keyboard'])->flatten(1)->firstWhere('callback_data', "sales:subs:view:{$order}:0");
 
             return str_contains($html, 'وضعیت سرویس: <b>⚪ فعلاً قابل بررسی نیست</b>')
                 && str_contains($html, 'وضعیت و مصرف لحظه‌ای مشخص نیست')
+                && ($retry['text'] ?? null) === '🔄 بررسی دوباره'
                 && ! str_contains($html, 'حجم باقی‌مانده: <b>۰ مگابایت</b>');
         }, index: 2);
 });
