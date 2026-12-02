@@ -228,7 +228,7 @@ final class CheckHostRegionalProbe
                 'progress' => $progress,
             ]);
         } else {
-            Log::info('Filtering Check-Host TCP results complete', $diagnostics);
+            Log::debug('Filtering Check-Host TCP results complete', $diagnostics);
         }
 
         return [

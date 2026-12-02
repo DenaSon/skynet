@@ -320,3 +320,8 @@ This section records only the FLT-01 implementation design for review; merge, Pr
 The `online_drop` relative signal keeps its original strict 10-minute continuous recovery rule, and `online_zero` / `traffic_zero` keep their original positive-streak recovery logic. If multiple causes affect one Node, recovery removes **only the independently recovered cause**. A later new relative drop still opens a fresh composite incident, subject to existing deduplication and notification gating.
 
 **Motivation:** the 2026-11-22 operator-supplied 16-sample observation from German2 included 5 of the last 6 rates above the 80% threshold (last two above), yet the old strict 6-of-6 rule kept its incident open. GermanyOVH (1/16 above threshold) and Amsterdam (6/16 above threshold in the displayed interval) also showed high variability; this is **not** evidence that any specific mobile ISP is filtered, nor a reason to lower initial warning sensitivity. Source/CI success is not proof of improved live recovery correctness; post-deploy observe Incident duration, re-opening rates and group delivery without changing Production data.
+
+
+### Completed-probe logging noise (2026-12-02)
+
+Routine completed TCP polling diagnostics use DEBUG instead of INFO. Incomplete results remain NOTICE and unavailable provider requests remain WARNING. Probe evidence, cadence, classification, incident alerts, and log context remain unchanged. Production suppresses routine DEBUG records when its existing LOG_LEVEL is INFO or higher; no global logging configuration change is included.
