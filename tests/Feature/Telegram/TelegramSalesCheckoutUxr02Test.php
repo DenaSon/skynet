@@ -952,6 +952,7 @@ it('sends zero-balance reseller to wallet top-up without purchase receipt', func
         return str_contains($buttons, 'sales:wallet:topup:shortfall:')
             && str_contains((string) $body['text'], 'اعتبار فعلی:')
             && str_contains((string) $body['text'], 'کسری اعتبار:')
+            && ! str_contains($buttons, 'sales:checkout:new:')
             && ! str_contains($buttons, 'sales:payment:start:');
     }, index: 0);
     $amount = intdiv((int) DB::table('sales_orders')->where('id', $id)->value('total_price_rials') + 9, 10);
@@ -1178,6 +1179,16 @@ it('shows receipt-aware owned order history with one contextual action in both l
                 && str_contains($text, 'پرداخت تأیید شده؛ در انتظار فعال‌سازی')
                 && str_contains($text, 'سرویس فعال یا تمدید شده');
         }, index: 1);
+    }
+
+    foreach ($orders as $state => $id) {
+        $bot->hearCallbackQueryData('sales:checkout:view:'.$id)->reply()
+            ->assertRaw(static function (Request $request) use ($state, $id): bool {
+                $body = uxr02Payload($request);
+                $buttons = collect($body['reply_markup']['inline_keyboard'])->flatten(1)->keyBy('callback_data');
+
+                return $buttons->has('sales:checkout:new:'.$id) === ($state === 'fulfilled');
+            }, index: 1);
     }
 
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(2)
