@@ -237,7 +237,6 @@ it('renders a safe trial-monitor failure with the claim and provider status', fu
     }
 });
 
-
 it('opens an exact operational alert from a private Admin deep link only for trusted root', function (): void {
     $root = systemLogsRoot();
     $path = tempnam(sys_get_temp_dir(), 'denalog');
