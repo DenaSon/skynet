@@ -100,6 +100,7 @@ function sb02Plan(User $root, string $slug, string $audience = 'both', string $m
 }
 
 it('presents only current published plans to the linked member with working home, list and detail navigation', function (): void {
+    expect(TelegramBotContext::current()->key)->toBe(TelegramBotContext::ADMIN);
     $root = sb02Root();
     $publicId = sb02Plan($root, 'public-30');
     $privateId = sb02Plan($root, 'reseller-only', 'reseller');
@@ -117,7 +118,7 @@ it('presents only current published plans to the linked member with working home
             return $markup['inline_keyboard'][0][1]['text'] === 'Plan public-30 · 30گیگ/30روز'
                 && $markup['inline_keyboard'][0][0]['callback_data'] === "catalog:detail:{$publicId}:1"
                 && $markup['inline_keyboard'][0][1]['callback_data'] === "catalog:detail:{$publicId}:1"
-                && $markup['inline_keyboard'][0][0]['text'] === '۱۰۰٬۰۰۰ تومان';
+                && $markup['inline_keyboard'][0][0]['text'] === '100,000 تومان';
         });
     $bot->hearCallbackQueryData('menu:plan-catalog')->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('catalog:list:1')->reply()->assertCalled('editMessageText');
@@ -133,6 +134,7 @@ it('presents only current published plans to the linked member with working home
 });
 
 it('shows reseller discounts once and safely previews custom builder volume and days in Sales', function (): void {
+    expect(TelegramBotContext::current()->key)->toBe(TelegramBotContext::ADMIN);
     $root = sb02Root();
     $presetId = sb02Plan($root, 'both-plan');
     $builderId = sb02Plan($root, 'reseller-builder', 'reseller', 'builder');
@@ -151,8 +153,8 @@ it('shows reseller discounts once and safely previews custom builder volume and 
             return $markup['inline_keyboard'][0][1]['text'] === 'Plan both-plan · 30گیگ/30روز'
                 && $markup['inline_keyboard'][0][0]['callback_data'] === "catalog:detail:{$presetId}:1"
                 && $markup['inline_keyboard'][0][1]['callback_data'] === "catalog:detail:{$presetId}:1"
-                && $markup['inline_keyboard'][0][0]['text'] === '۹۰٬۰۰۰ تومان'
-                && str_contains($body['text'], '۹۰٬۰۰۰ تومان');
+                && $markup['inline_keyboard'][0][0]['text'] === '90,000 تومان'
+                && str_contains($body['text'], '90,000 تومان');
         });
     $bot->hearCallbackQueryData("catalog:detail:{$presetId}:1")->reply()->assertCalled('editMessageText');
     $bot->hearText('/builder')->reply()->assertCalled('sendMessage');
