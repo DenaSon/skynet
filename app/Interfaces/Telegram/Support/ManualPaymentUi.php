@@ -172,13 +172,14 @@ final readonly class ManualPaymentUi
             $keyboard->addRow(TelegramUi::copy($card, '📋 کپی شماره کارت'), TelegramUi::copy($amount, '📋 کپی مبلغ'));
             $keyboard->addRow(InlineKeyboardButton::make('📷 ارسال رسید پرداخت',
                 callback_data: 'sales:payment:receipt:'.$order->id, style: ButtonStyle::SUCCESS));
-            if ($sourceRenewal === null) {
-                $keyboard->addRow(InlineKeyboardButton::make('🛒 خرید جدید همین پلن',
-                    callback_data: 'sales:checkout:new:'.$order->id));
-            }
+            $keyboard->addRow(
+                InlineKeyboardButton::make($sourceRenewal === null ? '◀️ پلن‌ها' : '◀️ سرویس اصلی', callback_data: $back),
+                InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'),
+            );
+        } else {
+            $keyboard->addRow(InlineKeyboardButton::make($sourceRenewal === null ? '◀️ پلن‌ها' : '◀️ سرویس اصلی', callback_data: $back))
+                ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'));
         }
-        $keyboard->addRow(InlineKeyboardButton::make($sourceRenewal === null ? '◀️ پلن‌ها' : '◀️ سرویس اصلی', callback_data: $back))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'));
 
         if ($sales) {
             $details = '<b>💳 پرداخت سفارش #'.$order->id.'</b>'
