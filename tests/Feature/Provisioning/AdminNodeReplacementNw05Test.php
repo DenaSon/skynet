@@ -1438,10 +1438,10 @@ it('NW-05 verifies and confirms a prepared Node through the Admin router without
     $identifier = Cache::get('nw02:last:'.$ready['actor']->id);
     expect($identifier)->toBeString()->not->toBe($ready['id']);
     $preview = Cache::get('nw05:confirm:'.$ready['actor']->id);
-    expect($preview)->toMatchArray([
-        'id' => $identifier,
-        'expected' => ['newIp' => NW05_NEW_IP, 'node' => ['uuid' => NW05_NODE]],
-    ])->and(Cache::get('nw05:ready:confirm:'.$ready['actor']->id))->toBeNull()
+    expect($preview['id'])->toBe($identifier)
+        ->and($preview['expected']['newIp'])->toBe(NW05_NEW_IP)
+        ->and($preview['expected']['node']['uuid'])->toBe(NW05_NODE)
+        ->and(Cache::get('nw05:ready:confirm:'.$ready['actor']->id))->toBeNull()
         ->and(Cache::get($key))->toBeNull()
         ->and(Cache::get('nw02:access:'.$identifier))->toBeNull();
 
