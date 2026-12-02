@@ -383,8 +383,8 @@ it('searches only private reseller customer names and routes results to original
                 && ! str_contains(rslRichHtml($request), 'سارا')
                 && ! str_contains(rslRichHtml($request), 'علی & <دوست>')
                 && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:search:simple:0')
-                && ($markup['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$named}:0"
-                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:view:{$unmatched}:0");
+                && ($markup['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:search:detail:{$named}:0:rich"
+                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:search:detail:{$unmatched}:0:rich");
         });
     expect(Cache::get($key)['mode'])->toBe('results');
 
@@ -394,7 +394,7 @@ it('searches only private reseller customer names and routes results to original
 
             return ! isset($data['rich_message'])
                 && str_contains((string) ($data['text'] ?? ''), 'نتایج جستجو')
-                && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:view:{$named}:0");
+                && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:search:detail:{$named}:0:simple");
         }, index: 1);
     $bot->hearCallbackQueryData('sales:subs:search:page:0')->reply()
         ->assertCalled('answerCallbackQuery', 1)
@@ -434,6 +434,22 @@ it('pages matching names and protects missing state, group chats and revoked res
                 && ! str_contains(rslRichHtml($request), 'مشتری آزمایشی 8');
         }, index: 1);
 
+    $secondPage = $labels->search($buyer->id, 'مشتری', 6, $cursor);
+    $order = $secondPage['items'][0]['orderId'];
+    foreach (['rich', 'simple'] as $mode) {
+        $bot->hearCallbackQueryData("sales:subs:search:detail:{$order}:{$cursor}:{$mode}")->reply()
+            ->assertRaw(static function (Request $request) use ($order, $cursor, $mode): bool {
+                $data = FakeNutgram::getActualData($request);
+                $keyboard = json_encode($data['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+                return str_contains($keyboard, "sales:subs:search:page:{$cursor}")
+                    && str_contains($keyboard, "sales:subs:search:detail:{$order}:{$cursor}:{$mode}")
+                    && ! str_contains($keyboard, 'sales:subs:list:0');
+            }, index: 2);
+    }
+    $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
+        ->assertRaw(static fn (Request $request): bool => str_contains(rslRichHtml($request), 'مشتری آزمایشی 2'), index: 1);
+
     $bot->hearCallbackQueryData('sales:home')->reply();
     expect(Cache::has($key))->toBeFalse();
     $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
@@ -444,7 +460,7 @@ it('pages matching names and protects missing state, group chats and revoked res
     expect(Cache::has($key))->toBeFalse();
     $bot->setCommonChat(Chat::make(-977906, ChatType::GROUP));
     $bot->hearCallbackQueryData('sales:subs:search:start')->reply()->assertNoReply();
-    Http::assertNothingSent();
+    Http::assertNotSent(static fn (Illuminate\Http\Client\Request $request): bool => $request->method() !== 'GET');
 });
 
 it('preserves old reseller phone records while searching only customer names', function (): void {
@@ -648,5 +664,26 @@ it('renders ordinary member services as Rich while retaining every native detail
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:search:start');
         }, index: 1);
+    Http::assertNothingSent();
+});
+
+it('dispatches specialized Sales callbacks exactly once through the real Nutgram router', function (): void {
+    $buyer = rslUser();
+    $bot = rslBot($buyer, 977912);
+
+    foreach ([
+        'sales:help:simple:builder',
+        'sales:health:simple:0',
+        'sales:report:simple:7',
+        'sales:catalog:preview:simple:999999:1',
+        'builder:quote:simple:999999:10:30:1',
+        'sales:subs:renew:simple:999999:0',
+        'sales:subs:renew:checkout:999999:0',
+    ] as $callback) {
+        $bot->hearCallbackQueryData($callback)->reply()
+            ->assertCalled('editMessageText', 1);
+    }
+
+    expect(DB::table('sales_orders')->count())->toBe(0);
     Http::assertNothingSent();
 });

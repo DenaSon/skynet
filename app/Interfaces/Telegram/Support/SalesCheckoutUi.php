@@ -495,7 +495,13 @@ final readonly class SalesCheckoutUi
             $order = $this->orders->findPlan($actor->userId, $orderId);
         } catch (ValidationException $error) {
             if (isset($error->errors()['label'])) {
-                $this->notice($bot, 'نام مشتری باید بین ۱ تا ۶۰ کاراکتر و در یک خط باشد.');
+                $this->render($bot,
+                    '<b>👤 نام مشتری</b>'."\n\nنام مشتری باید بین ۱ تا ۶۰ کاراکتر و در یک خط باشد. دوباره نام را ارسال کنید.",
+                    InlineKeyboardMarkup::make()
+                        ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:checkout:name:cancel'))
+                        ->addRow(InlineKeyboardButton::make('📋 سفارش‌های من', callback_data: 'sales:checkout:orders')),
+                    true,
+                );
 
                 return true;
             }

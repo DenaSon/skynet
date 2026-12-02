@@ -587,6 +587,7 @@ it('keeps Sales identity, navigation and buyer routes isolated from Admin callba
         'callback:sales:subs:search:start',
         'callback:sales:subs:search:simple:{cursor}',
         'callback:sales:subs:search:page:{cursor}',
+        'callback:sales:subs:search:detail:{id}:{cursor}:{mode}',
         'callback:sales:subs:search:cancel',
         'callback:sales:subs:phone:edit:{id}:{cursor}',
         'callback:sales:subs:phone:remove:{id}:{cursor}',

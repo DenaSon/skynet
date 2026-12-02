@@ -200,7 +200,7 @@ final readonly class SalesSubscriptionsUi
         $this->render($bot, $plain, $keyboard, false);
     }
 
-    public function detail(Nutgram $bot, string $id, string $cursor = '0', bool $rich = true): void
+    public function detail(Nutgram $bot, string $id, string $cursor = '0', bool $rich = true, ?string $searchCursor = null): void
     {
         $viewer = $this->viewer($bot);
         if ($viewer === null) {
@@ -209,20 +209,25 @@ final readonly class SalesSubscriptionsUi
 
         TelegramUi::answerCallback($bot);
         $orderId = $this->id($id);
-        if ($orderId === null || $this->id($cursor, true) === null) {
+        if ($orderId === null || $this->id($cursor, true) === null || ($searchCursor !== null && $this->id($searchCursor, true) === null)) {
             $this->notice($bot, 'اشتراک انتخاب‌شده معتبر نیست.', $this->homeButtons(), false);
 
             return;
         }
 
+        $back = $searchCursor === null ? 'sales:subs:list:'.$cursor : 'sales:subs:search:page:'.$searchCursor;
+        $backKeyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
+            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+
         try {
             $details = $this->details->handle($viewer, $orderId);
         } catch (AuthorizationException|ValidationException) {
-            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor), false);
+            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $backKeyboard, false);
 
             return;
         } catch (Throwable) {
-            $this->notice($bot, 'نمایش جزئیات فعلاً ممکن نیست.', $this->backButtons($cursor), false);
+            $this->notice($bot, 'نمایش جزئیات فعلاً ممکن نیست.', $backKeyboard, false);
 
             return;
         }
@@ -230,7 +235,7 @@ final readonly class SalesSubscriptionsUi
         $item = $details->summary;
         $actor = $this->actors->handle((int) $this->privateUser->id($bot));
         if ($actor === null) {
-            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $this->backButtons($cursor), false);
+            $this->notice($bot, 'این اشتراک در دسترس حساب شما نیست.', $backKeyboard, false);
 
             return;
         }
@@ -396,10 +401,16 @@ final readonly class SalesSubscriptionsUi
 
         // Both layouts retain exactly the same authorized service actions.
         // A failed Rich edit must fall back to buttons that refresh simple HTML.
+        $simpleRefresh = $searchCursor === null
+            ? 'sales:subs:simple:'.$orderId.':'.$cursor
+            : 'sales:subs:search:detail:'.$orderId.':'.$searchCursor.':simple';
+        $richRefresh = $searchCursor === null
+            ? 'sales:subs:view:'.$orderId.':'.$cursor
+            : 'sales:subs:search:detail:'.$orderId.':'.$searchCursor.':rich';
         $simpleKeyboard = clone $keyboard;
         $simpleKeyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'))
-            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: 'sales:subs:simple:'.$orderId.':'.$cursor))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'sales:subs:list:'.$cursor))
+            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $simpleRefresh))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         if (! $rich) {
@@ -409,8 +420,8 @@ final readonly class SalesSubscriptionsUi
         }
 
         $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'))
-            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: 'sales:subs:view:'.$orderId.':'.$cursor))
-            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'sales:subs:list:'.$cursor))
+            ->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: $richRefresh))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: $back))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
 
         $heading = $resellerId !== null
@@ -984,7 +995,7 @@ final readonly class SalesSubscriptionsUi
                     .' · '.($summary->trafficGb === null ? 'نامحدود' : $summary->trafficGb.' گیگ')
                     .'<br>وضعیت ثبت‌شده: '.TelegramUi::escape($this->status($summary->status)).'</p>';
                 $keyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                    callback_data: 'sales:subs:view:'.$item['orderId'].':0'));
+                    callback_data: 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':'.($rich ? 'rich' : 'simple')));
             }
 
             if ($page['nextBeforeOrderId'] !== null) {

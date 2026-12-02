@@ -265,7 +265,12 @@ it('bounds remote checks to six latest services and keeps unauthorized users and
     $bot->hearCallbackQueryData('sales:health:0')->reply()
         ->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:health:simple:0')->reply()
-        ->assertCalled('editMessageText', 2);
+        ->assertCalled('editMessageText', 1)
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return str_contains((string) ($data['text'] ?? ''), 'این گزارش فقط برای نمایندگان فعال در دسترس است.');
+        }, index: 1);
     Http::assertSentCount(6);
 });
 

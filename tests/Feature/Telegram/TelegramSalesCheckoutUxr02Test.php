@@ -716,6 +716,18 @@ it('collects a single-word username with minimal copy and shows payment without 
     expect(Cache::get($key))->toBe(['order_id' => $order])
         ->and(DB::table('billing_journals')->where('kind', 'purchase')->count())->toBe(0);
 
+    $bot->hearText(str_repeat('a', 61))->reply()->assertRaw(static function (Request $request): bool {
+        $body = uxr02Payload($request);
+        $keyboard = json_encode($body['reply_markup'], JSON_THROW_ON_ERROR);
+
+        return str_contains($body['text'], 'دوباره نام را ارسال کنید.')
+            && str_contains($keyboard, 'sales:checkout:name:cancel')
+            && str_contains($keyboard, 'sales:checkout:orders')
+            && ! str_contains($keyboard, 'menu:plan-catalog');
+    }, index: 0);
+    expect(Cache::get($key))->toBe(['order_id' => $order])
+        ->and(DB::table('sales_service_customer_labels')->where('sales_order_id', $order)->exists())->toBeFalse();
+
     $bot->hearText('mohammad01')->reply()->assertRaw(static function (Request $request): bool {
         $body = uxr02Payload($request);
 
