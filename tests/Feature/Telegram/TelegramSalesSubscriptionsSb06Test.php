@@ -861,12 +861,15 @@ it('does not claim exhaustion for a merely limited member and never fabricates u
     config()->set('services.remnawave.url', 'https://offline-remna.test');
     Http::fake(['https://offline-remna.test/api/users/42' => Http::response([], 503)]);
     $bot->hearCallbackQueryData('sales:subs:view:'.$order.':0')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
+        ->assertRaw(static function (NutgramRequest $request) use ($order): bool {
             $html = sb06RichHtml($request);
+            $markup = FakeNutgram::getActualData($request)['reply_markup'];
+            $keyboard = is_string($markup) ? json_decode($markup, true, flags: JSON_THROW_ON_ERROR) : $markup;
+            $retry = collect($keyboard['inline_keyboard'])->flatten(1)->firstWhere('callback_data', "sales:subs:view:{$order}:0");
 
             return str_contains($html, 'وضعیت سرویس: <b>⚪ فعلاً قابل بررسی نیست</b>')
                 && str_contains($html, 'وضعیت و مصرف لحظه‌ای نامشخص است')
-                && str_contains(json_encode(FakeNutgram::getActualData($request)['reply_markup'], JSON_THROW_ON_ERROR), 'بررسی دوباره')
+                && ($retry['text'] ?? null) === '🔄 بررسی دوباره'
                 && ! str_contains($html, 'حجم باقی‌مانده: <b>۰ مگابایت</b>');
         }, index: 2);
 });
@@ -983,12 +986,15 @@ it('does not claim quota exhaustion from LIMITED alone or expose false live rese
     config()->set('services.remnawave.url', 'https://offline-remna.test');
     Http::fake(['https://offline-remna.test/api/users/42' => Http::response([], 503)]);
     $bot->hearCallbackQueryData('sales:subs:view:'.$order.':0')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
+        ->assertRaw(static function (NutgramRequest $request) use ($order): bool {
             $html = sb06RichHtml($request);
+            $markup = FakeNutgram::getActualData($request)['reply_markup'];
+            $keyboard = is_string($markup) ? json_decode($markup, true, flags: JSON_THROW_ON_ERROR) : $markup;
+            $retry = collect($keyboard['inline_keyboard'])->flatten(1)->firstWhere('callback_data', "sales:subs:view:{$order}:0");
 
             return str_contains($html, 'وضعیت سرویس: <b>⚪ فعلاً قابل بررسی نیست</b>')
                 && str_contains($html, 'وضعیت و مصرف لحظه‌ای مشخص نیست')
-                && str_contains(json_encode(FakeNutgram::getActualData($request)['reply_markup'], JSON_THROW_ON_ERROR), 'بررسی دوباره')
+                && ($retry['text'] ?? null) === '🔄 بررسی دوباره'
                 && ! str_contains($html, 'حجم باقی‌مانده: <b>۰ مگابایت</b>');
         }, index: 2);
 });
