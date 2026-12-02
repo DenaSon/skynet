@@ -288,7 +288,9 @@ final readonly class PlanCatalogUi
 
     private function toman(int $rials): string
     {
-        return number_format(intdiv($rials + 9, 10));
+        return TelegramBotContext::current()->key === TelegramBotContext::SALES
+            ? TelegramUi::tomanPersian($rials)
+            : TelegramUi::toman($rials);
     }
 
     private function notice(Nutgram $bot, string $message, int $page): void
