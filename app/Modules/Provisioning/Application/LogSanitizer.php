@@ -29,7 +29,7 @@ final class LogSanitizer
      * Only the exact internal event and known context values are projected.
      * Never pass unknown keys, arbitrary text, exception messages or JSON through.
      *
-     * @return array{message:string,detail:string}|null
+     * @return array{message:string,detail:string,error_id:?string}|null
      */
     public static function operation(string $line): ?array
     {
@@ -42,6 +42,25 @@ final class LogSanitizer
             return null;
         }
 
+        $rows = self::operationRows($context);
+        $parts = [];
+        foreach ($rows as $label => $value) {
+            $parts[] = $label.': '.$value;
+        }
+
+        return ['message' => CriticalOperationLog::EVENTS[$match[1]], 'detail' => implode("\n", $parts), 'error_id' => self::errorId($context['error_id'] ?? null)];
+    }
+
+    public static function errorId(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/\AERR-[A-F0-9]{16}\z/D', $value) === 1 ? $value : null;
+    }
+
+    /** @param array<string,mixed> $context
+     * @return array<string,string>
+     */
+    public static function operationRows(array $context): array
+    {
         $parts = [];
         foreach ([
             'order_id' => 'سفارش', 'user_id' => 'کاربر', 'topup_id' => 'شارژ',
@@ -49,27 +68,32 @@ final class LogSanitizer
             'operation_id' => 'عملیات', 'server_id' => 'سرور', 'purchase_id' => 'خرید سرور',
         ] as $key => $label) {
             if (is_int($context[$key] ?? null) && $context[$key] > 0) {
-                $parts[] = $label.': #'.$context[$key];
+                $parts[$label] = '#'.$context[$key];
             }
         }
         $target = $context['target_id'] ?? null;
         if (is_string($target) && CriticalOperationLog::validTarget($target)) {
-            $parts[] = 'شناسه مقصد: '.$target;
+            $parts['شناسه مقصد'] = $target;
         }
         $status = $context['http_status'] ?? null;
         if (is_int($status) && $status >= 400 && $status <= 599) {
-            $parts[] = 'کد پاسخ: '.$status;
+            $parts['کد پاسخ'] = (string) $status;
         }
         $stage = $context['stage'] ?? null;
         if (is_string($stage) && isset(CriticalOperationLog::STAGES[$stage])) {
-            $parts[] = 'مرحله: '.CriticalOperationLog::STAGES[$stage];
+            $parts['مرحله'] = CriticalOperationLog::STAGES[$stage];
         }
         $reason = $context['reason_code'] ?? null;
         if (is_string($reason) && isset(CriticalOperationLog::REASONS[$reason])) {
-            $parts[] = 'علت: '.CriticalOperationLog::REASONS[$reason];
+            $parts['علت'] = CriticalOperationLog::REASONS[$reason];
         }
 
-        return ['message' => CriticalOperationLog::EVENTS[$match[1]], 'detail' => implode("\n", $parts)];
+        $errorId = self::errorId($context['error_id'] ?? null);
+        if ($errorId !== null) {
+            $parts['شناسه خطا'] = $errorId;
+        }
+
+        return $parts;
     }
 
     /** Keep only ordinary PHP stack frame names, never arguments or raw continuation lines. */

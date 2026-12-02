@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use App\Interfaces\Telegram\Notifications\DispatchOperationalAlert;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -230,11 +231,19 @@ final class CriticalOperationLog
         }
 
         try {
+            if (config('telegram_notifications.operational_alerts_enabled', false) === true) {
+                $context['error_id'] = 'ERR-'.strtoupper(bin2hex(random_bytes(8)));
+            }
             Log::error('denagate.operation.'.$event, $context);
             self::$reported ??= new WeakMap;
             self::$reported[$exception] = true;
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
+            return;
+        }
+
+        if (isset($context['error_id'])) {
+            DispatchOperationalAlert::enqueue($event, $context);
         }
     }
 

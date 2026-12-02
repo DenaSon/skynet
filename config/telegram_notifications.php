@@ -4,6 +4,7 @@ return [
     // Independent from Sales public activation. OFF by default for safe rollout.
     'enabled' => env('TELEGRAM_NOTIFICATIONS_ENABLED', false),
     'max_attempts' => 5,
+    'operational_alerts_enabled' => (bool) env('TELEGRAM_OPERATIONAL_ALERTS_ENABLED', false),
     'max_photo_bytes' => 5 * 1024 * 1024,
 
     // Optional single-chat Admin notification topic pilot. Never affects Sales.
