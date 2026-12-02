@@ -56,7 +56,8 @@ final class LogSanitizer
         return is_string($value) && preg_match('/\AERR-[A-F0-9]{16}\z/D', $value) === 1 ? $value : null;
     }
 
-    /** @param array<string,mixed> $context
+    /**
+     * @param  array<string,mixed>  $context
      * @return array<string,string>
      */
     public static function operationRows(array $context): array

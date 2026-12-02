@@ -77,7 +77,7 @@ final class DispatchOperationalAlert implements ShouldQueue
                 return;
             }
 
-            $rows = ['عملیات' => CriticalOperationLog::EVENTS[$this->event]] + LogSanitizer::operationRows($this->context);
+            $rows = ['نوع عملیات' => CriticalOperationLog::EVENTS[$this->event]] + LogSanitizer::operationRows($this->context);
             $rows['زمان رخداد'] = PersianCalendar::utcDateTime($this->occurredAt).' (تهران)';
             $rich = '<h2>🔴 خطای عملیاتی</h2><table bordered striped compact>';
             $plain = "<b>🔴 خطای عملیاتی</b>\n";
