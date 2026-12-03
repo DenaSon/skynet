@@ -21,11 +21,13 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Livewire\Mechanisms\HandleRequests\HandleRequests;
 use Spatie\Permission\Models\Role;
@@ -1456,6 +1458,34 @@ it('saves applies updates and deletes customer presets through real Livewire req
     expect($response->json('components.0.effects.html'))->toContain('فیلتر ذخیره‌شده حذف شد.');
     expect(DB::table('crm_saved_filters')->count())->toBe(0);
     $this->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertSee('فیلترهای ذخیره‌شده');
+    Http::assertNothingSent();
+});
+
+it('logs optional dashboard database failures with safe diagnostics only', function (): void {
+    $root = crm01bUser('super-admin');
+    $thrown = false;
+    DB::connection()->beforeExecuting(static function (string $query, array $bindings, $connection) use (&$thrown): void {
+        if ($thrown || ! str_contains($query, 'billing_verified_receipts')) {
+            return;
+        }
+
+        $thrown = true;
+        $previous = new \\PDOException('sensitive database detail');
+        $previous->errorInfo = ['HY000', 1, 'sensitive database detail'];
+
+        throw new QueryException($connection->getName(), $query, $bindings, $previous);
+    });
+    Log::spy();
+
+    $data = app(ReadCrmDirectory::class)->handle($root->id, 'dashboard', crm01bFilters());
+
+    expect($data['cash'])->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->withArgs(static function (string $message, array $context): bool {
+        return $message === 'CRM dashboard cash source unavailable'
+            && ($context['exception_class'] ?? null) === QueryException::class
+            && ($context['sql_state'] ?? null) === 'HY000'
+            && array_keys($context) === ['exception_class', 'sql_state'];
+    });
     Http::assertNothingSent();
 });
 
