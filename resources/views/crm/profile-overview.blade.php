@@ -6,6 +6,17 @@
     $trialEndReasons = ['traffic' => 'اتمام حجم', 'time' => 'اتمام زمان', 'unknown' => 'نامشخص'];
     $deliveryStates = ['reachable' => 'در دسترس طبق آخرین شاهد', 'blocked' => 'مسدود', 'unknown' => 'نامشخص'];
     $date = static fn ($value) => $value === null ? 'نامشخص' : \App\Support\PersianCalendar::utcDateTime((string) $value);
+    $events = [
+        ['title' => 'عضویت در دناگیت', 'at' => (string) $data['account']->created_at, 'icon' => 'o-user-plus'],
+        ['title' => 'اولین خرید معتبر در بازه', 'at' => $summary['firstPurchaseAt'], 'icon' => 'o-shopping-bag'],
+        ['title' => 'آخرین خرید معتبر در بازه', 'at' => $summary['lastPurchaseAt'], 'icon' => 'o-banknotes'],
+        ['title' => 'آخرین تعامل با بات فروش', 'at' => $interaction['lastSeenAt'], 'icon' => 'o-chat-bubble-left-right'],
+    ];
+    if (! $reseller) {
+        $events[] = ['title' => 'فعال‌سازی تست رایگان', 'at' => $trial['activatedAt'], 'icon' => 'o-sparkles'];
+        $events[] = ['title' => 'پایان تست رایگان', 'at' => $trial['endedAt'], 'icon' => 'o-clock'];
+    }
+    $timeline = collect($events)->filter(fn ($event) => $event['at'] !== null && $event['at'] !== '')->sortBy('at')->values();
 @endphp
 <div class="crm-metric-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
     <x-stat title="تعداد سفارش‌ها" :value="\App\Support\PersianCalendar::number(number_format($summary['orders']))" :description="'در انتظار پرداخت: '.\App\Support\PersianCalendar::number(number_format($summary['pending']))" icon="o-shopping-bag" class="crm-tone-violet" />
@@ -55,4 +66,14 @@
         @endif
     </div>
     <p class="mt-4 text-sm text-base-content/60">اولین رویداد ثبت‌شده در سیستم: <bdi dir="ltr">{{ $date($interaction['firstObservedAt']) }}</bdi>. این زمان تضمین پوشش کامل تاریخچه نیست. تعداد تعاملات ثبت‌شده، تعداد کل تعاملات گذشته کاربر محسوب نمی‌شود.</p>
+</div>
+
+<div class="mt-6 border-t border-base-300 pt-5">
+    <x-header title="خط زمانی" subtitle="رویدادهای دارای زمان ثبت‌شده؛ خریدها مطابق بازه گزارش" />
+    <div class="mt-4">
+        @foreach ($timeline as $event)
+            <x-timeline-item :title="$event['title']" :subtitle="$date($event['at'])" :icon="$event['icon']" :first="$loop->first" :last="$loop->last" />
+        @endforeach
+    </div>
+    <p class="mt-3 text-xs text-base-content/70">عضویت، تست و تعامل مستقل از بازه گزارش هستند. رویدادهای بدون زمان معتبر در خط زمانی نمایش داده نمی‌شوند.</p>
 </div>
