@@ -59,6 +59,7 @@ final readonly class ReadCrmDirectory
         private ReadAdminBusinessReport $business,
         private ReadAdminCashReceipts $cashReceipts,
         private ReadAdminWalletSummary $wallets,
+        private ReadCrmTrialEvidence $trials,
     ) {}
 
     /**
@@ -126,8 +127,7 @@ final readonly class ReadCrmDirectory
             return [];
         }
 
-        $trials = DB::table('trial_claims')->whereIn('user_id', $userIds)
-            ->get(['user_id', 'state', 'activated_at', 'ended_at', 'end_reason'])->keyBy('user_id');
+        $trials = $this->trials->forUsers($actorId, $userIds);
         $contacts = DB::table('telegram_bot_contacts')->where('bot_key', 'sales')->whereIn('user_id', $userIds)
             ->get(['user_id', 'last_seen_at'])->keyBy('user_id');
         $currentStatuses = ReadCrmInteractions::currentContactQuery()
@@ -146,21 +146,16 @@ final readonly class ReadCrmDirectory
 
         $result = [];
         foreach ($userIds as $userId) {
-            $trial = $trials->get($userId);
-            $endedAt = $trial?->ended_at;
+            $trial = $trials[$userId];
             $contact = $contacts->get($userId);
             $status = $currentStatuses->get($userId);
             $interaction = $interactions->get($userId);
 
             $result[$userId] = [
-                'trial_state' => $trial === null
-                    ? 'none'
-                    : (in_array($trial->state, ReadCrmTrialEvidence::STATES, true) ? (string) $trial->state : 'unknown'),
-                'trial_activated_at_utc' => isset($trial->activated_at) ? (string) $trial->activated_at : null,
-                'trial_ended_at_utc' => isset($endedAt) ? (string) $endedAt : null,
-                'trial_end_reason' => $endedAt === null
-                    ? null
-                    : (in_array($trial->end_reason, ['traffic', 'time'], true) ? (string) $trial->end_reason : 'unknown'),
+                'trial_state' => $trial['state'],
+                'trial_activated_at_utc' => $trial['activatedAt'],
+                'trial_ended_at_utc' => $trial['endedAt'],
+                'trial_end_reason' => $trial['endReason'],
                 'sales_bot_status' => in_array($status, ['reachable', 'blocked'], true) ? (string) $status : 'unknown',
                 'sales_bot_last_seen_at_utc' => isset($contact->last_seen_at) ? (string) $contact->last_seen_at : null,
                 'interaction_count' => $interactionKnown ? (int) ($interaction->recorded_count ?? 0) : null,
