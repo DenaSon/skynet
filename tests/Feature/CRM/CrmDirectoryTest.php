@@ -978,9 +978,16 @@ it('adds a seven complete day sales moving average only to daily financial chart
         expect($component->charts['financial']['data']['datasets'])->toHaveCount(2);
     }
 
-    $this->get('https://crm.denagate.ir/admin/crm/analytics')->assertOk()
-        ->assertSee('میانگین متحرک ۷ روزه فروش (تومان)')
-        ->assertSee('فروش امروز در میانگین لحاظ نمی‌شود.');
+    $html = $this->get('https://crm.denagate.ir/admin/crm/analytics')->assertOk()
+        ->assertSee('فروش امروز در میانگین لحاظ نمی‌شود.')->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $state = json_decode(htmlspecialchars_decode($matches[1], ENT_QUOTES), true, flags: JSON_THROW_ON_ERROR)['data'];
+    $financial = $state['charts'][0]['financial'][0]['data'][0]['datasets'][0];
+    expect($financial)->toHaveCount(3)
+        ->and($financial[2][0]['label'])->toBe('میانگین متحرک ۷ روزه فروش (تومان)')
+        ->and($financial[2][0]['data'][0])->toHaveCount(30)
+        ->and($financial[2][0]['data'][0][28])->toEqual(11_000)
+        ->and($financial[2][0]['data'][0][29])->toBeNull();
     Http::assertNothingSent();
 });
 
