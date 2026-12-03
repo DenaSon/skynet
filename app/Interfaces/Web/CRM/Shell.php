@@ -213,7 +213,7 @@ final class Shell extends Component
         $this->advancedMode = (string) ($criteria['advancedMode'] ?? 'and');
         $this->advancedConditions = $criteria['advancedConditions'] ?? [];
         $this->sortBy = ['column' => (string) $criteria['sort'], 'direction' => (string) $criteria['direction']];
-        $this->opportunitiesOpen = $this->section === 'customers' && ($saved['opportunitiesOpen'] ?? false) === true;
+        $this->opportunitiesOpen = ($saved['opportunitiesOpen'] ?? false) === true;
         $this->setPage((int) $criteria['page']);
     }
 
@@ -246,8 +246,8 @@ final class Shell extends Component
 
     public function applyOpportunity(string $key): void
     {
-        abort_unless($this->section === 'customers', 404);
-        $criteria = app(ReadCrmDirectory::class)->opportunityCriteria((int) Auth::guard('web')->id(), $key);
+        abort_unless(in_array($this->section, ['customers', 'resellers'], true), 404);
+        $criteria = app(ReadCrmDirectory::class)->opportunityCriteria((int) Auth::guard('web')->id(), $key, $this->section);
         $this->resetFilters();
         $this->status = 'active';
         $this->period = $criteria['period'];
@@ -445,7 +445,7 @@ final class Shell extends Component
             }
         }
         try {
-            $data = app(ReadCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters(), $this->section === 'customers' && $this->opportunitiesOpen);
+            $data = app(ReadCrmDirectory::class)->handle((int) Auth::guard('web')->id(), $this->section, $this->directoryFilters(), in_array($this->section, ['customers', 'resellers'], true) && $this->opportunitiesOpen);
         } catch (ValidationException $exception) {
             return view('crm.shell', ['data' => null, 'readFailed' => false, 'providerReadFailed' => isset($exception->errors()['provider']), 'savedFilters' => $savedFilters]);
         } catch (QueryException) {
