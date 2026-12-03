@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\ExportCrmDirectory;
 use App\Modules\Identity\Application\ManageCrmSavedFilters;
 use App\Modules\Identity\Application\PreviewCrmCampaignAudience;
 use App\Modules\Identity\Application\ReadCrmDirectory;
+use App\Modules\Identity\Application\SummarizeCrmCampaignAttribution;
 use App\Support\PersianCalendar;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -252,6 +254,15 @@ final class Shell extends Component
     public function simulateCampaignPreview(): void
     {
         $this->prepareCampaign(simulate: true);
+    }
+
+    /** @return array{total:int,delivered:int,queued:int,failed:int,unknown:int,clicked:int,converted:int}|null */
+    #[Computed]
+    public function campaignAttributionSample(): ?array
+    {
+        return $this->campaignSimulated && ($this->campaignPreview['actionLabel'] ?? null) !== null
+            ? app(SummarizeCrmCampaignAttribution::class)->sample()
+            : null;
     }
 
     private function prepareCampaign(bool $simulate): void

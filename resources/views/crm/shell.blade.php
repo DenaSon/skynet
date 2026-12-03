@@ -229,6 +229,15 @@
                     <x-button type="button" label="آزمون داخلی بدون ارسال" wire:click="simulateCampaignPreview" wire:loading.attr="disabled" class="btn-outline btn-sm" />
                     @if ($campaignSimulated)
                         <p class="text-sm text-success" role="status">آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.</p>
+                        @if ($sampleReport = $this->campaignAttributionSample)
+                            <div class="space-y-1 rounded-lg border border-base-300 p-3" aria-label="نمونهٔ گزارش کمپین">
+                                <p class="font-semibold">نمونهٔ گزارش کمپین با دادهٔ ساختگی</p>
+                                <p>مخاطبان نمونه: {{ \App\Support\PersianCalendar::number((string) $sampleReport['total']) }}</p>
+                                <p>ارسال تأییدشده: {{ \App\Support\PersianCalendar::number((string) $sampleReport['delivered']) }} | در صف: {{ \App\Support\PersianCalendar::number((string) $sampleReport['queued']) }} | ناموفق: {{ \App\Support\PersianCalendar::number((string) $sampleReport['failed']) }} | نامشخص: {{ \App\Support\PersianCalendar::number((string) $sampleReport['unknown']) }}</p>
+                                <p>افراد کلیک‌کننده: {{ \App\Support\PersianCalendar::number((string) $sampleReport['clicked']) }} | خریداران منتسب: {{ \App\Support\PersianCalendar::number((string) $sampleReport['converted']) }}</p>
+                                <p class="text-xs text-base-content/70">بازهٔ انتساب: {{ \App\Support\PersianCalendar::number((string) \App\Modules\Identity\Application\SummarizeCrmCampaignAttribution::WINDOW_DAYS) }} روز پس از ارسال. خرید پس از کلیک شمرده می‌شود؛ این گزارش اثر علّی پیام را ثابت نمی‌کند.</p>
+                            </div>
+                        @endif
                     @endif
                 @endif
             </form>

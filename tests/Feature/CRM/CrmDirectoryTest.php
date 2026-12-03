@@ -2993,7 +2993,8 @@ it('previews the complete filtered campaign audience and simulates without sendi
         ->not->toContain('<b>متن آزمایشی</b>', '994601', 'دکمهٔ پیش‌نمایش:');
 
     $simulated = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview');
-    expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.');
+    expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.')
+        ->not->toContain('نمونهٔ گزارش کمپین با دادهٔ ساختگی');
     $staleAction = $post($simulated->json('components.0.snapshot'), 'simulateCampaignPreview', ['campaignAction' => 'buy_service']);
     expect($staleAction->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند')
         ->not->toContain('آزمون پیش‌نمایش انجام شد');
@@ -3004,13 +3005,21 @@ it('previews the complete filtered campaign audience and simulates without sendi
 
     $buyPreview = $post($invalidAction->json('components.0.snapshot'), 'previewCampaign', ['campaignAction' => 'buy_service']);
     expect($buyPreview->json('components.0.effects.html'))->toContain('aria-label="دکمهٔ پیش‌نمایش: خرید سرویس"', 'تماس معتبر بات فروش: ۱')
-        ->not->toContain('sales:buy');
+        ->not->toContain('sales:buy', 'نمونهٔ گزارش کمپین با دادهٔ ساختگی');
     $buySimulated = $post($buyPreview->json('components.0.snapshot'), 'simulateCampaignPreview');
-    expect($buySimulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.');
+    expect($buySimulated->json('components.0.effects.html'))->toContain(
+        'آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.',
+        'نمونهٔ گزارش کمپین با دادهٔ ساختگی',
+        'ارسال تأییدشده: ۳',
+        'افراد کلیک‌کننده: ۲',
+        'خریداران منتسب: ۱',
+        'بازهٔ انتساب: ۷ روز',
+    );
 
     DB::table('telegram_bot_contacts')->where('user_id', $included->id)->update(['delivery_status' => 'blocked']);
     $changed = $post($buySimulated->json('components.0.snapshot'), 'simulateCampaignPreview');
-    expect($changed->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+    expect($changed->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.')
+        ->not->toContain('نمونهٔ گزارش کمپین با دادهٔ ساختگی');
     expect(DB::table('telegram_notification_deliveries')->count())->toBe($before)
         ->and(DB::table('sales_orders')->count())->toBe($ordersBefore);
     Http::assertNothingSent();
