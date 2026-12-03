@@ -21,6 +21,8 @@ final class NetworkIpRegistry
 {
     public const NODE_RESOURCE = 'node_management';
 
+    public const BANK_MEMBERSHIP = "(manual_added_at IS NOT NULL OR EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = 'node_management'))";
+
     public const HEALTH_UNKNOWN = 0;
 
     public const HEALTH_CLEAR = 1;
@@ -39,6 +41,20 @@ final class NetworkIpRegistry
         return $this->registerPacked($this->pack($address));
     }
 
+    /** @param list<string> $addresses
+     * @return array{new:int,duplicates:int}
+     */
+    public function previewManual(array $addresses): array
+    {
+        $packed = $this->packManualAddresses($addresses);
+        $identities = array_map(fn (string $value): Expression => $this->binaryLiteral($value), array_values($packed));
+        $existing = DB::table('network_ips')->whereIn('address', $identities)
+            ->whereRaw(self::BANK_MEMBERSHIP)->count();
+        $new = count($packed) - $existing;
+
+        return ['new' => $new, 'duplicates' => count($addresses) - $new];
+    }
+
     /**
      * Explicit manual membership; never create an assignment or overwrite an
      * existing bank record or regional observation. Validate the entire batch.
@@ -48,16 +64,11 @@ final class NetworkIpRegistry
      */
     public function registerManual(array $addresses, int $health): array
     {
-        if ($addresses === [] || count($addresses) > 50
-            || ! in_array($health, [self::HEALTH_UNKNOWN, self::HEALTH_CLEAR, self::HEALTH_LIKELY], true)) {
+        if (! in_array($health, [self::HEALTH_UNKNOWN, self::HEALTH_CLEAR, self::HEALTH_LIKELY], true)) {
             throw new InvalidArgumentException('Invalid manual IP batch.');
         }
 
-        $packed = [];
-        foreach ($addresses as $address) {
-            $value = $this->pack($address);
-            $packed[bin2hex($value)] = $value;
-        }
+        $packed = $this->packManualAddresses($addresses);
         // Consistent write order for overlapping batches.
         ksort($packed, SORT_STRING);
 
@@ -300,6 +311,23 @@ final class NetworkIpRegistry
             ->value('id');
 
         return $id === null ? null : (int) $id;
+    }
+
+    /** @param list<string> $addresses
+     * @return array<array-key,string>
+     */
+    private function packManualAddresses(array $addresses): array
+    {
+        if ($addresses === [] || count($addresses) > 50) {
+            throw new InvalidArgumentException('Invalid manual IP batch.');
+        }
+        $packed = [];
+        foreach ($addresses as $address) {
+            $value = $this->pack($address);
+            $packed[bin2hex($value)] = $value;
+        }
+
+        return $packed;
     }
 
     private function pack(string $address): string

@@ -2,6 +2,7 @@
 
 namespace App\Interfaces\Telegram\Handlers;
 
+use App\Interfaces\Telegram\Support\AdminNetworkIpUi;
 use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Interfaces\Telegram\Support\MenuRenderer;
 use App\Interfaces\Telegram\Support\PendingBuilderSelection;
@@ -46,6 +47,7 @@ final class StartHandler
         if ($actor !== null) {
             $this->pendingBuilder->forget($actor->userId);
             $this->productDrafts->forget($actor->userId);
+            AdminNetworkIpUi::forgetDraft($actor->userId);
         }
 
         if ($actor === null && ! $bot->isCallbackQuery()) {

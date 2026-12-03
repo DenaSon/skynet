@@ -11,6 +11,7 @@ use App\Interfaces\Telegram\Support\AdminConfigProfileOperationsUi;
 use App\Interfaces\Telegram\Support\AdminFinanceWalletUi;
 use App\Interfaces\Telegram\Support\AdminHostOperationsUi;
 use App\Interfaces\Telegram\Support\AdminHostsUi;
+use App\Interfaces\Telegram\Support\AdminNetworkIpUi;
 use App\Interfaces\Telegram\Support\AdminNodeBatchUi;
 use App\Interfaces\Telegram\Support\AdminNodeOperationsUi;
 use App\Interfaces\Telegram\Support\AdminNodeSetupUi;
@@ -125,6 +126,11 @@ $bot->onText('{volume}', function (Nutgram $bot, string $volume): void {
     // Nutgram's named onText capture can stop at the first newline.
     // Only settings editing needs the complete multi-line Telegram message.
     if (app(SettingsHandler::class)->text($bot, $bot->message()->text ?? $volume)) {
+        return;
+    }
+
+    // Existing form handlers retain precedence; an active IP draft uses the entire message.
+    if (app(AdminNetworkIpUi::class)->text($bot, $bot->message()->text ?? $volume)) {
         return;
     }
 

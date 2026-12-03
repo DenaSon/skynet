@@ -7,6 +7,7 @@ use App\Interfaces\Telegram\Support\AdminDashboardUi;
 use App\Interfaces\Telegram\Support\AdminFilteringUi;
 use App\Interfaces\Telegram\Support\AdminFinanceWalletUi;
 use App\Interfaces\Telegram\Support\AdminManagementKpiUi;
+use App\Interfaces\Telegram\Support\AdminNetworkIpUi;
 use App\Interfaces\Telegram\Support\AdminProviderOverviewUi;
 use App\Interfaces\Telegram\Support\AdminScopedReadUi;
 use App\Interfaces\Telegram\Support\AdminSectionsUi;
@@ -79,6 +80,7 @@ final class ReplyMenuHandler
         Cache::forget('admin:ann:draft:'.$actor->userId);
         Cache::forget('admin:ann:transition:'.$actor->userId);
         Cache::forget('admin:order-lookup:'.$actor->userId);
+        AdminNetworkIpUi::forgetDraft($actor->userId);
 
         switch ($text) {
             case ReplyMenuLabels::BUY:

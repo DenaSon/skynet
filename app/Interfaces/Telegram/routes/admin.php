@@ -328,6 +328,9 @@ $bot->onCallbackQueryData('ipbank:list:{cursor}', function (Nutgram $bot, string
 $bot->onCallbackQueryData('ipbank:add', function (Nutgram $bot): void {
     app(AdminNetworkIpUi::class)->addHelp($bot);
 });
+$bot->onCallbackQueryData('ipbank:save:{token}:{status}', function (Nutgram $bot, string $token, string $status): void {
+    app(AdminNetworkIpUi::class)->save($bot, $token, $status);
+})->where('token', '[a-f0-9]{24}')->where('status', '(?:healthy|impaired|unknown){1}');
 $bot->onCallbackQueryData('ipbank:search', function (Nutgram $bot): void {
     app(AdminNetworkIpUi::class)->searchHelp($bot);
 });
