@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Provisioning\Application;
+
+use Illuminate\Contracts\Database\Query\Expression;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use RuntimeException;
+
+/**
+ * Local IP registry. Assignments record observed resource associations,
+ * not ownership, availability or permission to change a remote resource.
+ */
+final class NetworkIpRegistry
+{
+    public const HEALTH_UNKNOWN = 0;
+
+    public function findId(string $address): ?int
+    {
+        return $this->findPacked($this->pack($address));
+    }
+
+    public function register(string $address): int
+    {
+        return $this->registerPacked($this->pack($address));
+    }
+
+    /**
+     * Replaying an active IP/resource pair returns the existing assignment.
+     * Sharing an IP across different resources is allowed.
+     */
+    public function assign(string $address, string $resourceType, string $resourceId): int
+    {
+        $packed = $this->pack($address);
+        if (preg_match('/\A[a-z][a-z0-9_-]{0,31}\z/', $resourceType) !== 1
+            || preg_match('/\A[\x21-\x7e]{1,128}\z/', $resourceId) !== 1) {
+            throw new InvalidArgumentException('Invalid network IP resource identity.');
+        }
+
+        return DB::transaction(function () use ($packed, $resourceType, $resourceId): int {
+            $ipId = $this->registerPacked($packed);
+            $identity = [
+                'network_ip_id' => $ipId,
+                'resource_type' => $resourceType,
+                'resource_id' => $this->binaryLiteral($resourceId),
+                'active' => 1,
+            ];
+
+            DB::table('network_ip_assignments')->upsert(
+                [$identity + ['assigned_at' => now()]],
+                array_keys($identity),
+                ['active'],
+            );
+
+            $id = DB::table('network_ip_assignments')->useWritePdo()->where($identity)->value('id');
+
+            if ($id === null) {
+                throw new RuntimeException('Network IP assignment could not be read.');
+            }
+
+            return (int) $id;
+        });
+    }
+
+    /**
+     * Release only the exact assignment, never a later reuse of the address.
+     */
+    public function release(int $assignmentId): bool
+    {
+        if ($assignmentId < 1) {
+            throw new InvalidArgumentException('Invalid network IP assignment ID.');
+        }
+
+        return DB::table('network_ip_assignments')
+            ->where('id', $assignmentId)
+            ->where('active', 1)
+            ->update(['active' => null, 'released_at' => now()]) === 1;
+    }
+
+    private function registerPacked(string $packed): int
+    {
+        $now = now();
+
+        DB::table('network_ips')->upsert([[
+            'address' => $this->binaryLiteral($packed),
+            'health_status' => self::HEALTH_UNKNOWN,
+            'first_seen_at' => $now,
+            'last_seen_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]], ['address'], ['last_seen_at', 'updated_at']);
+
+        $id = $this->findPacked($packed);
+        if ($id === null) {
+            throw new RuntimeException('Network IP could not be read.');
+        }
+
+        return $id;
+    }
+
+    private function findPacked(string $packed): ?int
+    {
+        $id = DB::table('network_ips')->useWritePdo()
+            ->where('address', $this->binaryLiteral($packed))
+            ->value('id');
+
+        return $id === null ? null : (int) $id;
+    }
+
+    private function pack(string $address): string
+    {
+        $address = trim($address, " \t\r\n");
+        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+            throw new InvalidArgumentException('Invalid IP address.');
+        }
+
+        $packed = inet_pton($address);
+        if ($packed === false) {
+            throw new InvalidArgumentException('Invalid IP address.');
+        }
+
+        // IPv4-mapped IPv6 denotes the same IPv4 address.
+        if (strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10)."\xff\xff")) {
+            return substr($packed, 12);
+        }
+
+        return $packed;
+    }
+
+    private function binaryLiteral(string $value): Expression
+    {
+        // Hex contains only [0-9a-f]. The standard literal is binary on both
+        // MySQL and SQLite, unlike PDO's default string parameter on SQLite.
+        return DB::raw("X'".bin2hex($value)."'");
+    }
+}
