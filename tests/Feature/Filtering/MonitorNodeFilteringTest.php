@@ -1423,7 +1423,6 @@ it('keeps the observed 1594-type online-zero warning independent of traffic load
             ->where('event_type', 'FilteringOpened')->count())->toBe(1);
 });
 
-
 it('ends a lower stable relative warning only with consecutive current qualified regional observations', function (): void {
     $id = flt02OpenCombinedDrop();
     config()->set('filtering.regional_monitor_enabled', true);
