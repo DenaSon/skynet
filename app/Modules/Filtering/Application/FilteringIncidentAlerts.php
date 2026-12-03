@@ -18,8 +18,6 @@ final readonly class FilteringIncidentAlerts
 
     private const REJECTED_RETRY_MINUTES = 5;
 
-    private const SAFE_REJECTION_REASONS = ['not_authorized', 'missing_credentials', 'source_unavailable', 'filtering_group_not_configured', 'filtering_group_rejected'];
-
     public function __construct(
         private SuperAdminTrust $trust,
         private ResolveTelegramActor $actors,
@@ -82,7 +80,7 @@ final readonly class FilteringIncidentAlerts
             ->where('event_key', $groupOpening)->where('event_type', 'FilteringOpened')->first();
         $openingLive = $opening !== null && in_array($opening->state, ['pending', 'processing', 'sending', 'sent'], true);
         $retryOpening = ! $resolved && $opening !== null && $opening->state === 'unavailable'
-            && in_array($opening->last_failure, self::SAFE_REJECTION_REASONS, true)
+            && in_array($opening->last_failure, FilteringGroupDestination::RETRYABLE_FAILURES, true)
             && (int) $opening->attempts < (int) config('telegram_notifications.max_attempts', 5)
             && $opening->updated_at <= now()->subMinutes(self::REJECTED_RETRY_MINUTES)->toDateTimeString();
 
@@ -94,7 +92,7 @@ final readonly class FilteringIncidentAlerts
         } elseif ($resolved && $openingLive) {
             $kind = 'recover';
             $type = 'FilteringRecovered';
-        } elseif (! $resolved && $openingLive && $sourceState === 'disrupted'
+        } elseif (! $resolved && $opening !== null && $openingLive && $sourceState === 'disrupted'
             && (FilteringIncidentNotice::eventState($incident, $opening)
                 ?? ($opening->state === 'sent' ? $incident->last_notified_state : null)) === 'suspicious') {
             $kind = 'escalate';
@@ -141,7 +139,7 @@ final readonly class FilteringIncidentAlerts
             'created_at' => now(),
             'updated_at' => now(),
         ];
-        if ($retryOpening) {
+        if ($retryOpening && $opening !== null) {
             // A known rejection did not deliver the message. Refresh the
             // event-time evidence and sponsor on the same unique intent.
             $inserted = DB::table('telegram_notification_deliveries')
