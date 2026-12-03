@@ -316,11 +316,17 @@ $bot->onCallbackQueryData('host2:batch:cancel', function (Nutgram $bot): void {
 $bot->onCommand('ipbank', function (Nutgram $bot): void {
     app(AdminNetworkIpUi::class)->page($bot);
 });
+$bot->onCommand('ipadd {status} {addresses}', function (Nutgram $bot, string $status, string $addresses): void {
+    app(AdminNetworkIpUi::class)->add($bot, $status, $addresses);
+})->where('status', '[a-z]+')->where('addresses', '[\s\S]+');
 $bot->onCommand('iplookup {address}', function (Nutgram $bot, string $address): void {
     app(AdminNetworkIpUi::class)->search($bot, $address);
 });
 $bot->onCallbackQueryData('ipbank:list:{cursor}', function (Nutgram $bot, string $cursor): void {
     app(AdminNetworkIpUi::class)->page($bot, $cursor);
+});
+$bot->onCallbackQueryData('ipbank:add', function (Nutgram $bot): void {
+    app(AdminNetworkIpUi::class)->addHelp($bot);
 });
 $bot->onCallbackQueryData('ipbank:search', function (Nutgram $bot): void {
     app(AdminNetworkIpUi::class)->searchHelp($bot);

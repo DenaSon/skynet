@@ -164,6 +164,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     // IP-03: private Admin registry reads; never exposed in Sales or shared routes.
     $expected['ADMIN'][] = 'command:ipbank';
     $expected['ADMIN'][] = 'command:iplookup {address}';
+    $expected['ADMIN'][] = 'command:ipadd {status} {addresses}';
+    $expected['ADMIN'][] = 'callback:ipbank:add';
     $expected['ADMIN'][] = 'callback:ipbank:list:{cursor}';
     $expected['ADMIN'][] = 'callback:ipbank:search';
     $expected['ADMIN'][] = 'callback:ipbank:view:{id}:{cursor}';
@@ -488,8 +490,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(440)
-        ->and(count(array_unique($legacy)))->toBe(440);
+        ->and(count($legacy))->toBe(442)
+        ->and(count(array_unique($legacy)))->toBe(442);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

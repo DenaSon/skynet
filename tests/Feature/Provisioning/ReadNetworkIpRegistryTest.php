@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Support\NetworkIpWarning;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
+use App\Modules\Provisioning\Application\RegisterManualNetworkIps;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -124,4 +126,70 @@ it('excludes legacy cloud-only and observation-only rows without deleting histor
         ->and($read->search($root->id, '192.0.2.2'))->toBeNull()
         ->and($read->search($root->id, '192.0.2.3'))->not->toBeNull()
         ->and(DB::table('network_ips')->count())->toBe(3);
+});
+
+it('adds explicit manual membership for new and previously hidden addresses without inventing allocation dates', function (): void {
+    $root = ip03Root();
+    $registry = app(NetworkIpRegistry::class);
+    $read = app(ReadNetworkIpRegistry::class);
+    $manual = app(RegisterManualNetworkIps::class);
+    $registry->register('192.0.2.1');
+    $registry->assign('192.0.2.2', 'server_primary', 'cloud-a');
+    $this->travelTo(now()->startOfSecond());
+    $result = $manual->handle($root->id, 'impaired', "192.0.2.1\n::ffff:c000:201\n192.0.2.2\n2001:db8::1");
+    expect($result)->toBe(['added' => 3, 'duplicates' => 1])
+        ->and($read->page($root->id)['total'])->toBe(3)
+        ->and($read->page($root->id)['assigned'])->toBe(0);
+    $detail = $read->search($root->id, '192.0.2.1');
+    expect($detail['ip']['manualAddedAt'])->toBe(now()->format('Y-m-d H:i:s'))
+        ->and($detail['ip']['manualHealth'])->toBe(NetworkIpRegistry::HEALTH_LIKELY)
+        ->and($detail['ip']['health'])->toBe(NetworkIpRegistry::HEALTH_UNKNOWN)
+        ->and($detail['ip']['checkedAt'])->toBeNull()
+        ->and($detail['items'])->toBe([])
+        ->and(DB::table('network_ip_assignments')->count())->toBe(1);
+    expect(NetworkIpWarning::forAddress('192.0.2.1'))->toContain('دفعات تخصیص: 0', 'ثبت دستی:', 'دارای اختلال')
+        ->not->toContain('آخرین تخصیص:');
+    Http::assertNothingSent();
+});
+
+it('does not overwrite manual metadata, existing node history, or actual regional evidence on duplicate input', function (): void {
+    $root = ip03Root();
+    $registry = app(NetworkIpRegistry::class);
+    $manual = app(RegisterManualNetworkIps::class);
+    $this->travelTo(now()->startOfSecond());
+    $manual->handle($root->id, 'healthy', '192.0.2.1');
+    $registry->assign('192.0.2.1', 'node_management', 'node-a');
+    $registry->assign('192.0.2.2', 'node_management', 'node-b');
+    $registry->recordRegionalObservation('192.0.2.1', 'likely', now());
+    $before = DB::table('network_ips')->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all();
+    $this->travel(2)->minutes();
+    expect($manual->handle($root->id, 'impaired', "192.0.2.1\n192.0.2.2"))->toBe(['added' => 0, 'duplicates' => 2])
+        ->and(DB::table('network_ips')->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all())->toBe($before);
+    expect(NetworkIpWarning::forAddress('192.0.2.1'))->toContain('دفعات تخصیص: 1', 'وضعیت اعلامی مدیر: سالم', 'اختلال گسترده در آزمون');
+    expect(DB::table('network_ip_assignments')->count())->toBe(2);
+});
+
+it('validates every manual address before writing, bounds batches, and rejects unauthorized actors', function (): void {
+    $root = ip03Root();
+    $member = User::factory()->create();
+    $manual = app(RegisterManualNetworkIps::class);
+    expect(fn () => $manual->handle($member->id, 'healthy', '192.0.2.1'))->toThrow(AuthorizationException::class)
+        ->and(fn () => $manual->handle($root->id, 'healthy', "192.0.2.1\ninvalid"))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $manual->handle($root->id, 'bad', '192.0.2.1'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $manual->handle($root->id, 'unknown', str_repeat("192.0.2.1\n", 51)))->toThrow(InvalidArgumentException::class)
+        ->and(DB::table('network_ips')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('preserves manual registration during a rollback attempt and ignores a probe without Node history', function (): void {
+    $root = ip03Root();
+    app(RegisterManualNetworkIps::class)->handle($root->id, 'impaired', '192.0.2.1');
+    $registry = app(NetworkIpRegistry::class);
+    $registry->recordRegionalObservation('192.0.2.1', 'clear', now());
+    $detail = app(ReadNetworkIpRegistry::class)->search($root->id, '192.0.2.1');
+    expect($detail['ip']['checkedAt'])->toBeNull()
+        ->and($detail['ip']['health'])->toBe(NetworkIpRegistry::HEALTH_UNKNOWN)
+        ->and($detail['ip']['manualHealth'])->toBe(NetworkIpRegistry::HEALTH_LIKELY);
+    $migration = require database_path('migrations/2026_12_04_000001_add_manual_registration_to_network_ips.php');
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'Manual network IP history exists');
 });
