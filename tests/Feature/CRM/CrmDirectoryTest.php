@@ -2468,6 +2468,15 @@ it('counts active and expired paid subscriptions at account level without treati
     $remote[4]['description'] = 'SkyNetwork ref:'.str_repeat('a', 64);
     array_splice($remote, 6, 1);
     crm01bOrder($unlinked, 'direct', 100_000);
+    $source = DB::table('provisioning_order_links as links')
+        ->join('provisioning_subscriptions as subscriptions', 'subscriptions.id', '=', 'links.provisioning_subscription_id')
+        ->where('subscriptions.remote_user_id', 301)->first(['links.sales_order_id', 'links.provisioning_subscription_id']);
+    DB::table('sales_renewal_orders')->insert([
+        'sales_order_id' => crm01bOrder($mixed, 'direct', 100_000),
+        'source_order_id' => $source->sales_order_id,
+        'provisioning_subscription_id' => $source->provisioning_subscription_id,
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
     Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => $remote, 'total' => count($remote)]])]);
     $reader = app(ReadCrmDirectory::class);
     $ids = static function (array $conditions) use ($reader, $root): array {
@@ -2510,4 +2519,27 @@ it('refuses account-level zero subscription results when provider inventory is u
         'advancedConditions' => [['field' => 'rw_has_active', 'operator' => 'eq', 'value' => '0']],
     ])))->toThrow(ValidationException::class);
     Http::assertSentCount(1);
+});
+
+it('renders and applies the pending purchase criterion with the existing Mary filter drawer', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    crm01bUser('member');
+    crm01bOrder($buyer, 'direct', 100_000, 'pending_payment', false);
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+        'updates' => ['advancedFiltersOpen' => true],
+        'calls' => [['path' => '', 'method' => 'addAdvancedCondition', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['advancedConditions.0.field' => 'pending_order'],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('دارای سفارش در انتظار پرداخت', 'تعداد نتایج: ۱');
+    Http::assertNothingSent();
 });
