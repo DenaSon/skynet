@@ -7,6 +7,7 @@ namespace App\Modules\Filtering\Application;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -165,6 +166,57 @@ final class FilteringFoundation
         }, 5);
 
         return $this->read($nodeUuid);
+    }
+
+    /**
+     * Close only stale incidents absent from two successful inventories.
+     * An administrative closure is not a healthy observation or recovery alert.
+     *
+     * @param  list<string>  $current
+     * @param  list<mixed>  $previous
+     */
+    public function closeRetiredNodes(array $current, array $previous, CarbonImmutable $minute): void
+    {
+        if ($current === [] || $previous === [] || count($previous) > 100) {
+            return;
+        }
+        foreach ($previous as $uuid) {
+            if (! is_string($uuid) || preg_match('/\\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z/D', $uuid) !== 1) {
+                return;
+            }
+        }
+
+        $cutoff = $minute->subMinutes(30);
+        $present = array_unique([...$current, ...$previous]);
+        $closed = DB::transaction(function () use ($present, $cutoff, $minute): int {
+            $rows = DB::table('filtering_incidents')->whereNotNull('active_node_uuid')
+                ->whereNotIn('node_uuid', $present)->where('last_observed_at', '<', $cutoff)
+                ->orderBy('id')->limit(100)->lockForUpdate()->get(['id', 'affected_modules']);
+            foreach ($rows as $row) {
+                $modules = json_decode((string) $row->affected_modules, true, 512, JSON_THROW_ON_ERROR);
+                $modules['_closure'] = ['reason' => 'node_removed'];
+                DB::table('filtering_incidents')->where('id', $row->id)->update([
+                    'active_node_uuid' => null,
+                    'state' => 'resolved',
+                    'resolved_at' => $minute,
+                    'updated_at' => now(),
+                    'affected_modules' => json_encode($modules, JSON_THROW_ON_ERROR),
+                ]);
+            }
+
+            return $rows->count();
+        }, 3);
+        if ($closed > 0) {
+            Log::info('Filtering retired Node incidents closed administratively', ['count' => $closed]);
+        }
+    }
+
+    /** True only for an explicitly recorded administrative closure. */
+    public static function isAdministrativeClosure(mixed $raw): bool
+    {
+        $modules = is_string($raw) ? json_decode($raw, true) : null;
+
+        return is_array($modules) && ($modules['_closure']['reason'] ?? null) === 'node_removed';
     }
 
     /**
