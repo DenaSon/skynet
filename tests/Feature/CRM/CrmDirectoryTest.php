@@ -1464,7 +1464,7 @@ it('saves applies updates and deletes customer presets through real Livewire req
 it('logs optional dashboard database failures with safe diagnostics only', function (): void {
     $root = crm01bUser('super-admin');
     $thrown = false;
-    DB::connection()->beforeExecuting(static function (string $query, array $bindings, \\Illuminate\\Database\\Connection $connection) use (&$thrown): void {
+    DB::connection()->beforeExecuting(static function (string $query, array $bindings, \Illuminate\Database\Connection $connection) use (&$thrown): void {
         if ($thrown || ! str_contains($query, 'billing_verified_receipts')) {
             return;
         }
