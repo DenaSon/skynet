@@ -299,20 +299,17 @@ it('does not hide a new opening after an older notification was only queued', fu
         ->toBe(2);
 });
 
-it('resets the ten-minute recovery window after an unavailable observation', function (): void {
+it('resets rapid zero recovery after unavailable observations and stale gaps', function (): void {
     flt02Step(3, 10, 10, 0);
     flt02Step(0, 10, 10);
     flt02Step(0, 10, 10);
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(3, 10, 10);
-    }
+    flt02Step(3, 10, 10);
     flt02Step(null, null, null);
     flt02Step(3, 10, 10);
-    flt02Step(3, 10, 10);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(3, 10, 10);
-    }
+    flt02Step(3, 10, 10, 4);
+    expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
+    flt02Step(3, 10, 10);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
 });
 
@@ -369,9 +366,7 @@ it('opens on two consecutive online zero samples with positive baseline even whe
 
     flt02Step(2, 100, 300);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(1, 110, 100);
-    }
+    app(MonitorNodeFiltering::class)->scan();
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
     flt02Step(1, 110, 100);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull()
@@ -387,10 +382,6 @@ it('opens on two consecutive zero traffic snapshots even while online is positiv
         ->and($state['affected_modules']['node']['causes'])->toBe(['traffic_zero']);
 
     flt02Step(2, 5, 0);
-    expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(2, 0, 3);
-    }
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
     flt02Step(2, 0, 3);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
@@ -425,10 +416,6 @@ it('recovers a confirmed online signal even when unrelated traffic counters rema
 
     flt02Step(3, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(2, null, null);
-    }
-    expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
     flt02Step(2, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
 });
@@ -441,9 +428,6 @@ it('recovers a confirmed traffic signal even when the unrelated online count is 
         ->toBe(['traffic_zero']);
 
     flt02Step(null, 30, 0);
-    for ($i = 0; $i < 4; $i++) {
-        flt02Step(null, 30, 1);
-    }
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['state'])->toBe('disrupted');
     flt02Step(null, 30, 1);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
@@ -598,7 +582,7 @@ it('sends exactly one group notice per incident and protects recovery after root
         ->and(DB::table('telegram_notification_deliveries')->count())->toBe(2);
 
     $recoveryNotice = app(FilteringIncidentNotice::class)->messageFor($recovered);
-    expect($recoveryNotice)->toContain('✅ وضعیت عادی شد —', '🕒', '(تهران)')
+    expect($recoveryNotice)->toContain('✅ پایان هشدار اختلال —', '🕒', '(تهران)')
         ->not->toContain('نشانه:', 'شناسه:', 'UTC', 'اثبات', 'گفتگوی خصوصی');
     expect($recoveryNotice)->toContain('👥 کاربران آنلاین: 4 نفر');
     expect(substr_count($recoveryNotice, "\n"))->toBe(2);
@@ -914,16 +898,14 @@ it('keeps independent online-zero alerts even if only three users were online', 
             ->where('event_type', 'FilteringOpened')->count())->toBe(1);
 });
 
-it('keeps pre-patch online decline incidents until real sustained recovery', function (): void {
+it('recovers existing relative decline after two samples at the saved reference threshold', function (): void {
     app(FilteringFoundation::class)->record(FLT02_NODE, 'node', 'suspicious', now()->utc()->startOfMinute(), [
         'causes' => ['online_drop'], 'online_users' => 7, 'online_reference' => 10,
     ]);
     $id = app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'];
     flt02Step(7, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBe($id);
-    for ($i = 0; $i < 5; $i++) {
-        flt02Step(8, null, null);
-    }
+    flt02Step(8, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBe($id);
     flt02Step(8, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
@@ -942,9 +924,7 @@ it('opens a suspicious relative-online incident after two drops without reaching
         ->and($state['affected_modules']['node']['causes'])->toBe(['online_drop'])
         ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringOpened')->count())->toBe(1);
 
-    for ($i = 0; $i < 5; $i++) {
-        flt02Step(19, null, null);
-    }
+    flt02Step(19, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->not->toBeNull();
     flt02Step(19, null, null);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
@@ -1048,9 +1028,7 @@ it('keeps combined-incident references through extended unknown checks then reco
         ->and($modules['node']['online_reference'])->toBe(20)
         ->and($incident->resolved_at)->toBeNull();
 
-    for ($i = 0; $i < 5; $i++) {
-        flt02Step(20, 300000, 300000);
-    }
+    flt02Step(20, 300000, 300000);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBe($id);
     flt02Step(20, 300000, 300000);
     expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull();
@@ -1116,7 +1094,7 @@ it('shows online users from the recovery observation, not the triggering drop', 
     expect($recovery)->not->toBeNull();
 
     $notice = app(FilteringIncidentNotice::class)->messageFor($recovery);
-    expect($notice)->toContain('✅ وضعیت عادی شد', '👥 کاربران آنلاین: 20 نفر')
+    expect($notice)->toContain('✅ پایان هشدار اختلال', '👥 کاربران آنلاین: 20 نفر')
         ->not->toContain('20 ← 10', 'نشانه:', 'افت ترافیک:');
 });
 
@@ -1443,4 +1421,85 @@ it('keeps the observed 1594-type online-zero warning independent of traffic load
         ->toBe(['online_zero'])
         ->and(DB::table('telegram_notification_deliveries')
             ->where('event_type', 'FilteringOpened')->count())->toBe(1);
+});
+
+
+it('ends a lower stable relative warning only with consecutive current qualified regional observations', function (): void {
+    $id = flt02OpenCombinedDrop();
+    config()->set('filtering.regional_monitor_enabled', true);
+    $clear = [
+        'completed_probes' => 4, 'failed_probes' => 0, 'pending_probes' => 0,
+        'asn_count' => 4, 'city_count' => 2, 'failed_asn_count' => 0, 'failed_city_count' => 0,
+        'endpoint_fingerprint' => str_repeat('a', 64),
+    ];
+    $foundation = app(FilteringFoundation::class);
+    $foundation->record(FLT02_NODE, 'regional', 'healthy', now(), $clear);
+    for ($i = 0; $i < 6; $i++) {
+        flt02Step(10, 300000, 300000);
+        if ($i === 4) {
+            $foundation->record(FLT02_NODE, 'regional', 'healthy', now(), $clear);
+        }
+    }
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBe($id);
+    flt02Step(10, 300000, 300000);
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBeNull()
+        ->and(DB::table('filtering_incidents')->count())->toBe(1);
+
+    flt02Step(10, 300000, 300000);
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBeNull();
+});
+
+it('does not rebase a relative warning using incomplete, different-endpoint or stale regional results', function (): void {
+    $id = flt02OpenCombinedDrop();
+    config()->set('filtering.regional_monitor_enabled', true);
+    $foundation = app(FilteringFoundation::class);
+    $clear = [
+        'completed_probes' => 4, 'failed_probes' => 0, 'pending_probes' => 0,
+        'asn_count' => 4, 'city_count' => 2,
+        'endpoint_fingerprint' => str_repeat('a', 64),
+    ];
+    $foundation->record(FLT02_NODE, 'regional', 'healthy', now(), $clear);
+    for ($i = 0; $i < 7; $i++) {
+        flt02Step(10, 300000, 300000);
+    }
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBe($id);
+    $foundation->record(FLT02_NODE, 'regional', 'unknown', now(), []);
+    flt02Step(10, 300000, 300000);
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBe($id);
+
+    $foundation->record(FLT02_NODE, 'regional', 'healthy', now(), $clear);
+    flt02Step(10, 300000, 300000);
+    $foundation->record(FLT02_NODE, 'regional', 'healthy', now(), [
+        ...$clear, 'endpoint_fingerprint' => str_repeat('b', 64),
+    ]);
+    flt02Step(10, 300000, 300000);
+    expect($foundation->read(FLT02_NODE)['incident_id'])->toBe($id);
+});
+
+it('administratively closes only stale incidents absent from two successful inventories without a recovery notice', function (): void {
+    flt02EnableRootNotifications();
+    flt02Step(3, 100, 100, 0);
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    $id = app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'];
+    $this->travel(35)->minutes();
+    flt02Feed([flt02Node(4, 100, 100, uuid: FLT02_OTHER)]);
+    app(MonitorNodeFiltering::class)->scan();
+    expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBe($id);
+
+    $GLOBALS['flt02_provider_error'] = true;
+    $this->travel(2)->minutes();
+    app(MonitorNodeFiltering::class)->scan();
+    expect(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBe($id);
+
+    flt02Feed([flt02Node(4, 100, 100, uuid: FLT02_OTHER)]);
+    $this->travel(2)->minutes();
+    app(MonitorNodeFiltering::class)->scan();
+    $row = DB::table('filtering_incidents')->where('id', $id)->first();
+    expect($row->state)->toBe('resolved')
+        ->and(FilteringFoundation::isAdministrativeClosure($row->affected_modules))->toBeTrue()
+        ->and(app(FilteringFoundation::class)->read(FLT02_NODE)['incident_id'])->toBeNull()
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringRecovered')->count())->toBe(0);
+    app(FilteringIncidentAlerts::class)->sync((int) $id, 'node');
+    expect(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringRecovered')->count())->toBe(0);
 });
