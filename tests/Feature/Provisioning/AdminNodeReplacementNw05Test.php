@@ -10,6 +10,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -573,7 +574,9 @@ it('reconciles an uncertain Node PATCH with GET only and never retries it', func
     expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
         ->toThrow(RuntimeException::class);
 
+    expect(app(NetworkIpRegistry::class)->findId(NW05_NEW_IP))->toBeNull();
     $action->reconcile($ready['actor']->id, $ready['id']);
+    expect(app(NetworkIpRegistry::class)->findId(NW05_NEW_IP) !== null)->toBe($applied);
     expect($action->progress($ready['actor']->id, $ready['id']))->toMatchArray([
         'stage' => $applied ? 'completed' : 'partial',
         'nodeAddressStage' => $applied ? 'verified' : 'unverified',

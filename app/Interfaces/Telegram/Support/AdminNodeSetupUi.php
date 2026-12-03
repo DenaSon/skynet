@@ -336,12 +336,12 @@ final readonly class AdminNodeSetupUi
             if (! is_array($draft['replacement'] ?? null) && $this->dns->wizardEnabled()) {
                 $draft['stage'] = 'dns_choice';
                 $this->save($id, $draft);
-                $this->dnsChoicePrompt($bot);
+                $this->dnsChoicePrompt($bot, NetworkIpWarning::suffix($ip));
 
                 return true;
             }
             $draft['stage'] = 'port';
-            $next = "🖥️ اتصال به سرور\n\n<b>پورت SSH</b> را ارسال کنید (معمولاً 22).";
+            $next = "🖥️ اتصال به سرور\n\n<b>پورت SSH</b> را ارسال کنید (معمولاً 22).".NetworkIpWarning::suffix($ip);
         } elseif ($stage === 'dns_name') {
             try {
                 $draft['dnsName'] = $this->dns->hostname($id, $draft['dnsZone'], $value);
@@ -1329,8 +1329,11 @@ final readonly class AdminNodeSetupUi
                 $rows .= $this->replacementRichRow($record['hostname'], $proxy);
             }
 
-            $message .= "\n\nشناسه نود، پروفایل و تنظیمات اتصال حفظ می‌شوند. دامنه‌ها و آدرس مدیریتی نود به IP جدید منتقل می‌شوند. پس از تأیید، درخواست‌ها تکرارپذیر نیستند.";
+            $warning = NetworkIpWarning::forAddress($review['newIp']);
+            $message .= "\n\nشناسه نود، پروفایل و تنظیمات اتصال حفظ می‌شوند. دامنه‌ها و آدرس مدیریتی نود به IP جدید منتقل می‌شوند. پس از تأیید، درخواست‌ها تکرارپذیر نیستند."
+                .($warning === '' ? '' : "\n\n".$warning);
             $rich = '<h2>⚠️ بازبینی نهایی جایگزینی</h2><table bordered striped compact>'.$rows.'</table>'
+                .($warning === '' ? '' : '<p>'.$warning.'</p>')
                 .'<footer>آدرس مدیریتی نود به IP جدید تغییر می‌کند؛ دامنه‌های اتصال حفظ می‌شوند. پیش از خاموش‌کردن سرور قبلی، اتصال کاربران را آزمایش کنید.</footer>';
             $this->renderReplacementRich($bot, $rich, $message,
                 InlineKeyboardMarkup::make()
@@ -1485,7 +1488,7 @@ final readonly class AdminNodeSetupUi
                 .'نام: '.$review['name']."\n"
                 .'IP: '.$review['address']."\n"
                 .'پورت ارتباط نود: '.$review['port']."\n\n"
-                .'سرور در پنل ثبت می‌شود؛ هیچ کاربری جابه‌جا نخواهد شد.',
+                .'سرور در پنل ثبت می‌شود؛ هیچ کاربری جابه‌جا نخواهد شد.'.NetworkIpWarning::suffix($review['address']),
                 InlineKeyboardMarkup::make()
                     ->addRow(InlineKeyboardButton::make('✅ ثبت سرور', callback_data: 'nw3:node:apply:'.$token))
                     ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'nw3:resume:'.$identifier)));
@@ -1865,9 +1868,9 @@ final readonly class AdminNodeSetupUi
         }
     }
 
-    private function dnsChoicePrompt(Nutgram $bot): void
+    private function dnsChoicePrompt(Nutgram $bot, string $warning = ''): void
     {
-        $this->render($bot, "🌐 دامنه سرور\n\nمی‌خواهید یک دامنه برای اتصال کاربران تنظیم کنید؟\n\nدر غیر این صورت، اتصال با IP انجام می‌شود.",
+        $this->render($bot, "🌐 دامنه سرور\n\nمی‌خواهید یک دامنه برای اتصال کاربران تنظیم کنید؟\n\nدر غیر این صورت، اتصال با IP انجام می‌شود.".$warning,
             InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('🌐 انتخاب دامنه', callback_data: 'nw1:dns:zones', style: ButtonStyle::PRIMARY))
                 ->addRow(InlineKeyboardButton::make('➡️ ادامه بدون دامنه', callback_data: 'nw1:dns:skip'))

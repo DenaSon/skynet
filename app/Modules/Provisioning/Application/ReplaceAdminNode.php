@@ -398,6 +398,7 @@ final readonly class ReplaceAdminNode
             $this->save($identifier, $state);
             $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp'], addressOnly: true);
             $state['nodeAddressStage'] = 'verified';
+            app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
             $state['stage'] = 'completed';
         } catch (Throwable $exception) {
             $state['stage'] = 'partial';
@@ -579,6 +580,7 @@ final readonly class ReplaceAdminNode
                 }
                 if ($node['address'] === $state['newIp']) {
                     $state['nodeAddressStage'] = 'verified';
+                    app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
                 } elseif ($node['address'] !== $state['node']['address']) {
                     throw new RuntimeException('Node address has an unexpected value; manual review required.');
                 }
@@ -671,6 +673,9 @@ final readonly class ReplaceAdminNode
         try {
             $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
             $state['nodeAddressStage'] = $node['address'] === $state['newIp'] ? 'verified' : 'unverified';
+            if ($state['nodeAddressStage'] === 'verified') {
+                app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
+            }
         } catch (Throwable) {
             $state['nodeAddressStage'] = 'unverified';
         }

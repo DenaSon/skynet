@@ -231,6 +231,9 @@ final readonly class AdminNodeOperationsUi
             'disable' => "\n\n⚠️ با غیرفعال‌کردن سرور ممکن است سرویس کاربران قطع شود.",
             default => '',
         };
+        if ($mode === 'edit') {
+            $warning .= NetworkIpWarning::suffix($changes['address']);
+        }
 
         $this->render($bot,
             '⚠️ تأیید '.$label."\n\nنود: ".$this->safe($name).$detail.$warning

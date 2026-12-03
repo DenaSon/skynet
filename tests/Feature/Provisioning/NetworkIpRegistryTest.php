@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Support\NetworkIpWarning;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 uses(RefreshDatabase::class);
 
@@ -103,4 +105,53 @@ it('protects stored IP history from destructive migration rollback', function ()
     expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'Network IP history exists');
     expect(DB::table('network_ips')->count())->toBe(1)
         ->and(DB::table('network_ip_assignments')->count())->toBe(1);
+});
+
+it('captures a single primary address and preserves previous observations without affecting other resources', function (): void {
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', 'node-a', '192.0.2.1');
+    $registry->capturePrimary('node_management', 'node-b', '192.0.2.1');
+    $first = DB::table('network_ip_assignments')->where('resource_type', 'node_management')->orderBy('id')->first();
+    $this->travel(2)->minutes();
+
+    $registry->capturePrimary('node_management', 'node-a', '192.0.2.2', '192.0.2.1');
+    $registry->capturePrimary('node_management', 'node-a', '192.0.2.2', '192.0.2.1');
+
+    expect(DB::table('network_ip_assignments')->count())->toBe(3)
+        ->and(DB::table('network_ip_assignments')->find($first->id)->released_at)->not->toBeNull()
+        ->and(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(2);
+
+    $registry->capturePrimary('node_management', 'node-a', '192.0.2.1', '192.0.2.2');
+    expect(DB::table('network_ip_assignments')->count())->toBe(4)
+        ->and(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(2);
+
+    $registry->capturePrimary('node_management', 'node-a', 'node.example.test');
+    expect(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(1)
+        ->and(DB::table('network_ips')->count())->toBe(2);
+
+    $registry->capturePrimary('node_management', 'node-c', '192.0.2.3', '192.0.2.4');
+    expect($registry->findId('192.0.2.4'))->not->toBeNull()
+        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId('192.0.2.4'))->count())->toBe(0);
+});
+
+it('provides an advisory exact lookup without creating rows or reserving an address', function (): void {
+    $registry = app(NetworkIpRegistry::class);
+    expect(NetworkIpWarning::forAddress('192.0.2.1'))->toBe('')
+        ->and(NetworkIpWarning::forAddress('node.example.test'))->toBe('');
+    $registry->register('192.0.2.1');
+    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toContain('قبلاً در بانک آی‌پی ثبت شده است')
+        ->and(DB::table('network_ips')->count())->toBe(1)
+        ->and(DB::table('network_ip_assignments')->count())->toBe(0);
+    $registry->capturePrimary('node_management', 'node-a', '192.0.2.1');
+    expect(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(1);
+});
+
+it('logs a failed capture without propagating it into the existing operation', function (): void {
+    Log::spy();
+    app(NetworkIpRegistry::class)->capturePrimary('node_management', '', '192.0.2.1');
+
+    Log::shouldHaveReceived('warning')->once()->with('network_ip_registry.capture_failed', [
+        'exception_type' => InvalidArgumentException::class,
+    ]);
+    expect(DB::table('network_ips')->count())->toBe(0);
 });

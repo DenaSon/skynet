@@ -500,7 +500,11 @@ final readonly class ManageAdminNodes
                     throw new UnexpectedValueException('Node create outcome is not verifiable.');
                 }
 
-                return strtolower($created['uuid']);
+                $uuid = strtolower($created['uuid']);
+                // The existing successful create receipt identifies the new Node.
+                app(NetworkIpRegistry::class)->capturePrimary('node_management', $uuid, $address);
+
+                return $uuid;
             } catch (Throwable $exception) {
                 CriticalOperationLog::failure('node_operation', 'create', [], $exception);
 
