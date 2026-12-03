@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Interfaces\Telegram\Console;
 
 use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
+use App\Modules\Filtering\Application\FilteringGroupDestination;
 use App\Modules\Sales\Application\AdminPendingReceiptFollowup;
 use App\Modules\Sales\Application\AdminSubscriptionLinkResend;
 use Illuminate\Console\Command;
@@ -38,6 +39,10 @@ final class DispatchPendingNotifications extends Command
                 ->where('id', (int) $retry)
                 ->whereNotIn('event_type', [AdminPendingReceiptFollowup::EVENT, AdminSubscriptionLinkResend::EVENT, 'ResellerAnnouncement'])
                 ->whereIn('state', ['dead', 'unavailable'])
+                ->where(function ($query): void {
+                    $query->whereNotIn('event_type', FilteringGroupDestination::EVENTS)
+                        ->orWhereIn('last_failure', FilteringGroupDestination::RETRYABLE_FAILURES);
+                })
                 ->update([
                     'state' => 'pending', 'attempts' => 0,
                     'available_at' => now(), 'leased_until' => null,
@@ -57,6 +62,24 @@ final class DispatchPendingNotifications extends Command
         }
 
         $limit = max(1, min(100, (int) $this->option('limit')));
+        // A filtering worker may have died after Telegram accepted the
+        // message. Expire that fence visibly, never requeue it.
+        $expired = DB::table('telegram_notification_deliveries')
+            ->whereIn('event_type', FilteringGroupDestination::EVENTS)
+            ->where('state', 'sending')->where('leased_until', '<', now())
+            ->orderBy('id')->limit($limit)->pluck('id');
+        foreach ($expired as $id) {
+            $changed = DB::table('telegram_notification_deliveries')
+                ->where('id', $id)->where('state', 'sending')->where('leased_until', '<', now())
+                ->update([
+                    'state' => 'unavailable', 'leased_until' => null,
+                    'last_failure' => 'filtering_delivery_uncertain', 'updated_at' => now(),
+                ]);
+            if ($changed === 1) {
+                Log::warning('Filtering notification send lease expired', ['delivery_id' => (int) $id]);
+            }
+        }
+
         $ids = DB::table('telegram_notification_deliveries')
             ->where('available_at', '<=', now())
             ->where(function ($query): void {
