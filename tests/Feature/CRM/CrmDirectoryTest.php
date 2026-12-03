@@ -440,7 +440,7 @@ it('restores customer and reseller directory criteria and page through an explic
         $redirect = $response->json('components.0.effects.redirect');
         expect($redirect)->toStartWith($base.'/'.$section.'/'.$account->id.'?return=')
             ->not->toContain('Return fixture');
-        $token = request()->session()->get('crm.directory_return.'.$section.'.token');
+        $token = substr($redirect, strrpos($redirect, '=') + 1);
         $returnUrl = $base.'/'.$section.'?return='.$token;
         $this->get($redirect)->assertOk()->assertSee($returnUrl, false)->assertSee('خط زمانی');
         $html = $this->get($returnUrl)->assertOk()->getContent() ?: '';
@@ -454,7 +454,7 @@ it('restores customer and reseller directory criteria and page through an explic
             ->and($state['status'])->toBe('active')
             ->and($state['purchase'])->toBe('yes')
             ->and($state['advancedMode'])->toBe('or')
-            ->and($state['advancedConditions'][0][0][0]['field'] ?? $state['advancedConditions'][0][0]['field'] ?? null)->not->toBeNull()
+            ->and($state['advancedConditions'][0][0][0])->toBe(['field' => 'orders', 'operator' => 'gte', 'value' => '1'])
             ->and($state['sortBy'][0]['column'])->toBe('name')
             ->and($state['sortBy'][0]['direction'])->toBe('asc')
             ->and($state['paginators'][0]['page'])->toBe(2);
