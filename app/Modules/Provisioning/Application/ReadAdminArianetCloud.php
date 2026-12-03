@@ -163,6 +163,7 @@ final readonly class ReadAdminArianetCloud
                 'ipv6' => $prices[$dc]['ipv6'] ?? null,
             ];
         }
+
         return $items;
     }
 
