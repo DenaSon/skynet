@@ -26,7 +26,7 @@ final class NetworkIpWarning
         }
     }
 
-    /** @param array{count:int,resource:string,assignedAt:string,releasedAt:?string,health:int,checkedAt:?string}|null $history */
+    /** @param array{count:int,resource:?string,assignedAt:?string,releasedAt:?string,health:int,checkedAt:?string,manualAddedAt?:string,manualHealth?:int}|null $history */
     public static function format(?array $history): string
     {
         if ($history === null) {
@@ -42,16 +42,32 @@ final class NetworkIpWarning
 
         // This is plain text suitable for both existing HTML and Rich screens.
         // Only display a bounded safe resource identifier, not provider text.
-        $resource = preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/', $history['resource']) === 1
+        $resource = is_string($history['resource']) && preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/', $history['resource']) === 1
             ? $history['resource'] : 'نامشخص';
 
-        return '⚠️ این آی‌پی قبلاً در بانک آی‌پی ثبت شده است. '
-            .'دفعات تخصیص: '.$history['count'].' | آخرین نود: '.$resource
-            .' | آخرین تخصیص: '.$history['assignedAt'].' UTC'
-            .' | آزادسازی آخرین تخصیص: '.($history['releasedAt'] === null ? 'ثبت نشده' : $history['releasedAt'].' UTC')
-            .' | آخرین آزمون: '.$health
+        $notice = '⚠️ این آی‌پی قبلاً در بانک آی‌پی ثبت شده است. دفعات تخصیص: '.$history['count'];
+        if ($history['count'] > 0) {
+            $notice .= ' | آخرین نود: '.$resource
+                .' | آخرین تخصیص: '.$history['assignedAt'].' UTC'
+                .' | آزادسازی آخرین تخصیص: '.($history['releasedAt'] === null ? 'ثبت نشده' : $history['releasedAt'].' UTC');
+        }
+        if (isset($history['manualAddedAt'])) {
+            $notice .= ' | ثبت دستی: '.$history['manualAddedAt'].' UTC'
+                .' | وضعیت اعلامی مدیر: '.self::manualHealth($history['manualHealth'] ?? null);
+        }
+
+        return $notice.' | آخرین آزمون: '.$health
             .($history['checkedAt'] === null ? '' : ' ('.$history['checkedAt'].' UTC)')
             .' | ادامه مجاز است.';
+    }
+
+    public static function manualHealth(?int $status): string
+    {
+        return match ($status) {
+            NetworkIpRegistry::HEALTH_CLEAR => 'سالم',
+            NetworkIpRegistry::HEALTH_LIKELY => 'دارای اختلال',
+            default => 'نامشخص',
+        };
     }
 
     public static function suffix(string $address): string

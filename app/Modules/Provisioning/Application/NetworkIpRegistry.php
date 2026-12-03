@@ -40,6 +40,61 @@ final class NetworkIpRegistry
     }
 
     /**
+     * Explicit manual membership; never create an assignment or overwrite an
+     * existing bank record or regional observation. Validate the entire batch.
+     *
+     * @param  list<string>  $addresses
+     * @return array{added:int,duplicates:int}
+     */
+    public function registerManual(array $addresses, int $health): array
+    {
+        if ($addresses === [] || count($addresses) > 50
+            || ! in_array($health, [self::HEALTH_UNKNOWN, self::HEALTH_CLEAR, self::HEALTH_LIKELY], true)) {
+            throw new InvalidArgumentException('Invalid manual IP batch.');
+        }
+
+        $packed = [];
+        foreach ($addresses as $address) {
+            $value = $this->pack($address);
+            $packed[bin2hex($value)] = $value;
+        }
+        // Consistent write order for overlapping batches.
+        ksort($packed, SORT_STRING);
+
+        return DB::transaction(function () use ($packed, $addresses, $health): array {
+            $now = now();
+            $rows = [];
+            $identities = [];
+            foreach ($packed as $value) {
+                $identity = $this->binaryLiteral($value);
+                $identities[] = $identity;
+                $rows[] = [
+                    'address' => $identity,
+                    'health_status' => self::HEALTH_UNKNOWN,
+                    'first_seen_at' => $now,
+                    'last_seen_at' => $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+
+            // Existing rows receive a no-op conflict update. No timestamps or
+            // health evidence are changed by duplicates.
+            DB::table('network_ips')->upsert($rows, ['address'], ['address']);
+            $added = DB::table('network_ips')->whereIn('address', $identities)
+                ->whereNull('manual_added_at')
+                ->whereNotExists(function ($query): void {
+                    $query->selectRaw('1')->from('network_ip_assignments')
+                        ->whereColumn('network_ip_id', 'network_ips.id')
+                        ->where('resource_type', self::NODE_RESOURCE);
+                })
+                ->update(['manual_added_at' => $now, 'manual_health_status' => $health, 'updated_at' => $now]);
+
+            return ['added' => $added, 'duplicates' => count($addresses) - $added];
+        });
+    }
+
+    /**
      * Replaying an active IP/resource pair returns the existing assignment.
      * Sharing an IP across different resources is allowed.
      */
@@ -126,34 +181,41 @@ final class NetworkIpRegistry
         }
     }
 
-    /** @return array{count:int,resource:string,assignedAt:string,releasedAt:?string,health:int,checkedAt:?string}|null */
+    /**
+     * Real Node history, with independent manual registration when present.
+     * Retain the existing snapshot shape for Node-only records.
+     *
+     * @return array{count:int,resource:?string,assignedAt:?string,releasedAt:?string,health:int,checkedAt:?string,manualAddedAt?:string,manualHealth?:int}|null
+     */
     public function nodeHistory(string $address): ?array
     {
-        $id = $this->findId($address);
-        if ($id === null) {
-            return null;
-        }
-
-        $query = DB::table('network_ip_assignments')->where('network_ip_id', $id)
-            ->where('resource_type', self::NODE_RESOURCE);
-        $latest = (clone $query)->orderByDesc('id')->first();
-        if ($latest === null) {
-            return null;
-        }
-
-        $ip = DB::table('network_ips')->where('id', $id)->first(['health_status', 'last_checked_at']);
+        $ip = DB::table('network_ips')->useWritePdo()->where('address', $this->binaryLiteral($this->pack($address)))
+            ->first(['id', 'health_status', 'last_checked_at', 'manual_added_at', 'manual_health_status']);
         if ($ip === null) {
             return null;
         }
 
-        return [
-            'count' => $query->count(),
-            'resource' => (string) $latest->resource_id,
-            'assignedAt' => (string) $latest->assigned_at,
-            'releasedAt' => $latest->released_at === null ? null : (string) $latest->released_at,
+        $query = DB::table('network_ip_assignments')->where('network_ip_id', $ip->id)
+            ->where('resource_type', self::NODE_RESOURCE);
+        $latest = (clone $query)->orderByDesc('id')->first();
+        if ($latest === null && $ip->manual_added_at === null) {
+            return null;
+        }
+
+        $history = [
+            'count' => $latest === null ? 0 : $query->count(),
+            'resource' => $latest === null ? null : (string) $latest->resource_id,
+            'assignedAt' => $latest === null ? null : (string) $latest->assigned_at,
+            'releasedAt' => $latest === null || $latest->released_at === null ? null : (string) $latest->released_at,
             'health' => (int) $ip->health_status,
             'checkedAt' => $ip->last_checked_at === null ? null : (string) $ip->last_checked_at,
         ];
+        if ($ip->manual_added_at !== null) {
+            $history['manualAddedAt'] = (string) $ip->manual_added_at;
+            $history['manualHealth'] = (int) $ip->manual_health_status;
+        }
+
+        return $history;
     }
 
     /** Release the recorded Node associations only after verified deletion. */

@@ -10,7 +10,7 @@ use InvalidArgumentException;
 use RuntimeException;
 
 /**
- * @phpstan-type IpRow array{id:int,address:string,health:int,firstSeen:string,lastSeen:string,checkedAt:?string,active:bool}
+ * @phpstan-type IpRow array{id:int,address:string,health:int,firstSeen:string,lastSeen:string,checkedAt:?string,active:bool,manualAddedAt:?string,manualHealth:?int}
  * @phpstan-type AssignmentRow array{id:int,type:string,resource:string,assignedAt:string,releasedAt:?string}
  * @phpstan-type Detail array{ip:IpRow,items:list<AssignmentRow>,next:?int}
  */
@@ -18,7 +18,7 @@ final readonly class ReadNetworkIpRegistry
 {
     private const PAGE_SIZE = 8;
 
-    private const NODE_HISTORY = "EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = 'node_management')";
+    private const BANK_MEMBERSHIP = "(manual_added_at IS NOT NULL OR EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = 'node_management'))";
 
     public function __construct(
         private AssertCatalogManagementAccess $access,
@@ -32,9 +32,9 @@ final readonly class ReadNetworkIpRegistry
         $this->validateCursor($before);
 
         $query = DB::table('network_ips')
-            ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at'])
+            ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at', 'manual_added_at', 'manual_health_status'])
             ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned');
-        $query->whereRaw(self::NODE_HISTORY);
+        $query->whereRaw(self::BANK_MEMBERSHIP);
         if ($before > 0) {
             $query->where('id', '<', $before);
         }
@@ -45,7 +45,7 @@ final readonly class ReadNetworkIpRegistry
         return [
             'items' => $items,
             'next' => $rows->count() > self::PAGE_SIZE ? $items[self::PAGE_SIZE - 1]['id'] : null,
-            'total' => $before === 0 ? DB::table('network_ips')->whereRaw(self::NODE_HISTORY)->count() : null,
+            'total' => $before === 0 ? DB::table('network_ips')->whereRaw(self::BANK_MEMBERSHIP)->count() : null,
             'assigned' => $before === 0 ? DB::table('network_ip_assignments')->where('resource_type', NetworkIpRegistry::NODE_RESOURCE)->where('active', 1)->distinct()->count('network_ip_id') : null,
         ];
     }
@@ -74,8 +74,8 @@ final readonly class ReadNetworkIpRegistry
     /** @return Detail|null */
     private function readDetail(int $id, int $before): ?array
     {
-        $row = DB::table('network_ips')->where('id', $id)->whereRaw(self::NODE_HISTORY)
-            ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at'])
+        $row = DB::table('network_ips')->where('id', $id)->whereRaw(self::BANK_MEMBERSHIP)
+            ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at', 'manual_added_at', 'manual_health_status'])
             ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned')
             ->first();
         if ($row === null) {
@@ -120,6 +120,8 @@ final readonly class ReadNetworkIpRegistry
             'lastSeen' => (string) $row->last_seen_at,
             'checkedAt' => $row->last_checked_at === null ? null : (string) $row->last_checked_at,
             'active' => (bool) $row->is_assigned,
+            'manualAddedAt' => $row->manual_added_at === null ? null : (string) $row->manual_added_at,
+            'manualHealth' => $row->manual_health_status === null ? null : (int) $row->manual_health_status,
         ];
     }
 

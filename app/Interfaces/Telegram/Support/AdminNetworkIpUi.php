@@ -7,6 +7,7 @@ namespace App\Interfaces\Telegram\Support;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
+use App\Modules\Provisioning\Application\RegisterManualNetworkIps;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use SergiX44\Nutgram\Nutgram;
@@ -14,7 +15,7 @@ use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use Throwable;
 
-/** Private Super Admin read-only IP registry. No draft or remote requests. */
+/** Private Super Admin IP registry. No draft or remote requests. */
 final readonly class AdminNetworkIpUi
 {
     public function __construct(
@@ -22,6 +23,7 @@ final readonly class AdminNetworkIpUi
         private ResolveTelegramActor $actors,
         private ReadNetworkIpRegistry $read,
         private MenuRenderer $menus,
+        private RegisterManualNetworkIps $register,
     ) {}
 
     public function page(Nutgram $bot, string $cursor = '0'): void
@@ -51,7 +53,8 @@ final readonly class AdminNetworkIpUi
         $keyboard = InlineKeyboardMarkup::make();
         foreach ($data['items'] as $item) {
             $keyboard->addRow(InlineKeyboardButton::make(
-                self::symbol($item['health']).' '.$item['address'].($item['active'] ? ' · تخصیص‌یافته' : ''),
+                self::symbol($item['health']).' '.$item['address'].($item['active'] ? ' · تخصیص‌یافته' : '')
+                    .($item['manualAddedAt'] === null ? '' : ' · دستی: '.NetworkIpWarning::manualHealth($item['manualHealth'])),
                 callback_data: 'ipbank:view:'.$item['id'].':0',
             ));
         }
@@ -61,9 +64,54 @@ final readonly class AdminNetworkIpUi
         if ($cursor !== '0') {
             $keyboard->addRow(InlineKeyboardButton::make('◀️ ابتدای فهرست', callback_data: 'ipbank:list:0'));
         }
+        $keyboard->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add'));
         $keyboard->addRow(InlineKeyboardButton::make('🔎 جست‌وجوی آی‌پی', callback_data: 'ipbank:search'));
         $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
         $this->render($bot, implode("\n", $lines), $keyboard);
+    }
+
+    public function addHelp(Nutgram $bot): void
+    {
+        if ($this->root($bot) === null) {
+            return;
+        }
+
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(TelegramUi::copy('/ipadd unknown ', '⚪ نامشخص · کپی دستور'))
+            ->addRow(TelegramUi::copy('/ipadd healthy ', '🟢 سالم · کپی دستور'))
+            ->addRow(TelegramUi::copy('/ipadd impaired ', '🔴 دارای اختلال · کپی دستور'))
+            ->addRow(InlineKeyboardButton::make('◀️ بانک آی‌پی', callback_data: 'ipbank:list:0'));
+        $this->render($bot, "➕ افزودن دستی آی‌پی\n\nوضعیت را انتخاب کنید و دستور کپی‌شده را همراه یک یا چند IPv4/IPv6 بفرستید (هر آی‌پی در یک خط، حداکثر ۵۰ آدرس).\n\nنمونه:\n/ipadd impaired 203.0.113.24\n203.0.113.25\n\nموارد تکراری و نتایج آزمون قبلی تغییر نمی‌کنند.", $keyboard);
+    }
+
+    public function add(Nutgram $bot, string $status, string $addresses): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+
+        // Nutgram matches with multiline anchors. Only a command at the
+        // start of the actual message may perform this local write.
+        if (preg_match('/\A\/ipadd(?:@[a-zA-Z0-9_]+)? /', $bot->message()->text ?? '') !== 1) {
+            return;
+        }
+
+        $keyboard = self::back()->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add'));
+        try {
+            $result = $this->register->handle($actor, $status, $addresses);
+        } catch (InvalidArgumentException) {
+            $this->render($bot, 'ورودی نامعتبر است؛ وضعیت و حداکثر ۵۰ آدرس معتبر IPv4 یا IPv6 را بررسی کنید. هیچ آدرسی ثبت نشد.', $keyboard);
+
+            return;
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.manual_registration_failed', ['exception_type' => $exception::class]);
+            $this->render($bot, 'ثبت دستی آی‌پی فعلاً ممکن نیست.', $keyboard);
+
+            return;
+        }
+
+        $this->render($bot, 'ثبت دستی آی‌پی'."\n\n".'افزوده‌شده: '.$result['added']."\n".'تکراری (بدون تغییر): '.$result['duplicates'], $keyboard);
     }
 
     public function searchHelp(Nutgram $bot): void
@@ -116,7 +164,7 @@ final readonly class AdminNetworkIpUi
         $this->showDetail($bot, $data, $before);
     }
 
-    /** @param array{ip:array{id:int,address:string,health:int,firstSeen:string,lastSeen:string,checkedAt:?string,active:bool},items:list<array{id:int,type:string,resource:string,assignedAt:string,releasedAt:?string}>,next:?int}|null $data */
+    /** @param array{ip:array{id:int,address:string,health:int,firstSeen:string,lastSeen:string,checkedAt:?string,active:bool,manualAddedAt:?string,manualHealth:?int},items:list<array{id:int,type:string,resource:string,assignedAt:string,releasedAt:?string}>,next:?int}|null $data */
     private function showDetail(Nutgram $bot, ?array $data, int $before): void
     {
         if ($data === null) {
@@ -132,8 +180,14 @@ final readonly class AdminNetworkIpUi
             'زمان آزمون: '.($ip['checkedAt'] ?? 'بررسی نشده'),
             'اولین مشاهده: '.$ip['firstSeen'],
             'آخرین مشاهده: '.$ip['lastSeen'],
-            '', 'سوابق تخصیص (UTC):',
         ];
+        if ($ip['manualAddedAt'] !== null) {
+            $lines[] = 'منبع ثبت: دستی';
+            $lines[] = 'زمان ثبت دستی: '.$ip['manualAddedAt'];
+            $lines[] = 'وضعیت اعلامی مدیر: '.NetworkIpWarning::manualHealth($ip['manualHealth']);
+        }
+        $lines[] = '';
+        $lines[] = 'سوابق تخصیص (UTC):';
         if ($data['items'] === []) {
             $lines[] = 'سابقه تخصیصی در این صفحه ثبت نشده است.';
         }
