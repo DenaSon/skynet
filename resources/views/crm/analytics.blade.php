@@ -69,6 +69,7 @@
                         <p class="mb-2 text-sm text-base-content/70">اطلاعات واریزی بانکی نامشخص است.</p>
                     @endif
                     <x-chart id="analytics-financial" wire:model="charts.financial" x-crm-chart-cleanup class="h-72 w-full" />
+                    <p class="mt-2 text-xs text-base-content/70">خط روند: میانگین متحرک فروش در ۷ روز کامل گذشته، فقط در بازه‌های دارای داده روزانه و حداقل ۷ روز کامل؛ فروش امروز در میانگین لحاظ نمی‌شود.</p>
                 </x-card>
                 <div class="grid gap-4 xl:grid-cols-2">
                     <x-card title="سهم کانال‌های خرید" subtitle="مبلغ تسویه‌شده کل؛ کانال تاریخی نامشخص مستقل است" class="min-w-0 border border-base-300">
