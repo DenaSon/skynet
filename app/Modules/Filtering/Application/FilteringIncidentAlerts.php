@@ -136,19 +136,18 @@ final readonly class FilteringIncidentAlerts
             'bot_key' => 'admin',
             'state' => 'pending',
             'available_at' => now(),
-            'created_at' => now(),
             'updated_at' => now(),
         ];
         if ($retryOpening && $opening !== null) {
             // A known rejection did not deliver the message. Refresh the
-            // event-time evidence and sponsor on the same unique intent.
+            // sponsor on the same unique intent, retaining its event time.
             $inserted = DB::table('telegram_notification_deliveries')
                 ->where('id', $opening->id)->where('state', 'unavailable')
                 ->where('last_failure', $opening->last_failure)
                 ->update([...$values, 'last_failure' => null, 'leased_until' => null]);
         } else {
             $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
-                ...$values, 'event_key' => $key, 'event_type' => $type,
+                ...$values, 'event_key' => $key, 'event_type' => $type, 'created_at' => now(),
             ]);
         }
         if ($inserted === 1) {
