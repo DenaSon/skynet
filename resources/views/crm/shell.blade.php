@@ -168,6 +168,9 @@
                             <p class="mt-1 text-xs text-base-content/70">تمام نتایج تا ۲٬۰۰۰ ردیف؛ شماره تماس و نام مشتریان نمایندگان در فایل قرار نمی‌گیرد.</p>
                         </div>
                         <div class="flex flex-wrap gap-2">
+                            @if ($section === 'customers')
+                                <x-button label="پیش‌نمایش کمپین" icon="o-chat-bubble-left-right" wire:click="$set('campaignPreviewOpen', true)" :disabled="$data === null" class="btn-outline btn-sm" />
+                            @endif
                             @foreach (['csv' => 'CSV', 'json' => 'JSON', 'md' => 'Markdown'] as $format => $label)
                                 <x-button :label="$label" icon="o-arrow-down-tray" wire:click="exportDirectory('{{ $format }}')" wire:loading.attr="disabled" :disabled="$data === null" class="btn-outline btn-sm" />
                             @endforeach
@@ -199,6 +202,31 @@
         </x-drawer>
         <x-modal wire:model="savedFiltersOpen" title="مدیریت فیلترها" box-class="max-w-2xl" separator>
             @include('crm.saved-filters')
+        </x-modal>
+    @endif
+    @if ($section === 'customers')
+        <x-modal wire:model="campaignPreviewOpen" title="پیش‌نمایش کمپین" box-class="max-w-xl" separator>
+            <form wire:submit="previewCampaign" class="space-y-4">
+                <p class="text-sm text-base-content/70">فاز آزمایشی: هیچ پیامی ارسال نمی‌شود و چیزی در صف قرار نمی‌گیرد.</p>
+                <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
+                <x-button type="submit" label="محاسبه و پیش‌نمایش" class="btn-primary btn-sm" wire:loading.attr="disabled" />
+                @error('campaignPreview')
+                    <p class="text-sm text-error" role="alert">{{ $message }}</p>
+                @enderror
+                @if ($campaignPreview !== null)
+                    <div class="space-y-2 rounded-lg border border-base-300 p-3" role="status">
+                        <p>کل نتایج: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['total']) }}</p>
+                        <p>تماس معتبر بات فروش: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['eligible']) }}</p>
+                        <p>غیرفعال: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['inactive']) }} | بدون تماس معتبر: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['unreachable']) }}</p>
+                        <p class="text-xs text-base-content/70">تماس معتبر به معنی رضایت تبلیغاتی نیست.</p>
+                        <p class="whitespace-pre-wrap break-words">{{ $campaignPreview['text'] }}</p>
+                    </div>
+                    <x-button type="button" label="آزمون داخلی بدون ارسال" wire:click="simulateCampaignPreview" wire:loading.attr="disabled" class="btn-outline btn-sm" />
+                    @if ($campaignSimulated)
+                        <p class="text-sm text-success" role="status">آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.</p>
+                    @endif
+                @endif
+            </form>
         </x-modal>
     @endif
 </div>

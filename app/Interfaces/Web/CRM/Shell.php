@@ -7,6 +7,7 @@ namespace App\Interfaces\Web\CRM;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Application\ExportCrmDirectory;
 use App\Modules\Identity\Application\ManageCrmSavedFilters;
+use App\Modules\Identity\Application\PreviewCrmCampaignAudience;
 use App\Modules\Identity\Application\ReadCrmDirectory;
 use App\Support\PersianCalendar;
 use Illuminate\Database\QueryException;
@@ -70,6 +71,17 @@ final class Shell extends Component
     public bool $opportunitiesOpen = false;
 
     public bool $savedFiltersOpen = false;
+
+    public bool $campaignPreviewOpen = false;
+
+    public string $campaignText = '';
+
+    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,signature:string}|null */
+    #[Locked]
+    public ?array $campaignPreview = null;
+
+    #[Locked]
+    public bool $campaignSimulated = false;
 
     public string $savedFilterId = '';
 
@@ -225,9 +237,60 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen'], true)) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText'], true)) {
             $this->resetPage();
         }
+    }
+
+    public function previewCampaign(): void
+    {
+        $this->prepareCampaign(simulate: false);
+    }
+
+    public function simulateCampaignPreview(): void
+    {
+        $this->prepareCampaign(simulate: true);
+    }
+
+    private function prepareCampaign(bool $simulate): void
+    {
+        abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
+        $actorId = (int) Auth::guard('web')->id();
+        app(AssertCatalogManagementAccess::class)->handle($actorId);
+        $previous = $this->campaignPreview;
+        $this->campaignPreview = null;
+        $this->campaignSimulated = false;
+        $this->resetErrorBag(['campaignPreview', 'campaignText']);
+        $this->campaignText = trim($this->campaignText);
+        $this->validate(['campaignText' => 'required|string|max:4096'], [
+            'campaignText.required' => 'متن پیام را وارد کنید.',
+            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+        ]);
+
+        try {
+            $filters = $this->directoryFilters();
+            unset($filters['page']);
+            $audience = app(PreviewCrmCampaignAudience::class)->handle($actorId, $filters);
+        } catch (ValidationException $exception) {
+            $this->addError('campaignPreview', $exception->errors()['export'][0] ?? $exception->errors()['provider'][0] ?? 'فیلترهای مخاطبان معتبر نیستند.');
+
+            return;
+        } catch (QueryException) {
+            $this->addError('campaignPreview', 'پیش‌نمایش مخاطبان در دسترس نیست؛ دوباره تلاش کنید.');
+
+            return;
+        }
+
+        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText]), (string) config('app.key'));
+        unset($audience['fingerprint']);
+        if ($simulate && ($previous === null || ! hash_equals($previous['signature'], $signature))) {
+            $this->addError('campaignPreview', 'متن یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+
+            return;
+        }
+
+        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'signature' => $signature];
+        $this->campaignSimulated = $simulate;
     }
 
     public function resetFilters(): void
