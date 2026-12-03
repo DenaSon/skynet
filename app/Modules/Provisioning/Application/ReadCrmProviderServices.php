@@ -91,9 +91,11 @@ final readonly class ReadCrmProviderServices
             if ($this->fresh($result)) {
                 return $result;
             }
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
             // Provider exceptions may contain credentials or response bodies.
-            Log::warning('CRM provider inventory unavailable');
+            Log::warning('CRM provider inventory unavailable', [
+                'exception_class' => $exception::class,
+            ]);
         }
 
         throw ValidationException::withMessages(['provider' => 'دریافت اطلاعات اشتراک ممکن نشد؛ کمی بعد دوباره تلاش کنید.']);
