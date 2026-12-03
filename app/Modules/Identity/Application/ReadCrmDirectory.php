@@ -43,13 +43,21 @@ final readonly class ReadCrmDirectory
         ]],
     ];
 
+    // All four shortcuts use the existing complete-cohort performance evidence.
+    private const array RESELLER_OPPORTUNITIES = [
+        'low_activity' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'performance_purchases', 'operator' => 'lte', 'value' => '1']]],
+        'sales_decline' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'growth_percent', 'operator' => 'lte', 'value' => '-30']]],
+        'sales_growth' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'growth_percent', 'operator' => 'gte', 'value' => '30']]],
+        'new_reseller' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'performance_state', 'operator' => 'eq', 'value' => 'evaluating']]],
+    ];
+
     private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date'];
 
     private const array TRIAL_FIELDS = ['trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days'];
 
-    private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', ...ReadCrmProviderServices::SERVICE_FIELDS];
+    private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', 'performance_purchases', ...ReadCrmProviderServices::SERVICE_FIELDS];
 
-    private const array PERFORMANCE_FIELDS = ['performance_rank', 'performance_tier', 'performance_state', 'growth_percent'];
+    private const array PERFORMANCE_FIELDS = ['performance_rank', 'performance_tier', 'performance_state', 'growth_percent', 'performance_purchases'];
 
     private const array CUSTOMER_SEGMENTS = ['valuable', 'loyal', 'new_customer', 'trial_only', 'wallet_positive', 'at_risk', 'old_interaction', 'unknown_interaction'];
 
@@ -72,11 +80,15 @@ final readonly class ReadCrmDirectory
     }
 
     /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>,registeredFrom?:string,registeredUntil?:string} */
-    public function opportunityCriteria(int $actorId, string $key): array
+    public function opportunityCriteria(int $actorId, string $key, string $section = 'customers'): array
     {
         $this->access->handle($actorId);
 
-        return self::opportunityCriteriaForDay($key, Carbon::now('Asia/Tehran')->startOfDay());
+        return match ($section) {
+            'customers' => self::opportunityCriteriaForDay($key, Carbon::now('Asia/Tehran')->startOfDay()),
+            'resellers' => self::RESELLER_OPPORTUNITIES[$key] ?? throw ValidationException::withMessages(['opportunity' => 'فرصت انتخاب‌شده معتبر نیست.']),
+            default => throw ValidationException::withMessages(['opportunity' => 'فرصت انتخاب‌شده معتبر نیست.']),
+        };
     }
 
     /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>,registeredFrom?:string,registeredUntil?:string} */
@@ -176,6 +188,7 @@ final readonly class ReadCrmDirectory
     {
         $filters = $this->validateFilters($actorId, $section, $filters);
 
+        $showResellerOpportunities = $showOpportunities && $section === 'resellers';
         $showOpportunities = $showOpportunities && $section === 'customers';
         $requiresProvider = array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), ReadCrmProviderServices::FIELDS) !== [];
         // One on-demand snapshot, outside SQL. Card-only failure must not hide local results.
@@ -207,7 +220,7 @@ final readonly class ReadCrmDirectory
         $from = $from->utc();
         $until = $until->utc();
 
-        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage, $provider, $showOpportunities): array {
+        return DB::transaction(function () use ($actorId, $section, $filters, $from, $until, $perPage, $provider, $showOpportunities, $showResellerOpportunities): array {
             if ($section === 'dashboard') {
                 return $this->overview($actorId, $from, $until);
             }
@@ -241,11 +254,15 @@ final readonly class ReadCrmDirectory
             $providerMatches = $provider === null ? [] : app(ReadCrmProviderServices::class)
                 ->matchingBuyers($actorId, $provider, $conditions, $section === 'resellers');
 
+            // Reuse the same authorized performance snapshot for counts, filters and rows.
+            $performance = $section === 'resellers' ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
+
             return [
-                'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage, $providerMatches),
+                'rows' => $this->accountPage($actorId, $section === 'resellers', $filters, $from, $until, $segments, $perPage, $providerMatches, $performance),
                 'segments' => $counts,
                 'providerObservedAt' => $provider['observed_at'] ?? null,
                 'opportunities' => $showOpportunities ? $this->opportunityCounts($actorId, $cardIndexes, $providerMatches, $provider !== null) : null,
+                'resellerOpportunities' => $showResellerOpportunities ? self::resellerOpportunityCounts($performance) : null,
             ];
         });
     }
@@ -490,12 +507,11 @@ final readonly class ReadCrmDirectory
 
     /** @param array<string, mixed> $filters
      * @param  array<int,list<int>>  $providerMatches
+     * @param  array<string,mixed>|null  $performance
      * @return LengthAwarePaginator<int, \stdClass>
      */
-    private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches): LengthAwarePaginator
+    private function accountPage(int $actorId, bool $resellers, array $filters, Carbon $from, Carbon $until, ?Builder $segments, int $perPage, array $providerMatches, ?array $performance): LengthAwarePaginator
     {
-        // Compute performance once on the complete cohort before filtering.
-        $performance = $resellers ? $this->resellerPerformance($actorId, includePreviousRank: false) : null;
         if ($resellers && $performance === null && array_intersect(array_column($filters['advancedConditions'] ?? [], 'field'), self::PERFORMANCE_FIELDS) !== []) {
             throw ValidationException::withMessages(['performance' => 'دریافت اطلاعات عملکرد نمایندگان ممکن نشد.']);
         }
@@ -623,6 +639,24 @@ final readonly class ReadCrmDirectory
             $from = $criteria['period'] === '30' ? $today->copy()->subDays(29)->utc() : Carbon::parse('1970-01-01', 'Asia/Tehran')->utc();
             $filters = [...$criteria, 'status' => 'active', 'telegram' => 'all', 'advancedMode' => 'and'];
             $counts[$key] = $this->accountQuery($actorId, false, $filters, $from, $until, null, $matches)->count('accounts.id');
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param  array<string,mixed>|null  $performance
+     * @return array<string,int|null>
+     */
+    private static function resellerOpportunityCounts(?array $performance): array
+    {
+        $counts = [];
+        foreach (self::RESELLER_OPPORTUNITIES as $key => $criteria) {
+            // The performance action only supplies purchase/growth evidence for active
+            // ranked accounts; evaluating also explicitly excludes inactive accounts.
+            $counts[$key] = $performance === null
+                ? null
+                : count(self::performanceMatches($performance['rows'], $criteria['advancedConditions'][0]));
         }
 
         return $counts;
@@ -903,6 +937,7 @@ final readonly class ReadCrmDirectory
             'performance_tier' => 'tier',
             'performance_state' => 'state',
             'growth_percent' => 'growthPercent',
+            'performance_purchases' => 'purchases',
             default => throw new \LogicException('Unexpected performance field.'),
         };
         $ids = [];
