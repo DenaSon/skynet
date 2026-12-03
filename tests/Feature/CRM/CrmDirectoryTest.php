@@ -1470,7 +1470,7 @@ it('logs optional dashboard database failures with safe diagnostics only', funct
         }
 
         $thrown = true;
-        $previous = new \\PDOException('sensitive database detail');
+        $previous = new \PDOException('sensitive database detail');
         $previous->errorInfo = ['HY000', 1, 'sensitive database detail'];
 
         throw new QueryException($connection->getName(), $query, $bindings, $previous);
