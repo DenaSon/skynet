@@ -41,6 +41,7 @@ beforeEach(function (): void {
     $GLOBALS['flt02_nodes'] = [];
     $GLOBALS['flt02_provider_error'] = false;
     $GLOBALS['flt02_telegram_forbidden'] = false;
+    $GLOBALS['flt02_telegram_status'] = 200;
     Http::fake(static function (Request $request) {
         if ($request->url() === 'https://flt02.test/api/nodes') {
             return $GLOBALS['flt02_provider_error']
@@ -48,9 +49,17 @@ beforeEach(function (): void {
                 : Http::response(['response' => $GLOBALS['flt02_nodes']]);
         }
         if (str_starts_with($request->url(), 'https://api.telegram.org/')) {
-            return $GLOBALS['flt02_telegram_forbidden']
-                ? Http::response(['ok' => false], 403)
-                : Http::response(['ok' => true, 'result' => ['message_id' => 42]]);
+            if ($GLOBALS['flt02_telegram_forbidden']) {
+                return Http::response(['ok' => false], 403);
+            }
+            if ($GLOBALS['flt02_telegram_status'] === 429) {
+                return Http::response(['ok' => false, 'parameters' => ['retry_after' => 37]], 429);
+            }
+            if ($GLOBALS['flt02_telegram_status'] !== 200) {
+                return Http::response(['ok' => false], $GLOBALS['flt02_telegram_status']);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 42]]);
         }
 
         return Http::response([], 503);
@@ -175,8 +184,8 @@ it('does not duplicate an online warning when traffic evidence joins when an unr
     expect($opening)->not->toBeNull()
         ->and(DB::table('telegram_notification_deliveries')->count())->toBe(1);
     expect(app(FilteringIncidentNotice::class)->messageFor($opening))
-        ->toContain('ترافیک صفر')
-        ->not->toContain('دسترسی نامطمئن از ایران');
+        ->toContain('کاربران آنلاین صفر')
+        ->not->toContain('ترافیک صفر', 'دسترسی نامطمئن از ایران');
 });
 
 it('uses the Node signal time when an older regional incident predates strong online activity', function (): void {
@@ -1115,11 +1124,11 @@ it('uses unknown instead of fabricated zero for absent historic Node samples', f
         '👥 کاربران آنلاین: نامشخص',
     )->not->toContain('👥 کاربران آنلاین: 0 نفر', 'افت ترافیک: 100٪');
 
-    // Once the historical evidence is gone, never pick current/newer readings.
+    // Once the historical causes are gone, suppress the obsolete message
+    // rather than fabricating a cause from a later incident observation.
     DB::table('filtering_checks')->where('module', 'node')->delete();
     flt02Step(30, 2000000, 2000000);
-    expect(app(FilteringIncidentNotice::class)->messageFor($opening))
-        ->toContain('👥 کاربران آنلاین: نامشخص', '📉 افت ترافیک: نامشخص');
+    expect(app(FilteringIncidentNotice::class)->messageFor($opening))->toBeNull();
 });
 
 it('keeps later traffic-zero escalation and its original event evidence intact', function (): void {
@@ -1501,4 +1510,138 @@ it('administratively closes only stale incidents absent from two successful inve
         ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringRecovered')->count())->toBe(0);
     app(FilteringIncidentAlerts::class)->sync((int) $id, 'node');
     expect(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringRecovered')->count())->toBe(0);
+});
+
+it('defers a queued escalation without spending an attempt and marks only confirmed sends', function (): void {
+    flt02EnableRootNotifications();
+    $id = flt02OpenCombinedDrop();
+    $opening = DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringOpened')->first();
+    expect(DB::table('filtering_incidents')->where('id', $id)->value('last_notified_state'))->toBeNull();
+
+    flt02Step(10, 0, 0);
+    flt02Step(10, 0, 0);
+    $escalation = DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringEscalated')->first();
+    expect($escalation)->not->toBeNull();
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $escalation->id])
+        ->handle(app(TelegramNotificationSender::class));
+    $waiting = DB::table('telegram_notification_deliveries')->where('id', $escalation->id)->first();
+    expect($waiting->state)->toBe('pending')->and((int) $waiting->attempts)->toBe(0);
+    Http::assertNotSent(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage'));
+
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $opening->id])
+        ->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('filtering_incidents')->where('id', $id)->value('last_notified_state'))->toBe('suspicious');
+    $this->travel(11)->seconds();
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $escalation->id])
+        ->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('filtering_incidents')->where('id', $id)->value('last_notified_state'))->toBe('disrupted')
+        ->and(DB::table('telegram_notification_deliveries')->where('state', 'sent')->count())->toBe(2);
+
+    $posts = Http::recorded(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage'))->values();
+    expect($posts)->toHaveCount(2)
+        ->and($posts[0][0]->data()['text'])->toContain('نیازمند بررسی')
+        ->not->toContain('ترافیک صفر')
+        ->and($posts[1][0]->data()['text'])->toContain('اختلال ثبت‌شده', 'ترافیک صفر');
+});
+
+it('does not send a recovery when a queued opening became obsolete before delivery', function (): void {
+    flt02EnableRootNotifications();
+    flt02Step(3, 100, 100, 0);
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    flt02Step(3, 100, 100);
+    flt02Step(3, 100, 100);
+
+    $opening = DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringOpened')->first();
+    $recovery = DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringRecovered')->first();
+    expect($recovery)->not->toBeNull();
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $recovery->id])
+        ->handle(app(TelegramNotificationSender::class));
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $opening->id])
+        ->handle(app(TelegramNotificationSender::class));
+    $this->travel(11)->seconds();
+    app(DispatchTelegramNotification::class, ['deliveryId' => (int) $recovery->id])
+        ->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->where('state', 'unavailable')->count())->toBe(2)
+        ->and(DB::table('filtering_incidents')->value('last_notified_state'))->toBeNull();
+    Http::assertNotSent(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage'));
+});
+
+it('honors explicit Telegram rate limiting and retries the same intent', function (): void {
+    flt02EnableRootNotifications();
+    flt02Step(3, 100, 100, 0);
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    $id = (int) DB::table('telegram_notification_deliveries')->value('id');
+    $job = app(DispatchTelegramNotification::class, ['deliveryId' => $id]);
+    $GLOBALS['flt02_telegram_status'] = 429;
+    $job->handle(app(TelegramNotificationSender::class));
+    $delivery = DB::table('telegram_notification_deliveries')->find($id);
+    expect($delivery->state)->toBe('pending')
+        ->and($delivery->last_failure)->toBe('filtering_rate_limited')
+        ->and((int) $delivery->attempts)->toBe(1)
+        ->and($delivery->available_at)->toBe(now()->addSeconds(37)->toDateTimeString())
+        ->and(DB::table('filtering_incidents')->value('last_notified_state'))->toBeNull();
+
+    $GLOBALS['flt02_telegram_status'] = 200;
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('pending');
+    $this->travel(37)->seconds();
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('sent')
+        ->and(DB::table('telegram_notification_deliveries')->count())->toBe(1)
+        ->and(DB::table('filtering_incidents')->value('last_notified_state'))->toBe('disrupted');
+});
+
+it('rearms a definitively rejected active opening after the bounded cooldown', function (): void {
+    flt02EnableRootNotifications();
+    flt02Step(3, 100, 100, 0);
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    $id = (int) DB::table('telegram_notification_deliveries')->value('id');
+    $job = app(DispatchTelegramNotification::class, ['deliveryId' => $id]);
+    $GLOBALS['flt02_telegram_forbidden'] = true;
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('unavailable')
+        ->and(DB::table('filtering_incidents')->value('last_notified_state'))->toBeNull();
+
+    $GLOBALS['flt02_telegram_forbidden'] = false;
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('unavailable');
+    flt02Step(0, 100, 100);
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('pending');
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('sent')
+        ->and((int) DB::table('telegram_notification_deliveries')->find($id)->attempts)->toBe(2)
+        ->and(DB::table('telegram_notification_deliveries')->count())->toBe(1);
+});
+
+it('does not replay an ambiguous group transport result or an abandoned sending lease', function (): void {
+    flt02EnableRootNotifications();
+    flt02Step(3, 100, 100, 0);
+    flt02Step(0, 100, 100);
+    flt02Step(0, 100, 100);
+    $id = (int) DB::table('telegram_notification_deliveries')->value('id');
+    $job = app(DispatchTelegramNotification::class, ['deliveryId' => $id]);
+    $GLOBALS['flt02_telegram_status'] = 503;
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('unavailable')
+        ->and(DB::table('telegram_notification_deliveries')->find($id)->last_failure)->toBe('filtering_delivery_uncertain')
+        ->and(DB::table('filtering_incidents')->value('last_notified_state'))->toBeNull();
+    $GLOBALS['flt02_telegram_status'] = 200;
+    flt02Step(0, 100, 100, 6);
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(Artisan::call('telegram:notifications:dispatch', ['--retry-id' => (string) $id]))->toBe(1);
+    expect(DB::table('telegram_notification_deliveries')->count())->toBe(1);
+
+    // Model a worker dying after claiming its one-shot send fence.
+    DB::table('telegram_notification_deliveries')->where('id', $id)->update([
+        'state' => 'sending', 'leased_until' => now()->subSecond(),
+    ]);
+    expect(Artisan::call('telegram:notifications:dispatch'))->toBe(0);
+    expect(DB::table('telegram_notification_deliveries')->find($id)->state)->toBe('unavailable')
+        ->and(DB::table('telegram_notification_deliveries')->find($id)->last_failure)->toBe('filtering_delivery_uncertain');
+    $job->handle(app(TelegramNotificationSender::class));
+    expect(Http::recorded(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage')))->toHaveCount(1);
 });

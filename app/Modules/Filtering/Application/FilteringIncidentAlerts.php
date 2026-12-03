@@ -8,12 +8,15 @@ use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Application\SuperAdminTrust;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final readonly class FilteringIncidentAlerts
 {
     private const ONLINE_REPEAT_COOLDOWN_MINUTES = 30;
 
     private const MAX_RECENT_INCIDENTS = 16;
+
+    private const REJECTED_RETRY_MINUTES = 5;
 
     public function __construct(
         private SuperAdminTrust $trust,
@@ -63,30 +66,44 @@ final readonly class FilteringIncidentAlerts
 
         $groupChatId = FilteringGroupDestination::chatId();
         if ($groupChatId === null) {
+            if ($incident->last_notified_at === null && $incident->opened_at >= now()->subMinutes(3)->toDateTimeString()) {
+                Log::warning('Filtering notification group not configured', ['incident_id' => $incidentId]);
+            }
+
             return; // No private-chat fallback.
         }
 
-        // A preexisting private opening or a rotated group must not strand
-        // an active incident without an opening in its current group.
+        // The group outbox, not the legacy queued incident marker, is the
+        // delivery authority. Never re-arm a potentially delivered opening.
         $groupOpening = FilteringGroupDestination::eventKey($incidentId, 'open', $groupChatId);
-        $hasGroupOpening = DB::table('telegram_notification_deliveries')
-            ->where('event_key', $groupOpening)->exists();
+        $opening = DB::table('telegram_notification_deliveries')
+            ->where('event_key', $groupOpening)->where('event_type', 'FilteringOpened')->first();
+        $openingLive = $opening !== null && in_array($opening->state, ['pending', 'processing', 'sending', 'sent'], true);
+        $retryOpening = ! $resolved && $opening !== null && $opening->state === 'unavailable'
+            && in_array($opening->last_failure, FilteringGroupDestination::RETRYABLE_FAILURES, true)
+            && (int) $opening->attempts < (int) config('telegram_notifications.max_attempts', 5)
+            && $opening->updated_at <= now()->subMinutes(self::REJECTED_RETRY_MINUTES)->toDateTimeString();
 
         $kind = null;
         $type = null;
-        if (! $resolved && ! $hasGroupOpening) {
+        if (! $resolved && ($opening === null || $retryOpening)) {
             $kind = 'open';
             $type = 'FilteringOpened';
-        } elseif ($resolved && $hasGroupOpening
-            && $incident->last_notified_state !== null
-            && $incident->last_notified_state !== 'resolved') {
+        } elseif ($resolved && $openingLive) {
             $kind = 'recover';
             $type = 'FilteringRecovered';
-        } elseif ($sourceState === 'disrupted' && $incident->last_notified_state === 'suspicious') {
+        } elseif (! $resolved && $openingLive && $sourceState === 'disrupted'
+            && (FilteringIncidentNotice::eventState($incident, $opening)
+                ?? ($opening->state === 'sent' ? $incident->last_notified_state : null)) === 'suspicious') {
             $kind = 'escalate';
             $type = 'FilteringEscalated';
         }
         if ($kind === null) {
+            return;
+        }
+        $key = FilteringGroupDestination::eventKey($incidentId, $kind, $groupChatId);
+        if (! $retryOpening && $kind !== 'open'
+            && DB::table('telegram_notification_deliveries')->where('event_key', $key)->exists()) {
             return;
         }
 
@@ -107,29 +124,45 @@ final readonly class FilteringIncidentAlerts
             }
         }
         if ($recipientUserId === null) {
+            if ($incident->opened_at >= now()->subMinutes(3)->toDateTimeString() || $resolved) {
+                Log::warning('Filtering notification sponsor unavailable', ['incident_id' => $incidentId, 'event_type' => $type]);
+            }
+
             return;
         }
 
-        $key = FilteringGroupDestination::eventKey($incidentId, $kind, $groupChatId);
-        $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
-            'event_key' => $key,
-            'event_type' => $type,
+        $values = [
             'recipient_user_id' => $recipientUserId,
             'bot_key' => 'admin',
             'state' => 'pending',
             'available_at' => now(),
-            'created_at' => now(),
             'updated_at' => now(),
-        ]);
-        if ($inserted === 1) {
-            DB::table('filtering_incidents')->where('id', $incidentId)->update([
-                'last_notified_state' => $resolved ? 'resolved' : $sourceState,
-                'last_notified_at' => now(),
+        ];
+        if ($retryOpening) {
+            // A known rejection did not deliver the message. Refresh the
+            // sponsor on the same unique intent, retaining its event time.
+            $inserted = DB::table('telegram_notification_deliveries')
+                ->where('id', $opening->id)->where('state', 'unavailable')
+                ->where('last_failure', $opening->last_failure)
+                ->update([...$values, 'last_failure' => null, 'leased_until' => null]);
+        } else {
+            $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
+                ...$values, 'event_key' => $key, 'event_type' => $type, 'created_at' => now(),
             ]);
+        }
+        if ($inserted === 1) {
             $deliveryId = (int) DB::table('telegram_notification_deliveries')
                 ->where('event_key', $key)->value('id');
             DB::afterCommit(static function () use ($deliveryId): void {
-                DispatchTelegramNotification::dispatch($deliveryId);
+                try {
+                    DispatchTelegramNotification::dispatch($deliveryId);
+                } catch (\Throwable $error) {
+                    // The durable outbox remains pending for the existing
+                    // minute dispatcher even if the immediate enqueue fails.
+                    Log::warning('Filtering notification enqueue failed', [
+                        'delivery_id' => $deliveryId, 'exception_type' => class_basename($error),
+                    ]);
+                }
             });
         }
     }
@@ -163,7 +196,6 @@ final readonly class FilteringIncidentAlerts
             ->where('node_uuid', $incident->node_uuid)
             ->where('id', '!=', $incident->id)
             ->where('opened_at', '>=', now()->subMinutes(self::ONLINE_REPEAT_COOLDOWN_MINUTES))
-            ->whereNotNull('last_notified_state')
             ->orderByDesc('opened_at')->limit(self::MAX_RECENT_INCIDENTS)
             ->get(['id', 'opened_at']);
 
