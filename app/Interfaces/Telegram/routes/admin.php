@@ -318,7 +318,7 @@ $bot->onCommand('ipbank', function (Nutgram $bot): void {
 });
 $bot->onCommand('ipadd {status} {addresses}', function (Nutgram $bot, string $status, string $addresses): void {
     app(AdminNetworkIpUi::class)->add($bot, $status, $addresses);
-})->where('status', '[a-z]+')->where('addresses', '[\s\S]+');
+})->where('status', '[a-z]+')->where('addresses', '(?:[\s\S]+\z)');
 $bot->onCommand('iplookup {address}', function (Nutgram $bot, string $address): void {
     app(AdminNetworkIpUi::class)->search($bot, $address);
 });

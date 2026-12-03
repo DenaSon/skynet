@@ -70,6 +70,7 @@ it('does not register manual addresses for non-root or nonprivate callers', func
     Http::preventStrayRequests();
     ip03Bot(996803)->hearText('/ipadd impaired 192.0.2.1')->reply();
     ip03Bot(996802, false)->hearText('/ipadd impaired 192.0.2.2')->reply();
+    ip03Bot(996802)->hearText("نمونه دستور\n/ipadd impaired 192.0.2.3")->reply();
     expect(DB::table('network_ips')->count())->toBe(0);
     Http::assertNothingSent();
 });

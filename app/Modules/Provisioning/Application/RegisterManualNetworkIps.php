@@ -27,7 +27,7 @@ final readonly class RegisterManualNetworkIps
         if (strlen($addresses) > 4000) {
             throw new InvalidArgumentException('IP input is too long.');
         }
-        $items = preg_split('/[ \t\r\n]+/', trim($addresses), -1, PREG_SPLIT_NO_EMPTY);
+        $items = preg_split('/[ \t\r\n]+/', trim($addresses, " \t\r\n"), -1, PREG_SPLIT_NO_EMPTY);
         if ($items === false) {
             throw new InvalidArgumentException('Invalid IP input.');
         }
