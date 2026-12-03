@@ -460,6 +460,17 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:fip:list:{page}';
     $expected['ADMIN'][] = 'callback:fip:view:{id}:{page}';
     $expected['ADMIN'][] = 'callback:fip:catalog:{page}';
+    $expected['ADMIN'][] = 'callback:fip2:buy:{dc}';
+    $expected['ADMIN'][] = 'callback:fip2:targets:{id}:{page}';
+    $expected['ADMIN'][] = 'callback:fip2:assign:{id}:{server}';
+    $expected['ADMIN'][] = 'callback:fip2:prepare:{id}:{operation}';
+    $expected['ADMIN'][] = 'callback:fip2:confirm:{id}:{token}';
+    $expected['ADMIN'][] = 'callback:fip2:cancel:{id}:{token}';
+    $expected['ADMIN'][] = 'callback:fip2:history:{before}';
+    $expected['ADMIN'][] = 'callback:fip2:status:{id}';
+    $expected['ADMIN'][] = 'callback:fip2:check:{id}';
+    $expected['ADMIN'][] = 'callback:fip2:review:{id}';
+    $expected['ADMIN'][] = 'callback:fip2:close:{id}';
     // SUP-DIAG-01: root-only, owner-verified customer diagnostics never register in Sales.
     $expected['ADMIN'][] = 'callback:sd:{kind}:{id}:{orderId}:{userPage}:{mode}:{servicePage}:{days}';
     $expected['SALES'][] = 'photo:*';
@@ -493,8 +504,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(443)
-        ->and(count(array_unique($legacy)))->toBe(443);
+        ->and(count($legacy))->toBe(454)
+        ->and(count(array_unique($legacy)))->toBe(454);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

@@ -44,7 +44,7 @@ final readonly class ManageAdminArianetFloatingIps
         $quote = $this->inventory->floatingPurchaseQuote($actor, $datacenter);
 
         return $this->prepare($actor, 'create', null, 'buy:'.$datacenter, $token,
-            $quote + ['name' => 'denagate-fip-'.$token]);
+            $quote + ['name' => 'denagate-fip-'.bin2hex(random_bytes(12))]);
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
@@ -152,10 +152,10 @@ final readonly class ManageAdminArianetFloatingIps
             ]);
         } catch (ArianetCloudWriteRejected $exception) {
             $this->transition($id, 'reserved', 'failed', true);
-            CriticalOperationLog::failure('cloud_operation', 'floating_write', ['operation_id' => $id], $exception);
+            CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
         } catch (Throwable $exception) {
             $this->transition($id, 'reserved', 'uncertain', false);
-            CriticalOperationLog::failure('cloud_operation', 'floating_write', ['operation_id' => $id], $exception);
+            CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
         }
     }
 
@@ -201,7 +201,7 @@ final readonly class ManageAdminArianetFloatingIps
         $action = $this->verifiedAction($row);
         if (($action['status'] ?? null) === 'error') {
             $this->transition($id, 'accepted', 'failed', true);
-            CriticalOperationLog::failure('cloud_operation', 'floating_result', ['operation_id' => $id], new RuntimeException('Floating IP action reported failure.'));
+            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], new RuntimeException('Floating IP action reported failure.'));
 
             return;
         }

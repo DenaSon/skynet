@@ -149,13 +149,14 @@ final class ArianetCloudWriteClient
             throw new InvalidArgumentException('Invalid Floating IP purchase parameters.');
         }
         $json = $this->post('/floating-ips', ['type' => 'ipv4', 'datacenter' => $datacenter, 'name' => $name], 201);
-        $id = $json['data']['id'] ?? null;
+        $data = $json['data'] ?? null;
+        $id = is_array($data) ? ($data['id'] ?? null) : null;
         $action = $json['action_id'] ?? null;
-        if (! is_int($id) || $id < 1 || ! is_int($action) || $action < 1
-            || ($json['data']['datacenter'] ?? null) !== $datacenter
-            || ($json['data']['type'] ?? null) !== 'ipv4'
-            || ($json['data']['name'] ?? null) !== $name
-            || ! array_key_exists('server_id', $json['data']) || $json['data']['server_id'] !== null) {
+        if (! is_array($data) || ! is_int($id) || $id < 1 || ! is_int($action) || $action < 1
+            || ($data['datacenter'] ?? null) !== $datacenter
+            || ($data['type'] ?? null) !== 'ipv4'
+            || ($data['name'] ?? null) !== $name
+            || ! array_key_exists('server_id', $data) || $data['server_id'] !== null) {
             throw new ArianetCloudWriteUncertain('Floating IP create receipt could not be verified.');
         }
 
