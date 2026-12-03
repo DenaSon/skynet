@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Telegram\Notifications;
 
+use App\Modules\Filtering\Application\FilteringGroupDestination;
+use App\Modules\Filtering\Application\FilteringIncidentNotice;
 use App\Modules\Sales\Application\AdminSubscriptionLinkResend;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -11,6 +13,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 final class DispatchTelegramNotification implements ShouldQueue
@@ -53,17 +56,34 @@ final class DispatchTelegramNotification implements ShouldQueue
             return;
         }
 
-        // Broadcasts are one-shot: once a transport attempt starts, an
-        // uncertain response or worker crash must never replay a mass message.
-        $state = in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT], true)
+        $filtering = in_array($row->event_type, FilteringGroupDestination::EVENTS, true);
+        if ($filtering && FilteringIncidentNotice::waitsForPredecessor($row)) {
+            // Dependency waiting is not a delivery attempt. The existing
+            // minute dispatcher retries after the predecessor has finished.
+            DB::table('telegram_notification_deliveries')
+                ->where('id', $this->deliveryId)->where('state', 'processing')->update([
+                    'state' => 'pending', 'leased_until' => null,
+                    'attempts' => DB::raw('attempts - 1'),
+                    'available_at' => now()->addSeconds(10), 'updated_at' => now(),
+                ]);
+
+            return;
+        }
+
+        // Filtering group messages also fence ambiguous transport/crashes.
+        // Only explicit Telegram rejection permits a subsequent attempt.
+        $state = $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT], true)
             ? 'sending' : 'processing';
         if ($state === 'sending' && DB::table('telegram_notification_deliveries')
             ->where('id', $this->deliveryId)->where('state', 'processing')
-            ->update(['state' => 'sending', 'leased_until' => null, 'updated_at' => now()]) !== 1) {
+            ->update(['state' => 'sending', 'leased_until' => $filtering ? now()->addMinutes(2) : null, 'updated_at' => now()]) !== 1) {
             return;
         }
 
         try {
+            $incidentId = $filtering ? FilteringGroupDestination::incidentId($row) : null;
+            $incident = $incidentId === null ? null : DB::table('filtering_incidents')->where('id', $incidentId)->first();
+            $notifiedState = $incident === null ? null : FilteringIncidentNotice::eventState($incident, $row);
             $deliveryMode = $sender->send($row);
             $updates = [
                 'state' => 'sent',
@@ -76,8 +96,38 @@ final class DispatchTelegramNotification implements ShouldQueue
                 $updates['subscription_delivery_mode'] = $deliveryMode;
             }
 
+            if ($filtering) {
+                DB::transaction(function () use ($row, $incidentId, $notifiedState, $updates, $state): void {
+                    // Same lock order as FilteringIncidentAlerts: incident
+                    // before outbox. Only a confirmed send updates the marker.
+                    $incident = $incidentId === null ? null : DB::table('filtering_incidents')
+                        ->where('id', $incidentId)->lockForUpdate()->first();
+                    $sent = DB::table('telegram_notification_deliveries')
+                        ->where('id', $this->deliveryId)->where('state', $state)->update($updates);
+                    if ($sent === 1 && $incident !== null && $notifiedState !== null
+                        && FilteringGroupDestination::incidentId($row) === $incidentId) {
+                        DB::table('filtering_incidents')->where('id', $incidentId)->update([
+                            'last_notified_state' => $notifiedState,
+                            'last_notified_at' => $updates['sent_at'],
+                        ]);
+                    }
+                }, 3);
+            } else {
+                DB::table('telegram_notification_deliveries')
+                    ->where('id', $this->deliveryId)->where('state', $state)->update($updates);
+            }
+        } catch (FilteringNotificationRateLimited $e) {
+            $terminal = (int) $row->attempts >= (int) config('telegram_notifications.max_attempts', 5);
             DB::table('telegram_notification_deliveries')
-                ->where('id', $this->deliveryId)->where('state', $state)->update($updates);
+                ->where('id', $this->deliveryId)->where('state', $state)->update([
+                    'state' => $terminal ? 'dead' : 'pending',
+                    'available_at' => now()->addSeconds(max(5, $e->retryAfter)),
+                    'leased_until' => null, 'last_failure' => 'filtering_rate_limited',
+                    'updated_at' => now(),
+                ]);
+            Log::warning('Filtering notification rate limited', [
+                'delivery_id' => $this->deliveryId, 'attempts' => (int) $row->attempts, 'terminal' => $terminal,
+            ]);
         } catch (NotificationUnavailable $e) {
             DB::table('telegram_notification_deliveries')
                 ->where('id', $this->deliveryId)->where('state', $state)->update([
@@ -85,7 +135,26 @@ final class DispatchTelegramNotification implements ShouldQueue
                     'last_failure' => $e->category,
                     'updated_at' => now(),
                 ]);
-        } catch (Throwable) {
+            if ($filtering) {
+                Log::log($e->category === 'obsolete_filtering_notice' ? 'info' : 'warning', 'Filtering notification unavailable', [
+                    'delivery_id' => $this->deliveryId, 'event_type' => $row->event_type, 'reason' => $e->category,
+                ]);
+            }
+        } catch (Throwable $error) {
+            if ($filtering) {
+                DB::table('telegram_notification_deliveries')
+                    ->where('id', $this->deliveryId)->where('state', $state)->update([
+                        'state' => 'unavailable', 'leased_until' => null,
+                        'last_failure' => 'filtering_delivery_uncertain', 'updated_at' => now(),
+                    ]);
+                Log::warning('Filtering notification delivery uncertain', [
+                    'delivery_id' => $this->deliveryId, 'event_type' => $row->event_type,
+                    'exception_type' => class_basename($error),
+                ]);
+
+                return;
+            }
+
             $attempts = (int) $row->attempts;
             $terminal = $state === 'sending'
                 || $attempts >= (int) config('telegram_notifications.max_attempts', 5);
