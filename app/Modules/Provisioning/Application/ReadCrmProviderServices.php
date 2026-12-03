@@ -164,7 +164,8 @@ final readonly class ReadCrmProviderServices
     }
 
     /**
-     * Match each criterion against at least one verified service; conditions may match different services.
+     * Service criteria retain their existential semantics; account criteria use
+     * verified paid subscription evidence from the same snapshot.
      *
      * @param  Snapshot  $snapshot
      * @param  list<array{field:string,operator:string,value:mixed,valueTo?:mixed}>  $conditions
@@ -273,6 +274,7 @@ final readonly class ReadCrmProviderServices
         $actual = $condition['field'] === 'rw_days_left'
             ? intdiv($service['expires'] - $observed + 86399, 86400)
             : intdiv(max(0, $service['limit'] - $service['used']), 1048576);
+
         return self::matchesNumber($actual, $condition);
     }
 
