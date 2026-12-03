@@ -2973,6 +2973,7 @@ it('previews the complete filtered campaign audience and simulates without sendi
     expect(fn () => $reader->handle($included->id, $criteria))->toThrow(AuthorizationException::class);
 
     $before = DB::table('telegram_notification_deliveries')->count();
+    $ordersBefore = DB::table('sales_orders')->count();
     $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
         ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->assertSee('پیش‌نمایش کمپین')->getContent() ?: '';
     expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
@@ -2989,13 +2990,28 @@ it('previews the complete filtered campaign audience and simulates without sendi
         'search' => 'C01 example',
     ]);
     expect($preview->json('components.0.effects.html'))->toContain('تماس معتبر بات فروش: ۱', '&lt;b&gt;متن آزمایشی&lt;/b&gt;')
-        ->not->toContain('<b>متن آزمایشی</b>', '994601');
+        ->not->toContain('<b>متن آزمایشی</b>', '994601', 'دکمهٔ پیش‌نمایش:');
 
     $simulated = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview');
     expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.');
+    $staleAction = $post($simulated->json('components.0.snapshot'), 'simulateCampaignPreview', ['campaignAction' => 'buy_service']);
+    expect($staleAction->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند')
+        ->not->toContain('آزمون پیش‌نمایش انجام شد');
+
+    $invalidAction = $post($staleAction->json('components.0.snapshot'), 'previewCampaign', ['campaignAction' => 'sales:buy']);
+    expect($invalidAction->json('components.0.effects.html'))->toContain('یک گزینه معتبر برای دکمه پیام انتخاب کنید.')
+        ->not->toContain('دکمهٔ پیش‌نمایش:');
+
+    $buyPreview = $post($invalidAction->json('components.0.snapshot'), 'previewCampaign', ['campaignAction' => 'buy_service']);
+    expect($buyPreview->json('components.0.effects.html'))->toContain('aria-label="دکمهٔ پیش‌نمایش: خرید سرویس"', 'تماس معتبر بات فروش: ۱')
+        ->not->toContain('sales:buy');
+    $buySimulated = $post($buyPreview->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($buySimulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.');
+
     DB::table('telegram_bot_contacts')->where('user_id', $included->id)->update(['delivery_status' => 'blocked']);
-    $changed = $post($simulated->json('components.0.snapshot'), 'simulateCampaignPreview');
-    expect($changed->json('components.0.effects.html'))->toContain('متن یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
-    expect(DB::table('telegram_notification_deliveries')->count())->toBe($before);
+    $changed = $post($buySimulated->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($changed->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+    expect(DB::table('telegram_notification_deliveries')->count())->toBe($before)
+        ->and(DB::table('sales_orders')->count())->toBe($ordersBefore);
     Http::assertNothingSent();
 });

@@ -76,7 +76,9 @@ final class Shell extends Component
 
     public string $campaignText = '';
 
-    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,signature:string}|null */
+    public string $campaignAction = 'none';
+
+    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,actionLabel:?string,signature:string}|null */
     #[Locked]
     public ?array $campaignPreview = null;
 
@@ -237,7 +239,7 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText'], true)) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText', 'campaignAction'], true)) {
             $this->resetPage();
         }
     }
@@ -260,11 +262,16 @@ final class Shell extends Component
         $previous = $this->campaignPreview;
         $this->campaignPreview = null;
         $this->campaignSimulated = false;
-        $this->resetErrorBag(['campaignPreview', 'campaignText']);
+        $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction']);
         $this->campaignText = trim($this->campaignText);
-        $this->validate(['campaignText' => 'required|string|max:4096'], [
+        $this->validate([
+            'campaignText' => 'required|string|max:4096',
+            'campaignAction' => 'required|in:none,buy_service',
+        ], [
             'campaignText.required' => 'متن پیام را وارد کنید.',
             'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+            'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+            'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
         ]);
 
         try {
@@ -281,15 +288,18 @@ final class Shell extends Component
             return;
         }
 
-        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText]), (string) config('app.key'));
+        $action = $this->campaignAction === 'buy_service'
+            ? ['label' => 'خرید سرویس', 'callback' => 'sales:buy']
+            : null;
+        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText, $action]), (string) config('app.key'));
         unset($audience['fingerprint']);
         if ($simulate && ($previous === null || ! hash_equals($previous['signature'], $signature))) {
-            $this->addError('campaignPreview', 'متن یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+            $this->addError('campaignPreview', 'متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
 
             return;
         }
 
-        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'signature' => $signature];
+        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null, 'signature' => $signature];
         $this->campaignSimulated = $simulate;
     }
 
