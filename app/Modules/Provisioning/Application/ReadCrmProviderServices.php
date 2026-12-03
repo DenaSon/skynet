@@ -244,7 +244,7 @@ final readonly class ReadCrmProviderServices
                     'rw_has_active' => 0,
                     'rw_active_count' => $account['active'],
                     'rw_expired_count' => $account['expired'],
-                    default => throw new \\LogicException('Unexpected CRM account subscription criterion.'),
+                    default => throw new \LogicException('Unexpected CRM account subscription criterion.'),
                 };
                 if (self::matchesNumber($actual, $condition)) {
                     $matches[$index][$buyer] = $buyer;
