@@ -1537,7 +1537,7 @@ it('defers a queued escalation without spending an attempt and marks only confir
     expect(DB::table('filtering_incidents')->where('id', $id)->value('last_notified_state'))->toBe('disrupted')
         ->and(DB::table('telegram_notification_deliveries')->where('state', 'sent')->count())->toBe(2);
 
-    $posts = Http::recorded(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage'));
+    $posts = Http::recorded(static fn (Request $r): bool => str_contains($r->url(), '/sendMessage'))->values();
     expect($posts)->toHaveCount(2)
         ->and($posts[0][0]->data()['text'])->toContain('نیازمند بررسی')
         ->not->toContain('ترافیک صفر')
