@@ -1554,7 +1554,9 @@ it('exports bounded trial and Sales Bot evidence without exposing private identi
         ->and($rows[$buyer->id]['trial_activated_at_utc'])->not->toBeNull()
         ->and($rows[$buyer->id]['trial_ended_at_utc'])->not->toBeNull()
         ->and($rows[$buyer->id]['sales_bot_last_seen_at_utc'])->not->toBeNull()
-        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->toBe($rows[$buyer->id]['interaction_last_recorded_at_utc'] === null ? null : $rows[$buyer->id]['interaction_first_recorded_at_utc'])
+        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_last_recorded_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->not->toBe($rows[$buyer->id]['interaction_last_recorded_at_utc'])
         ->and($rows[$buyer->id]['interaction_evidence_since_utc'])->toBe($rows[$otherEvidence->id]['interaction_first_recorded_at_utc'])
         ->and($rows[$noEvidence->id])->toMatchArray([
             'trial_state' => 'none',
