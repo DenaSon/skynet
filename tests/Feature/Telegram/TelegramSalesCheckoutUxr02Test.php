@@ -1195,3 +1195,88 @@ it('shows receipt-aware owned order history with one contextual action in both l
         ->and(DB::table('sales_order_settlements')->count())->toBe(0);
     Http::assertNothingSent();
 });
+
+it('keeps terminal orders and approved receipt inconsistencies out of checkout', function (bool $reseller): void {
+    wal03Ready();
+    $data = uxr02Plan();
+    $buyer = User::factory()->create();
+    if ($reseller) {
+        Role::findOrCreate('reseller', 'web');
+        $buyer->syncRoles(['reseller']);
+    }
+    $bot = uxr02Bot(973397, $buyer);
+    wal03Credit($buyer, $data['root'], 1_500_000, 'SALESFINAL01');
+    $orders = [];
+    foreach (['rejected', 'refunded', 'approved'] as $state) {
+        $bot->hearCallbackQueryData('catalog:detail:'.$data['plan'].':1')->reply();
+        $order = (int) DB::table('sales_orders')->where('buyer_user_id', $buyer->id)->max('id');
+        $orders[$state] = $order;
+        if ($state !== 'approved') {
+            DB::table('sales_orders')->where('id', $order)->update(['status' => $state]);
+        }
+    }
+
+    expect(array_unique($orders))->toHaveCount(3);
+    DB::table('sales_bank_payment_claims')->insert([
+        'sales_order_id' => $orders['approved'],
+        'buyer_user_id' => $buyer->id,
+        'photo_encrypted' => 'test-only',
+        'photo_fingerprint' => hash('sha256', 'sales-final-approved'),
+        'telegram_message_key' => 'tg:sales:973397:944',
+        'source_bot_key' => 'sales',
+        'status' => 'approved',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $expected = [
+        'rejected' => 'سفارش تأیید نشده',
+        'refunded' => 'سفارش بازپرداخت‌شده',
+        'approved' => 'رسید تأیید شده؛ وضعیت سفارش نیازمند بررسی',
+    ];
+    foreach (['sales:checkout:orders', 'sales:checkout:orders:simple'] as $callback) {
+        $bot->hearCallbackQueryData($callback)->reply()->assertRaw(static function (Request $request) use ($expected): bool {
+            $body = uxr02Payload($request);
+            $rich = $body['rich_message'] ?? null;
+            if (is_string($rich)) {
+                $rich = json_decode($rich, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $text = $rich['html'] ?? $body['text'] ?? '';
+
+            return str_contains($text, $expected['rejected'])
+                && str_contains($text, $expected['refunded'])
+                && str_contains($text, $expected['approved']);
+        }, index: 1);
+    }
+
+    foreach ($orders as $state => $order) {
+        $bot->hearCallbackQueryData('sales:checkout:view:'.$order)->reply()->assertRaw(static function (Request $request) use ($expected, $state): bool {
+            $body = uxr02Payload($request);
+            $keyboard = json_encode($body['reply_markup'], JSON_THROW_ON_ERROR);
+
+            return str_contains($body['text'], $expected[$state])
+                && ! str_contains($body['text'], 'در انتظار پرداخت')
+                && ! str_contains($keyboard, 'sales:checkout:wallet:')
+                && ! str_contains($keyboard, 'sales:payment:receipt:')
+                && ! str_contains($keyboard, 'sales:wallet:topup')
+                && ! str_contains($keyboard, 'sales:checkout:new:')
+                && ! str_contains($keyboard, 'copy_text');
+        }, index: 1);
+
+        $bot->hearCallbackQueryData('sales:checkout:wallet:'.$order)->reply()->assertCalled('editMessageText');
+        $bot->hearCallbackQueryData('sales:wallet:topup:shortfall:'.$order)->reply()->assertCalled('editMessageText');
+        $bot->hearCallbackQueryData('sales:payment:start:'.$order)->reply()->assertCalled('editMessageText');
+        $bot->hearCallbackQueryData('sales:payment:receipt:'.$order)->reply()->assertCalled('editMessageText');
+
+        expect(Cache::get(TelegramBotContext::current()->cacheKey('telegram:sales:walletpay:'.$buyer->id.':'.$order)))->toBeNull()
+            ->and(Cache::get(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$buyer->id)))->toBeNull();
+    }
+
+    expect(DB::table('sales_orders')->count())->toBe(3)
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(1)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0)
+        ->and(DB::table('sales_fulfillment_outbox')->count())->toBe(0)
+        ->and(DB::table('billing_topups')->count())->toBe(1)
+        ->and(app(ViewWallet::class)->handle($buyer->id)->balanceRials)->toBe(1_500_000);
+    Http::assertNothingSent();
+})->with([false, true]);

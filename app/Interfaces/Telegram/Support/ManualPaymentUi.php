@@ -107,8 +107,14 @@ final readonly class ManualPaymentUi
 
         $sales = TelegramBotContext::current()->key === TelegramBotContext::SALES;
         if ($sales) {
-            if ($this->payments->latestReceiptStatus(SubscriptionViewer::telegram((int) $this->private->id($bot)), $order->id) === 'submitted') {
+            $receipt = $this->payments->latestReceiptStatus(SubscriptionViewer::telegram((int) $this->private->id($bot)), $order->id);
+            if ($receipt === 'submitted') {
                 $this->notice($bot, 'رسید این سفارش قبلاً دریافت شده و در انتظار بررسی مدیر است.');
+
+                return;
+            }
+            if ($receipt === 'approved') {
+                $this->notice($bot, 'رسید این سفارش تأیید شده است. پرداخت مجدد انجام ندهید؛ وضعیت سفارش را از پشتیبانی پیگیری کنید.');
 
                 return;
             }
