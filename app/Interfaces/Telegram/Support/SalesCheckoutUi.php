@@ -232,6 +232,7 @@ final readonly class SalesCheckoutUi
                 $order->status === 'fulfilled' => ['✅ سرویس فعال یا تمدید شده', 'مشاهده جزئیات سرویس'],
                 $order->status === 'paid' => ['🕘 پرداخت تأیید شده؛ در انتظار فعال‌سازی', 'پیگیری فعال‌سازی'],
                 $order->status === 'rejected' => ['❌ سفارش تأیید نشده', 'مشاهده جزئیات'],
+                $order->status === 'refunded' => ['↩️ سفارش بازپرداخت‌شده', 'مشاهده جزئیات'],
                 $order->status === 'pending_payment' && $order->latestReceiptStatus === 'submitted' => ['🕘 رسید ثبت شد؛ در انتظار بررسی مدیر', 'پیگیری رسید'],
                 $order->status === 'pending_payment' && $order->latestReceiptStatus === 'rejected' => ['❌ رسید تأیید نشده', 'بررسی پرداخت'],
                 $order->status === 'pending_payment' && $order->latestReceiptStatus === 'approved' => ['🔎 رسید تأیید شده؛ وضعیت سفارش نیازمند بررسی', 'مشاهده جزئیات'],
@@ -314,7 +315,7 @@ final readonly class SalesCheckoutUi
         }
 
         $balance = $this->walletBalance($buyer);
-        if ($order->status !== 'pending_payment' || $receipt === 'submitted'
+        if (! $this->canOfferPayment($order, $receipt)
             || $balance === null || $balance >= $order->totalPriceRials) {
             $this->showOrder($bot, $order);
 
@@ -350,7 +351,7 @@ final readonly class SalesCheckoutUi
             $receipt = $this->payments->latestReceiptStatus(
                 SubscriptionViewer::telegram((int) $this->private->id($bot)), $order->id,
             );
-            if ($order->status !== 'pending_payment' || $receipt === 'submitted'
+            if (! $this->canOfferPayment($order, $receipt)
                 || $balance === null || $balance < $order->totalPriceRials) {
                 throw ValidationException::withMessages(['wallet' => 'Wallet is insufficient or unavailable.']);
             }
@@ -360,7 +361,7 @@ final readonly class SalesCheckoutUi
 
                 return;
             }
-            $this->notice($bot, 'اعتبار برای این سفارش کافی نیست، یا رسید بانکی در انتظار بررسی است. از صفحه سفارش وضعیت را بررسی کنید.');
+            $this->notice($bot, 'اعتبار کافی نیست یا این سفارش قابل پرداخت نیست. از صفحه سفارش وضعیت را بررسی کنید.');
 
             return;
         }
@@ -623,8 +624,9 @@ final readonly class SalesCheckoutUi
             SubscriptionViewer::telegram((int) $bot->user()->id),
             $order->id,
         );
-        // Older submitted receipts remain visible; never obstruct an existing review.
-        if ($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
+        $payable = $this->canOfferPayment($order, $latestReceipt);
+        // Existing submitted or approved receipts must not reopen checkout.
+        if ($isReseller && $payable
             && ! DB::table('sales_renewal_orders')->where('sales_order_id', $order->id)->exists()
             && $this->customerLabels->pendingName($order->buyerUserId, $order->id) === null) {
             $this->beginCustomerName($bot, $order->id);
@@ -637,15 +639,19 @@ final readonly class SalesCheckoutUi
         $status = match (true) {
             $order->status === 'fulfilled' => $sourceRenewal === null ? '✅ اشتراک فعال شد' : '✅ اشتراک تمدید شد',
             $order->status === 'paid' => '✅ پرداخت تأیید شده؛ در انتظار فعال‌سازی',
-            $latestReceipt === 'submitted' => '🕘 رسید ثبت شد؛ در انتظار بررسی مدیر',
-            $latestReceipt === 'rejected' => '❌ رسید تأیید نشده؛ امکان ارسال رسید جدید',
-            default => '🟠 در انتظار پرداخت',
+            $order->status === 'rejected' => '❌ سفارش تأیید نشده',
+            $order->status === 'refunded' => '↩️ سفارش بازپرداخت‌شده',
+            $order->status === 'pending_payment' && $latestReceipt === 'submitted' => '🕘 رسید ثبت شد؛ در انتظار بررسی مدیر',
+            $order->status === 'pending_payment' && $latestReceipt === 'approved' => '🔎 رسید تأیید شده؛ وضعیت سفارش نیازمند بررسی',
+            $order->status === 'pending_payment' && $latestReceipt === 'rejected' => '❌ رسید تأیید نشده؛ امکان ارسال رسید جدید',
+            $order->status === 'pending_payment' => '🟠 در انتظار پرداخت',
+            default => '🔎 نیازمند بررسی',
         };
 
         $balance = $this->walletBalance($order->buyerUserId);
-        $walletEligible = $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
+        $walletEligible = $payable
             && $balance !== null && $balance >= $order->totalPriceRials;
-        $card = ! $isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
+        $card = ! $isReseller && $payable
             && config('sales.manual_bank_review_enabled', false) === true
             ? app(ManualPaymentUi::class)->cardNumber() : null;
         if ($card !== null && ! $walletEligible && TelegramBotContext::current()->key === TelegramBotContext::SALES) {
@@ -656,8 +662,8 @@ final readonly class SalesCheckoutUi
 
         // A verified insufficient balance on a reseller renewal is an actionable
         // payment notice, not the general-purpose order details screen.
-        if ($sourceRenewal !== null && $isReseller && $order->status === 'pending_payment'
-            && $latestReceipt !== 'submitted' && $balance !== null && $balance < $order->totalPriceRials) {
+        if ($sourceRenewal !== null && $isReseller && $payable
+            && $balance !== null && $balance < $order->totalPriceRials) {
             $topupAvailable = config('billing.topups_enabled', false) === true
                 && app(ManualPaymentUi::class)->cardNumber() !== null;
             $buttons = InlineKeyboardMarkup::make();
@@ -705,8 +711,7 @@ final readonly class SalesCheckoutUi
                 style: ButtonStyle::SUCCESS,
             ));
         }
-        if ($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
-            && ! $walletEligible) {
+        if ($isReseller && $payable && ! $walletEligible) {
             if (config('billing.topups_enabled', false) === true) {
                 $keyboard->addRow(InlineKeyboardButton::make(
                     '➕ افزایش اعتبار', callback_data: $balance === null ? 'sales:wallet:topup' : 'sales:wallet:topup:shortfall:'.$order->id,
@@ -737,11 +742,11 @@ final readonly class SalesCheckoutUi
             ."\n".($isReseller ? 'قیمت مخصوص پنل فروش' : 'مبلغ ثبت‌شده').': '
             .TelegramUi::tomanPersian($order->totalPriceRials).' تومان'
             ."\nوضعیت: {$status}"
-            .($order->status === 'pending_payment' && $latestReceipt !== 'submitted' && $balance !== null && $balance < $order->totalPriceRials
+            .($payable && $balance !== null && $balance < $order->totalPriceRials
                 ? $this->shortfallText($balance, $order->totalPriceRials) : '')
             .($card !== null && $walletEligible
                 ? "\nشماره کارت: {$card}\nپس از واریز، «ارسال رسید پرداخت» را انتخاب کنید." : '')
-            ."\n\n".($isReseller && $order->status === 'pending_payment' && $latestReceipt !== 'submitted'
+            ."\n\n".($isReseller && $payable
                 ? ($walletEligible
                     ? 'اعتبار کافی است. برای خرید، «پرداخت از اعتبار» را انتخاب کنید.'
                     : ($balance === null
@@ -750,6 +755,11 @@ final readonly class SalesCheckoutUi
                 : $this->orderHint($order, $latestReceipt)),
             $keyboard,
         );
+    }
+
+    private function canOfferPayment(OrderDetails $order, ?string $receipt): bool
+    {
+        return $order->status === 'pending_payment' && ! in_array($receipt, ['submitted', 'approved'], true);
     }
 
     private function shortfallText(int $balance, int $price): string
@@ -766,8 +776,14 @@ final readonly class SalesCheckoutUi
         if ($order->status === 'paid') {
             return 'پرداخت تأیید شده است. سرویس هنوز فعال نشده است.';
         }
+        if ($order->status !== 'pending_payment') {
+            return 'برای پیگیری وضعیت این سفارش با پشتیبانی تماس بگیرید. پرداخت مجدد لازم نیست.';
+        }
         if ($receipt === 'submitted') {
             return 'رسید دریافت شده است. تا بررسی واریز توسط مدیر، موجودی و وضعیت پرداخت تغییر نمی‌کند.';
+        }
+        if ($receipt === 'approved') {
+            return 'پرداخت مجدد انجام ندهید. برای پیگیری وضعیت سفارش با پشتیبانی تماس بگیرید.';
         }
         if (config('sales.manual_bank_review_enabled', false) !== true) {
             return 'ارسال رسید پرداخت فعلاً در دسترس نیست.';
