@@ -2556,6 +2556,84 @@ it('filters reseller financial, contact, service and date evidence without mixin
     Http::assertSentCount(1);
 });
 
+it('matches reseller follow-up cards to shared performance filters, exports and real Livewire navigation', function (): void {
+    $this->travelTo(Carbon::parse('2026-09-01 10:00:00', 'Asia/Tehran')->utc());
+    $root = crm01bUser('super-admin');
+    $low = crm01bUser('reseller');
+    $declining = crm01bUser('reseller');
+    $growing = crm01bUser('reseller');
+    $inactive = crm01bUser('reseller', ['is_active' => false]);
+    $unknown = crm01bUser('reseller');
+    $recent = crm01bUser('reseller');
+    $staff = crm01bUser('reseller');
+    $staff->assignRole('admin');
+    crm01bUser('member');
+    $audit = app(RecordIdentityAudit::class);
+    foreach ([$low, $declining, $growing, $inactive, $staff] as $user) {
+        $audit->handle($root, 'identity.roles.assigned', 'user', $user->id, ['before' => ['member'], 'after' => ['reseller']]);
+    }
+
+    $this->travelTo(Carbon::parse('2026-10-10 10:00:00', 'Asia/Tehran')->utc());
+    crm01bOrder($declining, 'reseller', 200_000);
+    crm01bOrder($growing, 'reseller', 100_000);
+    $this->travelTo(Carbon::parse('2026-11-15 10:00:00', 'Asia/Tehran')->utc());
+    $audit->handle($root, 'identity.roles.assigned', 'user', $recent->id, ['before' => ['member'], 'after' => ['reseller']]);
+    crm01bOrder($declining, 'reseller', 100_000);
+    crm01bOrder($growing, 'reseller', 100_000);
+    crm01bOrder($growing, 'reseller', 30_000);
+    crm01bOrder($low, 'reseller', 100_000, 'pending_payment', false);
+    crm01bOrder($low, 'direct', 900_000);
+    crm01bOrder($unknown, 'reseller', 100_000);
+    $this->travelTo(Carbon::parse('2026-11-27 12:00:00', 'Asia/Tehran')->utc());
+    crm01bOrder($low, 'reseller', 500_000);
+
+    $directory = app(ReadCrmDirectory::class);
+    $base = crm01bFilters(['period' => 'today', 'search' => 'no matching account', 'status' => 'inactive']);
+    $data = $directory->handle($root->id, 'resellers', $base, true);
+    expect($data['rows']->total())->toBe(0)
+        ->and($data['resellerOpportunities'])->toBe(['low_activity' => 2, 'sales_decline' => 1, 'sales_growth' => 1, 'new_reseller' => 1])
+        ->and($data['opportunities'])->toBeNull();
+    $expected = ['low_activity' => [$low->id, $declining->id], 'sales_decline' => [$declining->id], 'sales_growth' => [$growing->id], 'new_reseller' => [$recent->id]];
+    foreach ($expected as $key => $ids) {
+        $criteria = $directory->opportunityCriteria($root->id, $key, 'resellers');
+        $filters = crm01bFilters([...$criteria, 'status' => 'active', 'advancedMode' => 'and']);
+        $page = $directory->handle($root->id, 'resellers', $filters)['rows'];
+        expect($page->total())->toBe($data['resellerOpportunities'][$key])
+            ->and(collect($page->items())->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all())->toBe($ids);
+        $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'resellers', $filters, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+        expect(collect($export['rows'])->pluck('id')->sort()->values()->all())->toBe($ids);
+    }
+
+    $criteria = $directory->opportunityCriteria($root->id, 'low_activity', 'resellers');
+    $manager = app(ManageCrmSavedFilters::class);
+    $preset = $manager->save($root->id, 'Low activity', crm01bFilters([...$criteria, 'status' => 'active', 'advancedMode' => 'and', 'segment' => 'off']), section: 'resellers');
+    expect($manager->load($root->id, $preset, 'resellers')['criteria']['advancedConditions'])->toBe($criteria['advancedConditions']);
+    expect(fn () => $directory->opportunityCriteria($root->id, 'low_activity'))->toThrow(ValidationException::class);
+    expect(fn () => $directory->opportunityCriteria($root->id, 'trial_conversion', 'resellers'))->toThrow(ValidationException::class);
+    expect(fn () => $directory->opportunityCriteria($low->id, 'low_activity', 'resellers'))->toThrow(AuthorizationException::class);
+    expect(fn () => $directory->handle($root->id, 'customers', crm01bFilters($criteria)))->toThrow(ValidationException::class);
+
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/resellers')->assertOk()->assertSee('فرصت‌های پیگیری نمایندگان')->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+        'updates' => ['opportunitiesOpen' => true, 'search' => 'no matching account'],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('نمایندگان کم‌فعالیت', 'افت خرید نمایندگی', 'رشد خرید نمایندگی', 'نمایندگان در حال ارزیابی');
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => [],
+        'calls' => [['path' => '', 'method' => 'applyOpportunity', 'params' => ['low_activity']]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('تعداد نتایج: ۲');
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['status'])->toBe('active')->and($state['search'])->toBe('')->and($state['opportunitiesOpen'])->toBeTrue();
+    Http::assertNothingSent();
+});
+
 it('isolates reseller saved filters from legacy customer presets and preserves owner-wide limits', function (): void {
     $root = crm01bUser('super-admin');
     $manager = app(ManageCrmSavedFilters::class);
