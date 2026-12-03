@@ -24,8 +24,14 @@ final readonly class ExportCrmDirectory
         $grouped = $section === 'contacts' && (bool) ($filters['groupContacts'] ?? false);
         $rfm = $section === 'customers' && ($filters['segment'] ?? 'off') !== 'off';
         $columns = $this->columns($section, $grouped, $rfm);
+        $evidence = $section === 'customers'
+            ? $this->directory->customerExportEvidence($actorId, array_map(static fn (object $row): int => (int) $row->id, $page->items()))
+            : [];
         $rows = [];
         foreach ($page->items() as $row) {
+            foreach ($evidence[(int) $row->id] ?? [] as $field => $value) {
+                $row->{$field} = $value;
+            }
             $rows[] = $this->project($row, $columns);
         }
         $content = match ($format) {
@@ -61,7 +67,10 @@ final readonly class ExportCrmDirectory
             return [...$base, 'sales_rank', 'performance_rank', 'performance_score', 'performance_tier', 'performance_state', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only'];
         }
 
-        return [...$base, 'telegram_linked', ...($rfm ? ['r_score', 'f_score', 'm_score', 'lifetime_orders', 'lifetime_rials', 'last_purchase_at_utc'] : [])];
+        return [...$base, 'telegram_linked', ...($rfm ? ['r_score', 'f_score', 'm_score', 'lifetime_orders', 'lifetime_rials', 'last_purchase_at_utc'] : []),
+            'trial_state', 'trial_activated_at_utc', 'trial_ended_at_utc', 'trial_end_reason',
+            'sales_bot_status', 'sales_bot_last_seen_at_utc', 'interaction_count',
+            'interaction_first_recorded_at_utc', 'interaction_last_recorded_at_utc', 'interaction_evidence_since_utc'];
     }
 
     /**
@@ -73,9 +82,13 @@ final readonly class ExportCrmDirectory
         $result = [];
         foreach ($columns as $column) {
             $result[$column] = match ($column) {
-                'name', 'reseller_name', 'product_name', 'status' => (string) $row->{$column},
+                'name', 'reseller_name', 'product_name', 'status', 'trial_state', 'sales_bot_status' => (string) $row->{$column},
+                'trial_end_reason' => isset($row->trial_end_reason) ? (string) $row->trial_end_reason : null,
                 'created_at_utc' => (string) $row->created_at,
                 'last_purchase_at_utc' => isset($row->last_purchase_at) ? (string) $row->last_purchase_at : null,
+                'trial_activated_at_utc', 'trial_ended_at_utc', 'sales_bot_last_seen_at_utc',
+                'interaction_first_recorded_at_utc', 'interaction_last_recorded_at_utc', 'interaction_evidence_since_utc'
+                    => isset($row->{$column}) ? (string) $row->{$column} : null,
                 'is_active', 'telegram_linked', 'purchased' => (bool) $row->{$column},
                 'phone_present' => isset($row->phone) && $row->phone !== '',
                 'performance_rank' => isset($row->performance['rank']) ? (int) $row->performance['rank'] : null,
