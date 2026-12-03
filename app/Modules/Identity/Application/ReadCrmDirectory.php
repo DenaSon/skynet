@@ -11,6 +11,7 @@ use App\Modules\Provisioning\Application\ReadCrmLocalServices;
 use App\Modules\Provisioning\Application\ReadCrmProviderServices;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use App\Modules\Sales\Application\ReadCrmSales;
+use App\Modules\Trial\Application\ReadCrmTrialEvidence;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -40,7 +41,9 @@ final readonly class ReadCrmDirectory
         ]],
     ];
 
-    private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase', 'registered_date'];
+    private const array DATE_FIELDS = ['last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date'];
+
+    private const array TRIAL_FIELDS = ['trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days'];
 
     private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', ...ReadCrmProviderServices::FIELDS];
 
@@ -205,7 +208,7 @@ final readonly class ReadCrmDirectory
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
             'advancedConditions.*' => ['required', 'array:field,operator,value,valueTo'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in($section === 'resellers' ? self::RESELLER_FIELDS : ['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', ...ReadCrmProviderServices::FIELDS])],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in($section === 'resellers' ? self::RESELLER_FIELDS : ['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', 'sales_bot_status', 'interaction_count', ...self::TRIAL_FIELDS, ...ReadCrmProviderServices::FIELDS])],
             'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'])],
             'advancedConditions.*.value' => ['required'],
             'advancedConditions.*.valueTo' => ['sometimes', 'nullable'],
@@ -216,14 +219,17 @@ final readonly class ReadCrmDirectory
             throw ValidationException::withMessages(['advancedConditions' => 'Invalid customer filter scope.']);
         }
         foreach ($conditions as $condition) {
-            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status', 'performance_tier', 'performance_state'], true);
+            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status', 'performance_tier', 'performance_state', 'trial_state', 'trial_end_reason', 'sales_bot_status'], true);
             $rules = match ($condition['field']) {
                 'active', 'telegram', 'wallet_known', 'trial', 'seen' => ['required', 'integer', 'min:0', 'max:1'],
-                'last_seen', 'first_purchase', 'last_purchase', 'registered_date' => ['required', 'date_format:Y-m-d'],
+                'last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date' => ['required', 'date_format:Y-m-d'],
+                'trial_state' => ['required', 'string', Rule::in(['none', ...ReadCrmTrialEvidence::STATES, 'unknown'])],
+                'trial_end_reason' => ['required', 'string', Rule::in(['traffic', 'time', 'unknown'])],
+                'sales_bot_status' => ['required', 'string', Rule::in(['reachable', 'blocked', 'unknown'])],
                 'rw_status' => ['required', 'string', Rule::in(['ACTIVE', 'EXPIRED', 'DISABLED', 'LIMITED'])],
                 'wallet' => ['required', 'integer', 'min:-1000000000000', 'max:1000000000000'],
                 'revenue', 'average_purchase' => ['required', 'integer', 'min:0', 'max:1000000000000'],
-                'first_purchase_days', 'last_seen_days', 'last_purchase_days' => ['required', 'integer', 'min:0', 'max:36500'],
+                'first_purchase_days', 'last_seen_days', 'last_purchase_days', 'trial_ended_days' => ['required', 'integer', 'min:0', 'max:36500'],
                 'performance_tier' => ['required', 'string', Rule::in(['diamond', 'gold', 'silver', 'bronze', 'ordinary'])],
                 'performance_state' => ['required', 'string', Rule::in(['ranked', 'evaluating', 'inactive', 'unknown'])],
                 'growth_percent' => ['required', 'integer', 'min:-100', 'max:1000000000'],
@@ -642,10 +648,20 @@ final readonly class ReadCrmDirectory
             $query->leftJoinSub($this->sales->purchasedVolume($actorId, $from, $until, $resellers), 'advanced_volume', 'advanced_volume.buyer_id', '=', 'accounts.id');
         }
 
+        // Only pay for the extra aggregation if the new criterion is selected.
+        $interactionKnown = false;
+        if (in_array('interaction_count', array_column($conditions, 'field'), true)) {
+            $interactionKnown = ReadCrmInteractions::hasRecordedEvidence();
+            if ($interactionKnown) {
+                $query->leftJoinSub(DB::table('sales_bot_interactions')->selectRaw('user_id, COUNT(*) as recorded_count')
+                    ->groupBy('user_id'), 'advanced_interactions', 'advanced_interactions.user_id', '=', 'accounts.id');
+            }
+        }
+
         // Keep every OR inside this group; existing cohort and basic filters are mandatory.
-        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches, $now, $resellers, $performanceRows): void {
+        $query->where(static function (Builder $group) use ($conditions, $filters, $providerMatches, $now, $resellers, $performanceRows, $interactionKnown): void {
             foreach ($conditions as $index => $condition) {
-                $apply = static function (Builder $item) use ($condition, $index, $providerMatches, $now, $resellers, $performanceRows): void {
+                $apply = static function (Builder $item) use ($condition, $index, $providerMatches, $now, $resellers, $performanceRows, $interactionKnown): void {
                     $field = $condition['field'];
                     if (in_array($field, ReadCrmProviderServices::FIELDS, true)) {
                         $item->whereIntegerInRaw('accounts.id', $providerMatches[$index] ?? []);
@@ -670,6 +686,24 @@ final readonly class ReadCrmDirectory
                         $item->whereExists(static fn (Builder $trial) => $trial->selectRaw('1')
                             ->from('trial_claims')->whereColumn('trial_claims.user_id', 'accounts.id')
                             ->whereNotNull('activated_at'), 'and', $value === 0);
+                    } elseif (in_array($field, self::TRIAL_FIELDS, true)) {
+                        self::applyTrialCriterion($item, $condition, $now);
+                    } elseif ($field === 'sales_bot_status') {
+                        $status = (string) $condition['value'];
+                        $contact = ReadCrmInteractions::currentContactQuery()
+                            ->selectRaw('1')->whereColumn('telegram_bot_contacts.user_id', 'accounts.id');
+                        if ($status === 'unknown') {
+                            $item->whereNotExists($contact->whereIn('telegram_bot_contacts.delivery_status', ['reachable', 'blocked']));
+                        } else {
+                            $item->whereExists($contact->where('telegram_bot_contacts.delivery_status', $status));
+                        }
+                    } elseif ($field === 'interaction_count') {
+                        if ($interactionKnown) {
+                            self::applyNumericCriterion($item, 'COALESCE(advanced_interactions.recorded_count, 0)', $condition);
+                        } else {
+                            // No observed dataset is unknown, not zero.
+                            $item->whereRaw('1 = 0');
+                        }
                     } elseif (in_array($field, ['seen', 'last_seen', 'last_seen_days'], true)) {
                         $item->whereExists(static function (Builder $contact) use ($field, $condition, $now): void {
                             $contact->selectRaw('1')->from('telegram_bot_contacts')
@@ -727,6 +761,40 @@ final readonly class ReadCrmDirectory
                 }
             }
         });
+    }
+
+    /** @param array<string, mixed> $condition */
+    private static function applyTrialCriterion(Builder $item, array $condition, Carbon $now): void
+    {
+        $trial = DB::table('trial_claims')->selectRaw('1')->whereColumn('trial_claims.user_id', 'accounts.id');
+        $field = $condition['field'];
+        $value = (string) $condition['value'];
+        if ($field === 'trial_state') {
+            if ($value === 'none') {
+                $item->whereNotExists($trial);
+
+                return;
+            }
+            if ($value === 'unknown') {
+                $trial->whereNotIn('state', ReadCrmTrialEvidence::STATES);
+            } else {
+                $trial->where('state', $value);
+            }
+        } elseif ($field === 'trial_end_reason') {
+            $trial->whereNotNull('ended_at');
+            if ($value === 'unknown') {
+                $trial->where(static fn (Builder $reason) => $reason->whereNull('end_reason')->orWhereNotIn('end_reason', ['traffic', 'time']));
+            } else {
+                $trial->where('end_reason', $value);
+            }
+        } elseif ($field === 'trial_ended_days') {
+            $trial->whereNotNull('ended_at')->where('ended_at', '<=', $now);
+            self::applyNumericCriterion($trial, self::elapsedDays('ended_at', '?'), $condition, [$now]);
+        } else {
+            self::applyDateCriterion($trial, $field === 'trial_activated_date' ? 'activated_at' : 'ended_at', $condition);
+        }
+
+        $item->whereExists($trial);
     }
 
     /**
