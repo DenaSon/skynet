@@ -52,6 +52,155 @@ final readonly class ReadAdminArianetCloud
             'total' => $result['total'], 'monthlyRials' => $monthly];
     }
 
+    /** @return array{items:list<array<string,mixed>>,page:int,pages:int,total:?int} */
+    public function floatingIps(int $actorId, int $page): array
+    {
+        $this->access->handle($actorId);
+        $this->pageNumber($page);
+        $result = $this->page($this->cloud->floatingIps($page, self::SERVER_PAGE_SIZE), $page, self::SERVER_PAGE_SIZE);
+
+        return [
+            'items' => array_map(fn (array $row): array => $this->floatingSummary($row), $result['items']),
+            'page' => $page,
+            'pages' => $result['pages'],
+            'total' => $result['total'],
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    public function floatingIp(int $actorId, int $id): array
+    {
+        $this->access->handle($actorId);
+        $row = $this->object($this->cloud->floatingIp($this->positiveId($id)), $id);
+        $summary = $this->floatingSummary($row);
+        $price = null;
+        try {
+            $price = $this->floatingPrices()[$summary['datacenter']][$summary['type']] ?? null;
+        } catch (Throwable) {
+            // The verified address and assignment remain visible if pricing is unavailable.
+        }
+
+        return $summary + [
+            'createdAt' => self::short($row['created_at'] ?? null, 40),
+            'ptr' => self::short($row['dns_ptr'] ?? null, 100),
+            'protected' => is_bool($row['protection_delete'] ?? null) ? $row['protection_delete'] : null,
+            'price' => $price,
+        ];
+    }
+
+    /** @return array{items:list<array<string,mixed>>,page:int,pages:int} */
+    public function floatingCatalog(int $actorId, int $page): array
+    {
+        $this->access->handle($actorId);
+        $this->pageNumber($page);
+        $datacenters = $this->listData($this->cloud->datacenters(), 'datacenters');
+        if (count($datacenters) > 30) {
+            throw new RuntimeException('Cloud datacenter catalog exceeds the bounded view.');
+        }
+        $prices = $this->floatingPrices();
+        $limits = $this->listData($this->cloud->limits(), 'limits');
+        $quotas = [];
+        foreach ($limits as $row) {
+            if (! is_array($row) || ! is_array($row['limits'] ?? null)) {
+                throw new RuntimeException('Invalid Cloud limit catalog.');
+            }
+            $dc = self::floatingDatacenter($row['datacenter'] ?? null);
+            foreach ($row['limits'] as $limit) {
+                if (! is_array($limit) || ($limit['resource'] ?? null) !== 'floating_ips') {
+                    continue;
+                }
+                if (isset($quotas[$dc])) {
+                    throw new RuntimeException('Duplicate Cloud Floating IP quota.');
+                }
+                $quotas[$dc] = [
+                    'used' => self::nonnegative($limit['used'] ?? null),
+                    'limit' => self::nonnegative($limit['limit'] ?? null),
+                ];
+            }
+        }
+
+        $items = [];
+        foreach ($datacenters as $row) {
+            $dc = self::floatingDatacenter(is_array($row) ? ($row['code'] ?? null) : $row);
+            $features = is_array($row) ? ($row['features'] ?? null) : null;
+            $items[$dc] = [
+                'datacenter' => $dc,
+                'name' => self::short(is_array($row) ? ($row['name'] ?? $dc) : $dc, 35),
+                'supported' => is_array($features) ? in_array('floating_ips', $features, true) : null,
+                'used' => $quotas[$dc]['used'] ?? null,
+                'limit' => $quotas[$dc]['limit'] ?? null,
+                'ipv4' => $prices[$dc]['ipv4'] ?? null,
+                'ipv6' => $prices[$dc]['ipv6'] ?? null,
+            ];
+        }
+        $pages = max(1, (int) ceil(count($items) / self::PLAN_PAGE_SIZE));
+        if ($page > $pages) {
+            throw new InvalidArgumentException('Cloud catalog page out of range.');
+        }
+
+        return ['items' => array_slice(array_values($items), ($page - 1) * self::PLAN_PAGE_SIZE, self::PLAN_PAGE_SIZE),
+            'page' => $page, 'pages' => $pages];
+    }
+
+    /** @param array<string,mixed> $row
+     * @return array{id:int,name:string,datacenter:string,type:string,ip:?string,serverId:?int,status:string}
+     */
+    private function floatingSummary(array $row): array
+    {
+        $id = self::positive($row['id'] ?? null);
+        $type = $row['type'] ?? null;
+        if ($id === null || ! in_array($type, ['ipv4', 'ipv6'], true)
+            || ! array_key_exists('server_id', $row)
+            || ($row['server_id'] !== null && self::positive($row['server_id']) === null)) {
+            throw new RuntimeException('Invalid Floating IP identity or assignment.');
+        }
+
+        return [
+            'id' => $id,
+            'name' => self::short($row['name'] ?? null, 48),
+            'datacenter' => self::floatingDatacenter($row['datacenter'] ?? null),
+            'type' => $type,
+            'ip' => self::ip($row['ip'] ?? null, $type === 'ipv4' ? FILTER_FLAG_IPV4 : FILTER_FLAG_IPV6),
+            'serverId' => self::positive($row['server_id']),
+            'status' => self::short($row['status'] ?? null, 25),
+        ];
+    }
+
+    /** @return array<string,array<string,array{hourly:float|int,monthly:float|int}>> */
+    private function floatingPrices(): array
+    {
+        $rows = $this->listData($this->cloud->pricing(), 'pricing');
+        $prices = [];
+        foreach ($rows as $row) {
+            if (! is_array($row) || ! in_array($row['sku'] ?? null, ['floating_ipv4', 'floating_ipv6'], true)
+                || ($row['is_active'] ?? null) !== true || ($row['currency'] ?? null) !== 'IRR'
+                || ($row['unit'] ?? null) !== 'hour') {
+                continue;
+            }
+            $dc = self::floatingDatacenter($row['datacenter'] ?? null);
+            $type = $row['sku'] === 'floating_ipv4' ? 'ipv4' : 'ipv6';
+            $hourly = $row['hourly_price'] ?? null;
+            $monthly = $row['monthly_price'] ?? null;
+            if ((! is_int($hourly) && ! is_float($hourly)) || (! is_int($monthly) && ! is_float($monthly))
+                || ! is_finite((float) $hourly) || ! is_finite((float) $monthly)
+                || $hourly < 0 || $monthly < 0 || isset($prices[$dc][$type])) {
+                throw new RuntimeException('Cloud Floating IP price cannot be verified.');
+            }
+            $prices[$dc][$type] = ['hourly' => $hourly, 'monthly' => $monthly];
+        }
+
+        return $prices;
+    }
+
+    private static function floatingDatacenter(mixed $value): string
+    {
+        if (! is_string($value) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $value) !== 1) {
+            throw new RuntimeException('Invalid Cloud datacenter code.');
+        }
+
+        return $value;
+    }
+
     /** @return array<string, mixed> */
     public function detail(int $actorId, int $serverId): array
     {

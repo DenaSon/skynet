@@ -35,6 +35,8 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
     $cloud->plans('ovh');
     $cloud->pricing();
     $cloud->limits();
+    $cloud->floatingIps(2, 8);
+    $cloud->floatingIp(42);
     $cloud->servers();
     $cloud->server(42);
     $cloud->networking(42);
@@ -49,6 +51,8 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
         '/plans?datacenter=ovh',
         '/pricing',
         '/limits',
+        '/floating-ips?page=2&per_page=8',
+        '/floating-ips/42',
         '/servers?page=1&per_page=25',
         '/servers/42',
         '/servers/42/networking',
@@ -66,7 +70,7 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
         static fn (string $path): string => 'GET https://api.ariaservice.net/cloud/v1'.$path,
         $expectedPaths,
     ));
-    Http::assertSentCount(12);
+    Http::assertSentCount(14);
 });
 
 it('rejects untrusted IDs, pagination and datacenter codes before network access', function (): void {
@@ -74,6 +78,9 @@ it('rejects untrusted IDs, pagination and datacenter codes before network access
 
     $cloud = app(ArianetCloudReadClient::class);
     foreach ([
+        static fn () => $cloud->floatingIp(0),
+        static fn () => $cloud->floatingIps(0),
+        static fn () => $cloud->floatingIps(1, 101),
         static fn () => $cloud->server(0),
         static fn () => $cloud->networking(-1),
         static fn () => $cloud->costs(0),

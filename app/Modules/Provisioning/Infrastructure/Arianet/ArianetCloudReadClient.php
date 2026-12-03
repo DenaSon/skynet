@@ -94,6 +94,18 @@ final class ArianetCloudReadClient
     }
 
     /** @return array<string, mixed> */
+    public function floatingIps(int $page = 1, int $perPage = 25): array
+    {
+        return $this->read('/floating-ips', $this->pagination($page, $perPage));
+    }
+
+    /** @return array<string, mixed> */
+    public function floatingIp(int $id): array
+    {
+        return $this->read('/floating-ips/'.$this->positiveId($id));
+    }
+
+    /** @return array<string, mixed> */
     public function servers(int $page = 1, int $perPage = 25): array
     {
         return $this->read('/servers', $this->pagination($page, $perPage));
