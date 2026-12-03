@@ -21,6 +21,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -1464,13 +1465,13 @@ it('saves applies updates and deletes customer presets through real Livewire req
 it('logs optional dashboard database failures with safe diagnostics only', function (): void {
     $root = crm01bUser('super-admin');
     $thrown = false;
-    DB::connection()->beforeExecuting(static function (string $query, array $bindings, \Illuminate\Database\Connection $connection) use (&$thrown): void {
+    DB::connection()->beforeExecuting(static function (string $query, array $bindings, Connection $connection) use (&$thrown): void {
         if ($thrown || ! str_contains($query, 'billing_verified_receipts')) {
             return;
         }
 
         $thrown = true;
-        $previous = new \PDOException('sensitive database detail');
+        $previous = new PDOException('sensitive database detail');
         $previous->errorInfo = ['HY000', 1, 'sensitive database detail'];
 
         throw new QueryException($connection->getName(), $query, $bindings, $previous);
