@@ -2020,8 +2020,14 @@ it('counts and opens sales opportunities with the same customer criteria and one
     $root = crm01bUser('super-admin');
     $renewal = crm01bUser('member');
     $expired = crm01bUser('member');
-    $trial = crm01bUser('member');
-    $unknown = crm01bUser('member');
+    $trial = crm01bUser('member', ['created_at' => now()->subDays(10)]);
+    $activeTrial = crm01bUser('member', ['created_at' => now()->subDays(10)]);
+    $unknown = crm01bUser('member', ['created_at' => Carbon::parse('2026-11-20 23:59:59', 'Asia/Tehran')->utc()]);
+    $pending = crm01bUser('member', ['created_at' => now()->subDays(10)]);
+    $new = crm01bUser('member', ['created_at' => Carbon::parse('2026-11-21 00:00:00', 'Asia/Tehran')->utc()]);
+    $unverified = crm01bUser('member');
+    crm01bOrder($pending, 'direct', 100_000, 'pending_payment', false);
+    crm01bOrder($unverified, 'direct', 100_000);
     $unlimited = crm01bUser('member');
     $inactiveAccount = crm01bUser('member', ['is_active' => false]);
     $reseller = crm01bUser('reseller');
@@ -2033,16 +2039,19 @@ it('counts and opens sales opportunities with the same customer criteria and one
         crmProviderFixture(104, crm01bOrder($unlimited, 'direct', 100_000), 'ACTIVE', now()->addDays(10)->utc()->toIso8601String(), limit: 0),
         crmProviderFixture(105, crm01bOrder($inactiveAccount, 'direct', 100_000), 'ACTIVE', now()->addDay()->utc()->toIso8601String()),
         crmProviderFixture(106, crm01bOrder($reseller, 'reseller', 100_000), 'ACTIVE', now()->addDay()->utc()->toIso8601String()),
+        crmProviderFixture(107, crm01bOrder($renewal, 'direct', 100_000), 'EXPIRED', now()->subDay()->utc()->toIso8601String()),
     ];
     Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => $remote, 'total' => count($remote)]])]);
-    foreach ([$trial, $renewal] as $user) {
+    foreach ([$trial, $renewal, $activeTrial, $inactiveAccount, $reseller] as $user) {
         DB::table('trial_claims')->insert([
             'user_id' => $user->id,
             'telegram_user_id' => 997200 + $user->id,
             'phone_fingerprint' => hash('sha256', 'crm-opportunity-'.$user->id),
-            'state' => 'active',
-            'activated_at' => now(),
-            'created_at' => now(),
+            'state' => $user->id === $activeTrial->id ? 'active' : 'ended',
+            'activated_at' => now()->subHours(3),
+            'ended_at' => $user->id === $activeTrial->id ? null : now()->subHour(),
+            'end_reason' => $user->id === $activeTrial->id ? null : 'time',
+            'created_at' => now()->subHours(3),
             'updated_at' => now(),
         ]);
     }
@@ -2071,12 +2080,14 @@ it('counts and opens sales opportunities with the same customer criteria and one
             'low_volume' => 1,
             'trial_conversion' => 1,
             'expired' => 1,
+            'pending_purchase' => 1,
+            'new_customer' => 1,
             'inactive' => 1,
             'unused_wallet' => 1,
         ])
         ->and($data['providerObservedAt'])->toBe(now()->timestamp);
 
-    foreach (['renewal' => $renewal, 'low_volume' => $renewal, 'trial_conversion' => $trial, 'expired' => $expired, 'inactive' => $trial, 'unused_wallet' => $trial] as $key => $expected) {
+    foreach (['renewal' => $renewal, 'low_volume' => $renewal, 'trial_conversion' => $trial, 'expired' => $expired, 'pending_purchase' => $pending, 'new_customer' => $new, 'inactive' => $trial, 'unused_wallet' => $trial] as $key => $expected) {
         $criteria = $reader->opportunityCriteria($root->id, $key);
         $filters = crm01bFilters([...$criteria, 'status' => 'active', 'advancedMode' => 'and']);
         $selected = $reader->handle($root->id, 'customers', $filters, showOpportunities: true);
@@ -2107,6 +2118,8 @@ it('keeps local opportunities and directory available when provider inventory is
             'low_volume' => null,
             'trial_conversion' => 0,
             'expired' => null,
+            'pending_purchase' => 0,
+            'new_customer' => 1,
             'inactive' => 0,
             'unused_wallet' => 0,
         ]);
@@ -2122,9 +2135,11 @@ it('opens sales opportunity cards and applies their filters through Livewire wit
         'user_id' => $member->id,
         'telegram_user_id' => 997122,
         'phone_fingerprint' => hash('sha256', 'crm-opportunity-livewire'),
-        'state' => 'active',
-        'activated_at' => now(),
-        'created_at' => now(),
+        'state' => 'ended',
+        'activated_at' => now()->subHours(3),
+        'ended_at' => now()->subHour(),
+        'end_reason' => 'time',
+        'created_at' => now()->subHours(3),
         'updated_at' => now(),
     ]);
     Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => [], 'total' => 0]])]);
@@ -2143,7 +2158,7 @@ it('opens sales opportunity cards and applies their filters through Livewire wit
         'updates' => ['opportunitiesOpen' => true],
         'calls' => [],
     ]]], ['X-Livewire' => 'true'])->assertOk();
-    expect($response->json('components.0.effects.html'))->toContain('فرصت تمدید', 'اعتبار استفاده‌نشده');
+    expect($response->json('components.0.effects.html'))->toContain('فرصت تمدید', 'اعتبار استفاده‌نشده', 'خرید نیمه‌کاره', 'مشتریان جدید', 'تبدیل تست به خرید');
     $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
     expect($state['paginators'][0]['page'])->toBe(2)
         ->and($state['search'])->toBe('no matching name');
@@ -2160,6 +2175,17 @@ it('opens sales opportunity cards and applies their filters through Livewire wit
         ->and($state['search'])->toBe('')
         ->and($state['paginators'][0]['page'])->toBe(1)
         ->and($state['opportunitiesOpen'])->toBeTrue();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => [],
+        'calls' => [['path' => '', 'method' => 'applyOpportunity', 'params' => ['new_customer']]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('تعداد نتایج: ۱');
+    $state = json_decode($response->json('components.0.snapshot'), true, flags: JSON_THROW_ON_ERROR)['data'];
+    expect($state['registeredFrom'])->toBe('2026-11-21')
+        ->and($state['registeredUntil'])->toBe('2026-11-27')
+        ->and($state['purchase'])->toBe('no')
+        ->and($state['paginators'][0]['page'])->toBe(1);
     expect(DB::table('crm_saved_filters')->count())->toBe(0);
     Http::assertSentCount(1);
 });
