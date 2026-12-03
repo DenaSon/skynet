@@ -57,6 +57,7 @@
                 'performance_tier' => 'سطح عملکرد',
                 'performance_state' => 'وضعیت ارزیابی عملکرد',
                 'growth_percent' => 'رشد خرید نمایندگی (درصد، ۳۰ روز کامل)',
+                'performance_purchases' => 'تعداد خرید معتبر نمایندگی (۳۰ روز کامل گذشته)',
             ];
         }
         $money = static fn ($rials) => \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
@@ -70,8 +71,10 @@
         <main class="min-w-0 space-y-5">
             <x-header :title="$titles[$section]" subtitle="پنل مدیریت مشتریان" separator />
 
-            @if ($section === 'customers')
+            @if (in_array($section, ['customers', 'resellers'], true))
                 @include('crm.sales-opportunities')
+            @endif
+            @if ($section === 'customers')
                 @include('crm.customer-segments')
             @endif
 
