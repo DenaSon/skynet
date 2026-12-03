@@ -12,6 +12,7 @@ use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Billing\Application\ReadWalletDailyAverage;
 use App\Modules\Identity\Application\ExportCrmDirectory;
 use App\Modules\Identity\Application\ManageCrmSavedFilters;
+use App\Modules\Identity\Application\PreviewCrmCampaignAudience;
 use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Identity\Application\ReadCrmDirectory;
 use App\Modules\Identity\Application\ReadCrmInteractions;
@@ -2939,5 +2940,62 @@ it('renders and applies the pending purchase criterion with the existing Mary fi
         'calls' => [],
     ]]], ['X-Livewire' => 'true'])->assertOk();
     expect($response->json('components.0.effects.html'))->toContain('دارای سفارش در انتظار پرداخت', 'تعداد نتایج: ۱');
+    Http::assertNothingSent();
+});
+
+it('previews the complete filtered campaign audience and simulates without sending', function (): void {
+    $root = crm01bUser('super-admin');
+    $included = crm01bUser('member', ['name' => 'C01 example reachable']);
+    $stale = crm01bUser('member', ['name' => 'C01 example stale']);
+    $blocked = crm01bUser('member', ['name' => 'C01 example blocked']);
+    $inactive = crm01bUser('member', ['name' => 'C01 example inactive', 'is_active' => false]);
+    crm01bUser('member', ['name' => 'Other customer']);
+    crm01bUser('reseller', ['name' => 'C01 example reseller']);
+
+    foreach ([[$included, 994601, 994601, 'reachable'], [$stale, 994602, 994603, 'reachable'], [$blocked, 994604, 994604, 'blocked'], [$inactive, 994605, 994605, 'reachable']] as [$user, $linked, $chat, $status]) {
+        TelegramAccount::query()->create(['user_id' => $user->id, 'telegram_user_id' => $linked]);
+        DB::table('telegram_bot_contacts')->insert([
+            'user_id' => $user->id,
+            'bot_key' => 'sales',
+            'chat_id' => $chat,
+            'delivery_status' => $status,
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    $reader = app(PreviewCrmCampaignAudience::class);
+    $criteria = crm01bFilters(['search' => 'C01 example', 'page' => 999]);
+    $counts = $reader->handle($root->id, $criteria);
+    expect($counts['total'])->toBe(4)
+        ->and($counts['eligible'])->toBe(1)
+        ->and($counts['inactive'])->toBe(1)
+        ->and($counts['unreachable'])->toBe(2);
+    expect(fn () => $reader->handle($included->id, $criteria))->toThrow(AuthorizationException::class);
+
+    $before = DB::table('telegram_notification_deliveries')->count();
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->assertSee('پیش‌نمایش کمپین')->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $post = fn (string $snapshot, string $method, array $updates = []) => $this->postJson($url, ['components' => [[
+        'snapshot' => $snapshot,
+        'updates' => (object) $updates,
+        'calls' => [['path' => '', 'method' => $method, 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+
+    $preview = $post(htmlspecialchars_decode($matches[1], ENT_QUOTES), 'previewCampaign', [
+        'campaignPreviewOpen' => true,
+        'campaignText' => '<b>متن آزمایشی</b>',
+        'search' => 'C01 example',
+    ]);
+    expect($preview->json('components.0.effects.html'))->toContain('تماس معتبر بات فروش: ۱', '&lt;b&gt;متن آزمایشی&lt;/b&gt;')
+        ->not->toContain('<b>متن آزمایشی</b>', '994601');
+
+    $simulated = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.');
+    DB::table('telegram_bot_contacts')->where('user_id', $included->id)->update(['delivery_status' => 'blocked']);
+    $changed = $post($simulated->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($changed->json('components.0.effects.html'))->toContain('متن یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+    expect(DB::table('telegram_notification_deliveries')->count())->toBe($before);
     Http::assertNothingSent();
 });
