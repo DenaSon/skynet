@@ -25,7 +25,7 @@ function ip03Bot(int $telegramId, bool $private = true): Nutgram
 }
 
 it('routes private root registry navigation and direct search without provider calls', function (): void {
-    config()->set('super_admin.telegram_ids', ['996802']);
+    config()->set('super_admin.telegram_ids', ['996802', '996899']);
     $root = User::factory()->create();
     $root->syncRoles(['super-admin']);
     TelegramAccount::query()->create(['user_id' => $root->id, 'telegram_user_id' => 996802]);

@@ -161,6 +161,12 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:menu:admin:servers';
     $expected['ADMIN'][] = 'callback:servers:simple';
     $expected['ADMIN'][] = 'callback:servers:refresh';
+    // IP-03: private Admin registry reads; never exposed in Sales or shared routes.
+    $expected['ADMIN'][] = 'command:ipbank';
+    $expected['ADMIN'][] = 'command:iplookup {address}';
+    $expected['ADMIN'][] = 'callback:ipbank:list:{cursor}';
+    $expected['ADMIN'][] = 'callback:ipbank:search';
+    $expected['ADMIN'][] = 'callback:ipbank:view:{id}:{cursor}';
     // RW-04A adds three root-only read-only routes; immutable MB-01 baseline retained.
     $expected['ADMIN'][] = 'command:panelusers';
     $expected['ADMIN'][] = 'callback:menu:admin:panelusers';

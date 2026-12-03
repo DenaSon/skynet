@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Http;
 uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
-    config()->set('super_admin.telegram_ids', ['996801']);
+    config()->set('super_admin.telegram_ids', ['996801', '996899']);
     Http::preventStrayRequests();
 });
 
@@ -87,6 +87,7 @@ it('does not allow non-root or revoked root to read inventory or assignment hist
 
     expect(fn () => $read->page($member->id))->toThrow(AuthorizationException::class)
         ->and(fn () => $read->search($member->id, '192.0.2.1'))->toThrow(AuthorizationException::class);
+    expect($read->detail($root->id, $id))->not->toBeNull();
     $root->syncRoles(['member']);
     expect(fn () => $read->detail($root->id, $id))->toThrow(AuthorizationException::class);
 });
