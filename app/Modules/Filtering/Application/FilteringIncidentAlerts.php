@@ -39,7 +39,7 @@ final readonly class FilteringIncidentAlerts
 
         $incident = DB::table('filtering_incidents')->where('id', $incidentId)
             ->lockForUpdate()->first();
-        if ($incident === null) {
+        if ($incident === null || FilteringFoundation::isAdministrativeClosure($incident->affected_modules)) {
             return;
         }
 
