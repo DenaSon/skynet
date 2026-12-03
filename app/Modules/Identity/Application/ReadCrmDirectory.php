@@ -32,8 +32,10 @@ final readonly class ReadCrmDirectory
     private const array OPPORTUNITIES = [
         'renewal' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_days_left', 'operator' => 'lte', 'value' => '3']]],
         'low_volume' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_remaining_mb', 'operator' => 'lt', 'value' => '1024']]],
-        'trial_conversion' => ['period' => 'all', 'purchase' => 'no', 'advancedConditions' => [['field' => 'trial', 'operator' => 'eq', 'value' => '1']]],
-        'expired' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']]],
+        'trial_conversion' => ['period' => 'all', 'purchase' => 'no', 'advancedConditions' => [['field' => 'trial_state', 'operator' => 'eq', 'value' => 'ended']]],
+        'expired' => ['period' => 'all', 'purchase' => 'yes', 'advancedConditions' => [['field' => 'rw_has_active', 'operator' => 'eq', 'value' => '0']]],
+        'pending_purchase' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'pending_order', 'operator' => 'eq', 'value' => '1']]],
+        'new_customer' => ['period' => 'all', 'purchase' => 'no', 'advancedConditions' => []],
         'inactive' => ['period' => 'all', 'purchase' => 'all', 'advancedConditions' => [['field' => 'last_seen_days', 'operator' => 'gte', 'value' => '30']]],
         'unused_wallet' => ['period' => '30', 'purchase' => 'all', 'advancedConditions' => [
             ['field' => 'wallet', 'operator' => 'gt', 'value' => '0'],
@@ -68,12 +70,25 @@ final readonly class ReadCrmDirectory
         return $this->read($actorId, $section, $filters, 50, $showOpportunities);
     }
 
-    /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>} */
+    /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>,registeredFrom?:string,registeredUntil?:string} */
     public function opportunityCriteria(int $actorId, string $key): array
     {
         $this->access->handle($actorId);
 
-        return self::OPPORTUNITIES[$key] ?? throw ValidationException::withMessages(['opportunity' => 'فرصت انتخاب‌شده معتبر نیست.']);
+        return self::opportunityCriteriaForDay($key, Carbon::now('Asia/Tehran')->startOfDay());
+    }
+
+    /** @return array{period:string,purchase:string,advancedConditions:list<array{field:string,operator:string,value:string}>,registeredFrom?:string,registeredUntil?:string} */
+    private static function opportunityCriteriaForDay(string $key, Carbon $today): array
+    {
+        $criteria = self::OPPORTUNITIES[$key] ?? throw ValidationException::withMessages(['opportunity' => 'فرصت انتخاب‌شده معتبر نیست.']);
+
+        if ($key === 'new_customer') {
+            $criteria['registeredFrom'] = $today->copy()->subDays(6)->toDateString();
+            $criteria['registeredUntil'] = $today->toDateString();
+        }
+
+        return $criteria;
     }
 
     /**
@@ -520,7 +535,8 @@ final readonly class ReadCrmDirectory
         $today = Carbon::now('Asia/Tehran')->startOfDay();
         $until = $today->copy()->addDay()->utc();
         $counts = [];
-        foreach (self::OPPORTUNITIES as $key => $criteria) {
+        foreach (array_keys(self::OPPORTUNITIES) as $key) {
+            $criteria = self::opportunityCriteriaForDay($key, $today);
             $matches = [];
             if (isset($cardIndexes[$key])) {
                 if (! $providerAvailable) {
