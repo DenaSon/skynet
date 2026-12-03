@@ -27,6 +27,9 @@ final class Profile extends Component
     #[Locked]
     public bool $reseller = false;
 
+    #[Locked]
+    public string $returnToken = '';
+
     public string $tab = 'overview';
 
     public string $period = 'all';
@@ -52,6 +55,13 @@ final class Profile extends Component
     {
         $this->subjectId = $id;
         $this->reseller = request()->routeIs('crm.resellers.show');
+        $token = request()->query('return');
+        $section = $this->reseller ? 'resellers' : 'customers';
+        $saved = session()->get('crm.directory_return.'.$section);
+        if (is_string($token) && is_array($saved) && ($saved['actorId'] ?? null) === (int) Auth::guard('web')->id()
+            && is_string($saved['token'] ?? null) && hash_equals($saved['token'], $token)) {
+            $this->returnToken = $token;
+        }
     }
 
     public function hydrate(AssertCatalogManagementAccess $access): void
