@@ -974,3 +974,19 @@ it('yields only at a safe checkpoint when the execution budget is spent', functi
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
 });
+
+it('snapshots prior Node use before automatic coordination without counting the new allocation itself', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+    $registry = app(NetworkIpRegistry::class);
+    $registry->release($registry->assign(ARI8_NEW, 'node_management', 'old-node'));
+    $prior = $registry->nodeHistory(ARI8_NEW);
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+
+    expect($coordination->status($actor, ARI8_SERVER)['priorIpHistory'])->toBe($prior)
+        ->and($registry->nodeHistory(ARI8_NEW)['count'])->toBe(2)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});

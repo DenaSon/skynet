@@ -297,3 +297,16 @@ it('records a verified address edit and releases only after confirmed deletion',
         ->and(DB::table('network_ips')->count())->toBe(2)
         ->and(node02Mutations())->toBe(2);
 });
+
+it('does not release a Node assignment merely because deletion was acknowledged', function (): void {
+    $root = node02Root();
+    config()->set('services.remnawave.writes_enabled', true);
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NODE02_UUID, '8.8.8.8');
+    node02Fake(disabled: true);
+
+    app(ManageAdminNodeOperations::class)->perform($root->id, 'delete', node02Snapshot(disabled: true));
+
+    expect($registry->nodeHistory('8.8.8.8')['releasedAt'])->toBeNull()
+        ->and(node02Mutations())->toBe(1);
+});

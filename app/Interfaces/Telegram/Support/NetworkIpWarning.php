@@ -41,9 +41,13 @@ final class NetworkIpWarning
         };
 
         // This is plain text suitable for both existing HTML and Rich screens.
-        // Do not interpolate a resource name or other untrusted provider text.
+        // Only display a bounded safe resource identifier, not provider text.
+        $resource = preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/', $history['resource']) === 1
+            ? $history['resource'] : 'نامشخص';
+
         return '⚠️ این آی‌پی قبلاً در بانک آی‌پی ثبت شده است. '
-            .'دفعات تخصیص: '.$history['count'].' | آخرین تخصیص: '.$history['assignedAt'].' UTC'
+            .'دفعات تخصیص: '.$history['count'].' | آخرین نود: '.$resource
+            .' | آخرین تخصیص: '.$history['assignedAt'].' UTC'
             .' | آزادسازی آخرین تخصیص: '.($history['releasedAt'] === null ? 'ثبت نشده' : $history['releasedAt'].' UTC')
             .' | آخرین آزمون: '.$health
             .($history['checkedAt'] === null ? '' : ' ('.$history['checkedAt'].' UTC)')

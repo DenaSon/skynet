@@ -156,3 +156,23 @@ it('logs a failed capture without propagating it into the existing operation', f
     ]);
     expect(DB::table('network_ips')->count())->toBe(0);
 });
+
+it('warns only about real Node history and includes previous allocation and release times', function (): void {
+    $registry = app(NetworkIpRegistry::class);
+    $this->travelTo(now()->startOfSecond());
+    $address = '192.0.2.24';
+    $registry->assign($address, 'server_primary', 'cloud-a');
+    expect(NetworkIpWarning::forAddress($address))->toBe('');
+
+    $assignment = $registry->assign($address, 'node_management', 'node-a');
+    $assignedAt = now()->format('Y-m-d H:i:s');
+    $this->travel(2)->minutes();
+    $registry->release($assignment);
+    $releasedAt = now()->format('Y-m-d H:i:s');
+    $registry->recordRegionalObservation($address, 'likely', now());
+
+    expect(NetworkIpWarning::forAddress($address))->toContain(
+        'دفعات تخصیص: 1', 'آخرین نود: node-a', $assignedAt, $releasedAt, 'اختلال گسترده در آزمون',
+    )->not->toContain('cloud-a');
+    expect(DB::table('network_ip_assignments')->count())->toBe(2);
+});
