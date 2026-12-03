@@ -59,6 +59,7 @@ final readonly class ReadCrmDirectory
         private ReadAdminBusinessReport $business,
         private ReadAdminCashReceipts $cashReceipts,
         private ReadAdminWalletSummary $wallets,
+        private ReadCrmTrialEvidence $trials,
     ) {}
 
     /**
@@ -107,6 +108,64 @@ final readonly class ReadCrmDirectory
         }
 
         return $rows;
+    }
+
+    /**
+     * @param  list<int>  $userIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function customerExportEvidence(int $actorId, array $userIds): array
+    {
+        $this->access->handle($actorId);
+        $userIds = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $id): bool => $id > 0)));
+        if ($userIds === []) {
+            return [];
+        }
+        $userIds = $this->accounts(false)->whereIn('users.id', $userIds)->pluck('users.id')
+            ->map(static fn (mixed $id): int => (int) $id)->all();
+        if ($userIds === []) {
+            return [];
+        }
+
+        $trials = $this->trials->forUsers($actorId, $userIds);
+        $contacts = DB::table('telegram_bot_contacts')->where('bot_key', 'sales')->whereIn('user_id', $userIds)
+            ->get(['user_id', 'last_seen_at'])->keyBy('user_id');
+        $currentStatuses = ReadCrmInteractions::currentContactQuery()
+            ->whereIn('telegram_bot_contacts.user_id', $userIds)
+            ->pluck('telegram_bot_contacts.delivery_status', 'telegram_bot_contacts.user_id');
+
+        $interactionKnown = ReadCrmInteractions::hasRecordedEvidence();
+        $interactionFirstObserved = null;
+        $interactions = collect();
+        if ($interactionKnown) {
+            $interactionFirstObserved = DB::table('sales_bot_interactions')->min('recorded_at');
+            $interactions = DB::table('sales_bot_interactions')->whereIn('user_id', $userIds)
+                ->selectRaw('user_id, COUNT(*) as recorded_count, MIN(recorded_at) as first_recorded_at, MAX(recorded_at) as last_recorded_at')
+                ->groupBy('user_id')->get()->keyBy('user_id');
+        }
+
+        $result = [];
+        foreach ($userIds as $userId) {
+            $trial = $trials[$userId];
+            $contact = $contacts->get($userId);
+            $status = $currentStatuses->get($userId);
+            $interaction = $interactions->get($userId);
+
+            $result[$userId] = [
+                'trial_state' => $trial['state'],
+                'trial_activated_at_utc' => $trial['activatedAt'],
+                'trial_ended_at_utc' => $trial['endedAt'],
+                'trial_end_reason' => $trial['endReason'],
+                'sales_bot_status' => in_array($status, ['reachable', 'blocked'], true) ? (string) $status : 'unknown',
+                'sales_bot_last_seen_at_utc' => isset($contact->last_seen_at) ? (string) $contact->last_seen_at : null,
+                'interaction_count' => $interactionKnown ? (int) ($interaction->recorded_count ?? 0) : null,
+                'interaction_first_recorded_at_utc' => isset($interaction->first_recorded_at) ? (string) $interaction->first_recorded_at : null,
+                'interaction_last_recorded_at_utc' => isset($interaction->last_recorded_at) ? (string) $interaction->last_recorded_at : null,
+                'interaction_evidence_since_utc' => $interactionKnown && $interactionFirstObserved !== null ? (string) $interactionFirstObserved : null,
+            ];
+        }
+
+        return $result;
     }
 
     /**
@@ -287,8 +346,13 @@ final readonly class ReadCrmDirectory
         $this->access->handle($actorId);
         try {
             return app(ReadCrmResellerPerformance::class)->handle($actorId, $includePreviousRank);
-        } catch (AuthorizationException|QueryException) {
-            Log::warning('CRM reseller performance unavailable');
+        } catch (AuthorizationException) {
+            return null;
+        } catch (QueryException $exception) {
+            Log::warning('CRM reseller performance unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
 
             return null;
         }
@@ -342,13 +406,23 @@ final readonly class ReadCrmDirectory
         $wallets = null;
         try {
             $cash = $this->cashReceipts->incomingTotalsBetween($actorId, $from, $until);
-        } catch (AuthorizationException|QueryException) {
-            // Unknown is not a recorded zero.
+        } catch (AuthorizationException) {
+            // A denied financial read remains unknown, not zero.
+        } catch (QueryException $exception) {
+            Log::warning('CRM dashboard cash source unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
         }
         try {
             $wallets = $this->wallets->handle($actorId);
-        } catch (AuthorizationException|QueryException) {
-            // Preserve the rest of the dashboard if this financial read fails.
+        } catch (AuthorizationException) {
+            // Preserve the rest of the dashboard when financial access is denied.
+        } catch (QueryException $exception) {
+            Log::warning('CRM dashboard wallet summary unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
         }
 
         return [

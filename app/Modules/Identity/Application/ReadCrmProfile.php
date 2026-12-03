@@ -12,6 +12,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -106,7 +107,11 @@ final readonly class ReadCrmProfile
                         $data['walletState'] = $data['wallet'] === null ? 'missing' : 'available';
                     } catch (AuthorizationException) {
                         // Independent financial read permission.
-                    } catch (QueryException) {
+                    } catch (QueryException $exception) {
+                        Log::warning('CRM profile wallet balance unavailable', [
+                            'exception_class' => $exception::class,
+                            'sql_state' => $exception->errorInfo[0] ?? null,
+                        ]);
                         $data['walletState'] = 'unavailable';
                     }
                     break;

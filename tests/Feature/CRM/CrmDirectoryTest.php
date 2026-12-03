@@ -21,11 +21,14 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Livewire\Mechanisms\HandleRequests\HandleRequests;
 use Spatie\Permission\Models\Role;
@@ -1459,6 +1462,34 @@ it('saves applies updates and deletes customer presets through real Livewire req
     Http::assertNothingSent();
 });
 
+it('logs optional dashboard database failures with safe diagnostics only', function (): void {
+    $root = crm01bUser('super-admin');
+    $thrown = false;
+    DB::connection()->beforeExecuting(static function (string $query, array $bindings, Connection $connection) use (&$thrown): void {
+        if ($thrown || ! str_contains($query, 'billing_verified_receipts')) {
+            return;
+        }
+
+        $thrown = true;
+        $previous = new PDOException('sensitive database detail');
+        $previous->errorInfo = ['HY000', 1, 'sensitive database detail'];
+
+        throw new QueryException($connection->getName(), $query, $bindings, $previous);
+    });
+    Log::spy();
+
+    $data = app(ReadCrmDirectory::class)->handle($root->id, 'dashboard', crm01bFilters());
+
+    expect($data['cash'])->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->withArgs(static function (string $message, array $context): bool {
+        return $message === 'CRM dashboard cash source unavailable'
+            && ($context['exception_class'] ?? null) === QueryException::class
+            && ($context['sql_state'] ?? null) === 'HY000'
+            && array_keys($context) === ['exception_class', 'sql_state'];
+    });
+    Http::assertNothingSent();
+});
+
 it('exports all matching customer rows with canonical values and safe encodings regardless of current page', function (): void {
     $root = crm01bUser('super-admin');
     $buyer = crm01bUser('member', ['name' => '=1+1']);
@@ -1493,6 +1524,91 @@ it('exports all matching customer rows with canonical values and safe encodings 
     expect(fn () => $export->handle($root->id, 'dashboard', $filters, 'csv'))->toThrow(ValidationException::class);
     expect(fn () => $export->handle($root->id, 'customers', $filters, 'exe'))->toThrow(ValidationException::class);
     expect(fn () => $export->handle($root->id, 'customers', [...$filters, 'segment' => 'unknown'], 'json'))->toThrow(ValidationException::class);
+    Http::assertNothingSent();
+});
+
+it('exports bounded trial and Sales Bot evidence without exposing private identifiers or payloads', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    $noEvidence = crm01bUser('member');
+    $otherEvidence = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+
+    $telegramId = 998901;
+    TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => $telegramId]);
+    DB::table('telegram_bot_contacts')->insert([
+        'user_id' => $buyer->id,
+        'bot_key' => 'sales',
+        'chat_id' => $telegramId,
+        'delivery_status' => 'reachable',
+        'last_seen_at' => now()->subHours(2),
+        'created_at' => now()->subDays(3),
+        'updated_at' => now(),
+    ]);
+    DB::table('trial_claims')->insert([
+        'user_id' => $buyer->id,
+        'telegram_user_id' => $telegramId,
+        'phone_fingerprint' => hash('sha256', 'crm-f09-trial-evidence'),
+        'state' => 'ended',
+        'activated_at' => now()->subDays(2),
+        'ended_at' => now()->subDay(),
+        'end_reason' => 'traffic',
+        'created_at' => now()->subDays(2),
+        'updated_at' => now(),
+    ]);
+
+    expect(app(ReadCrmDirectory::class)->customerExportEvidence($root->id, [$reseller->id]))->toBe([]);
+
+    $exporter = app(ExportCrmDirectory::class);
+    $filters = crm01bFilters();
+    $beforeEvidence = json_decode($exporter->handle($root->id, 'customers', $filters, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    $beforeRows = collect($beforeEvidence['rows'])->keyBy('id');
+    expect($beforeRows[$buyer->id]['interaction_count'])->toBeNull()
+        ->and($beforeRows[$buyer->id]['interaction_evidence_since_utc'])->toBeNull();
+
+    foreach ([[$otherEvidence, 9920000, 3], [$buyer, 9920001, 2], [$buyer, 9920002, 1]] as [$user, $updateId, $days]) {
+        DB::table('sales_bot_interactions')->insert([
+            'user_id' => $user->id,
+            'update_id' => $updateId,
+            'kind' => 'callback',
+            'recorded_at' => now()->subDays($days),
+        ]);
+    }
+
+    $json = $exporter->handle($root->id, 'customers', $filters, 'json')['content'];
+    $payload = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    $rows = collect($payload['rows'])->keyBy('id');
+
+    expect($rows[$buyer->id])->toMatchArray([
+        'trial_state' => 'ended',
+        'trial_end_reason' => 'traffic',
+        'sales_bot_status' => 'reachable',
+        'interaction_count' => 2,
+    ])
+        ->and($rows[$buyer->id]['trial_activated_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['trial_ended_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['sales_bot_last_seen_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_last_recorded_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->not->toBe($rows[$buyer->id]['interaction_last_recorded_at_utc'])
+        ->and($rows[$buyer->id]['interaction_evidence_since_utc'])->toBe($rows[$otherEvidence->id]['interaction_first_recorded_at_utc'])
+        ->and($rows[$noEvidence->id])->toMatchArray([
+            'trial_state' => 'none',
+            'trial_end_reason' => null,
+            'sales_bot_status' => 'unknown',
+            'interaction_count' => 0,
+        ])
+        ->and($rows[$noEvidence->id]['interaction_first_recorded_at_utc'])->toBeNull()
+        ->and($rows[$noEvidence->id]['interaction_evidence_since_utc'])->toBe($rows[$buyer->id]['interaction_evidence_since_utc'])
+        ->and(array_keys($rows[$buyer->id]))->toContain('trial_activated_at_utc', 'sales_bot_status', 'interaction_count')
+        ->and($json)->not->toContain((string) $telegramId, '9920000', '9920001', '9920002', 'chat_id', 'update_id', 'phone_fingerprint');
+
+    $csv = $exporter->handle($root->id, 'customers', $filters, 'csv')['content'];
+    expect($csv)->toContain('trial_state', 'sales_bot_status', 'interaction_count')
+        ->not->toContain((string) $telegramId, '9920000', '9920001', '9920002');
+    $markdown = $exporter->handle($root->id, 'customers', $filters, 'md')['content'];
+    expect($markdown)->toContain('trial_state', 'sales_bot_status', 'interaction_count')
+        ->not->toContain((string) $telegramId, '9920000', '9920001', '9920002');
     Http::assertNothingSent();
 });
 

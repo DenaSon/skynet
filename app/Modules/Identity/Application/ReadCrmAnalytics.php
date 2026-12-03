@@ -74,8 +74,13 @@ final readonly class ReadCrmAnalytics
             $cashRows = null;
             try {
                 $cashRows = DB::query()->fromSub($this->cash->incomingRowsBetween($actorId, $from, $until), 'cash');
-            } catch (AuthorizationException|QueryException) {
-                Log::warning('CRM analytics cash source unavailable');
+            } catch (AuthorizationException) {
+                // A denied financial read remains unknown, not zero.
+            } catch (QueryException $exception) {
+                Log::warning('CRM analytics cash source unavailable', [
+                    'exception_class' => $exception::class,
+                    'sql_state' => $exception->errorInfo[0] ?? null,
+                ]);
             }
 
             // The all-time chart begins at the first recorded event, not at an
@@ -85,9 +90,12 @@ final readonly class ReadCrmAnalytics
                 if ($cashRows !== null) {
                     try {
                         $first[] = (clone $cashRows)->min('occurred_at');
-                    } catch (QueryException) {
+                    } catch (QueryException $exception) {
                         $cashRows = null;
-                        Log::warning('CRM analytics cash source unavailable');
+                        Log::warning('CRM analytics cash source unavailable', [
+                            'exception_class' => $exception::class,
+                            'sql_state' => $exception->errorInfo[0] ?? null,
+                        ]);
                     }
                 }
                 $first = array_values(array_filter($first, 'is_string'));
@@ -135,8 +143,13 @@ final readonly class ReadCrmAnalytics
                     if ($previousFrom !== null) {
                         $priorCash = $this->cash->incomingTotalsBetween($actorId, $previousFrom, $previousUntil)['cashInRials'];
                     }
-                } catch (AuthorizationException|QueryException) {
-                    Log::warning('CRM analytics cash totals unavailable');
+                } catch (AuthorizationException) {
+                    // A denied financial read remains unknown, not zero.
+                } catch (QueryException $exception) {
+                    Log::warning('CRM analytics cash totals unavailable', [
+                        'exception_class' => $exception::class,
+                        'sql_state' => $exception->errorInfo[0] ?? null,
+                    ]);
                 }
             }
 
