@@ -42,6 +42,8 @@ beforeEach(function (): void {
     config()->set('services.remnawave.token', 'fake');
     config()->set('cache.default', 'array');
     $GLOBALS['flt03_failed'] = [];
+    $GLOBALS['flt03_endpoint_ip'] = '8.8.8.8';
+    $GLOBALS['flt03_error_override'] = null;
     $GLOBALS['flt03_pending'] = [];
     $GLOBALS['flt03_delay_results'] = false;
     $GLOBALS['flt03_pending_until_poll'] = 0;
@@ -62,14 +64,14 @@ beforeEach(function (): void {
         $url = $request->url();
         if ($url === 'https://flt03.test/api/nodes') {
             return Http::response(['response' => [[
-                'uuid' => FLT03_NODE, 'address' => '8.8.8.8', 'port' => 2222,
+                'uuid' => FLT03_NODE, 'address' => $GLOBALS['flt03_endpoint_ip'], 'port' => 2222,
                 'isConnected' => true, 'isDisabled' => false,
                 'configProfile' => ['activeInbounds' => [['uuid' => FLT03_INBOUND, 'port' => 443]]],
             ]]]);
         }
         if ($url === 'https://flt03.test/api/hosts') {
             return Http::response(['response' => [[
-                'address' => '8.8.8.8', 'port' => 443, 'isDisabled' => false,
+                'address' => $GLOBALS['flt03_endpoint_ip'], 'port' => 443, 'isDisabled' => false,
                 'inbound' => ['configProfileInboundUuid' => FLT03_INBOUND],
             ]]]);
         }
@@ -107,10 +109,10 @@ beforeEach(function (): void {
                     || ($GLOBALS['flt03_delay_results'] && $poll === 1)
                     || (! $control && $poll <= $GLOBALS['flt03_pending_until_poll']))
                     ? null : ($failed
-                        ? ($GLOBALS['flt03_message_failure'] ? [['message' => 'Connection timed out']] : [['error' => 'Timeout']])
+                        ? ($GLOBALS['flt03_message_failure'] ? [['message' => 'Connection timed out']] : [['error' => $GLOBALS['flt03_error_override'] ?? 'Timeout']])
                         : ($GLOBALS['flt03_message_unknown'] ? [['message' => 'Still checking']]
                             : [['time' => 0.03, 'address' => $control ? '1.1.1.1'
-                                : ($GLOBALS['flt03_wrong_address'] ? '9.9.9.9' : '8.8.8.8')]]));
+                                : ($GLOBALS['flt03_wrong_address'] ? '9.9.9.9' : $GLOBALS['flt03_endpoint_ip'])]]));
             }
 
             return Http::response($result);
@@ -479,7 +481,7 @@ it('logs sanitized provider transport failures and never treats HTTP 503 as TCP 
 
     $row = DB::table('filtering_checks')->where('module', 'regional')->first();
     expect($row->outcome)->toBe('unknown')
-        ->and(json_decode($row->evidence ?? '{}', true))->toBe([]);
+        ->and(array_keys(json_decode($row->evidence ?? '{}', true)))->toBe(['endpoint_fingerprint']);
     Log::shouldHaveReceived('warning')->once()->withArgs(
         static fn (string $message, array $context): bool => $message === 'Filtering Check-Host request unavailable'
             && $context['phase'] === 'result' && $context['http_status'] === 503
@@ -560,6 +562,7 @@ it('fails closed for rate limits, insufficient coverage and invalid metadata', f
 });
 
 it('backs off all regional provider requests after a 429 response', function (): void {
+    Log::spy();
     $GLOBALS['flt03_rate_limit'] = true;
     expect(fn () => app(CheckHostRegionalProbe::class)->iranNodes())->toThrow(RuntimeException::class);
     Http::assertSentCount(1);
@@ -571,6 +574,10 @@ it('backs off all regional provider requests after a 429 response', function ():
     $this->travel(16)->minutes();
     expect(app(CheckHostRegionalProbe::class)->iranNodes())->toHaveCount(4);
     Http::assertSentCount(2);
+    Log::shouldHaveReceived('warning')->once()->withArgs(
+        static fn (string $message, array $context): bool => $message === 'Filtering Check-Host request unavailable'
+            && $context['reason'] === 'rate_limit' && $context['http_status'] === 429,
+    );
 });
 
 it('queues a guarded regional confirmation when a Node signal joins an existing composite incident', function (): void {
@@ -613,4 +620,62 @@ it('does not promote repeated POSSIBLE or failed external control to LIKELY', fu
     $GLOBALS['flt03_control_bad'] = true;
     flt03Scan(10);
     expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('suspicious');
+});
+
+it('treats ambiguous provider errors as unknown and preserves explicit TCP failures', function (): void {
+    $GLOBALS['flt03_failed'] = range(1, 8);
+    $GLOBALS['flt03_error_override'] = 'Internal service timeout';
+    flt03Scan();
+    flt03Scan(10);
+    expect(DB::table('filtering_checks')->where('module', 'regional')->where('outcome', 'unknown')->count())->toBe(2)
+        ->and(DB::table('filtering_incidents')->count())->toBe(0);
+
+    $GLOBALS['flt03_error_override'] = 'Connection timed out';
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('suspicious');
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('disrupted');
+});
+
+it('does not combine regional failure or recovery rounds across endpoint changes', function (): void {
+    flt03EnableGroupAlerts(false, true);
+    $GLOBALS['flt03_failed'] = range(1, 8);
+    flt03Scan();
+    $GLOBALS['flt03_endpoint_ip'] = '9.9.9.9';
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('suspicious')
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'FilteringOpened')->count())->toBe(0);
+    Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), 'host=1.1.1.1%3A443'));
+
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('disrupted');
+    $GLOBALS['flt03_failed'] = [];
+    flt03Scan(10);
+    $GLOBALS['flt03_endpoint_ip'] = '8.8.4.4';
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['state'])->toBe('disrupted');
+    flt03Scan(10);
+    expect(app(FilteringFoundation::class)->read(FLT03_NODE)['incident_id'])->toBeNull();
+
+    $evidence = DB::table('filtering_checks')->where('module', 'regional')->orderBy('observed_at')->pluck('evidence');
+    $fingerprints = $evidence->map(static fn (string $value): string => json_decode($value, true, flags: JSON_THROW_ON_ERROR)['endpoint_fingerprint']);
+    expect($fingerprints->unique()->count())->toBe(3)
+        ->and($fingerprints[1])->toBe($fingerprints[2]);
+});
+
+it('skips an overlapping regional target without counting a second observation', function (): void {
+    $lock = Cache::lock('filtering:regional:target:'.FLT03_NODE, 90);
+    expect($lock->get())->toBeTrue();
+    try {
+        expect(app(ScanRegionalFiltering::class)->scan())->toBe(0)
+            ->and(app(ScanRegionalFiltering::class)->scan(FLT03_NODE))->toBe(0)
+            ->and(DB::table('filtering_checks')->count())->toBe(0);
+        Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), '/check-tcp?'));
+    } finally {
+        $lock->release();
+    }
+
+    expect(app(ScanRegionalFiltering::class)->scan())->toBe(1)
+        ->and(DB::table('filtering_checks')->count())->toBe(1);
+    expect(app(ScanRegionalFiltering::class)->scan(FLT03_NODE))->toBe(0);
 });
