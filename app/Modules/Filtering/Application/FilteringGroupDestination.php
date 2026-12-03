@@ -8,6 +8,11 @@ final class FilteringGroupDestination
 {
     public const EVENTS = ['FilteringOpened', 'FilteringEscalated', 'FilteringRecovered'];
 
+    public const RETRYABLE_FAILURES = [
+        'not_authorized', 'missing_credentials', 'source_unavailable',
+        'filtering_group_not_configured', 'filtering_group_rejected', 'filtering_rate_limited',
+    ];
+
     /** An event key is bound to the current group, not to the sponsor. */
     public static function incidentId(object $delivery): ?int
     {
