@@ -50,6 +50,23 @@ final readonly class ReadCrmLocalServices
             ->select('orders.id as order_id', 'orders.buyer_user_id', 'subscriptions.reference', 'subscriptions.remote_user_id', 'subscriptions.remote_username');
     }
 
+    /**
+     * Initial paid orders, including incomplete bindings. Renewals do not
+     * create another subscription and must not inflate counts or mark it unknown.
+     */
+    public function providerAccountBindings(int $actorId): Builder
+    {
+        $this->access->handle($actorId);
+
+        return DB::table('sales_orders as orders')
+            ->leftJoin('provisioning_order_links as links', 'links.sales_order_id', '=', 'orders.id')
+            ->leftJoin('provisioning_subscriptions as subscriptions', 'subscriptions.id', '=', 'links.provisioning_subscription_id')
+            ->whereIn('orders.status', ['paid', 'fulfilled'])
+            ->whereNotExists(static fn (Builder $renewal) => $renewal->selectRaw('1')
+                ->from('sales_renewal_orders')->whereColumn('sales_renewal_orders.sales_order_id', 'orders.id'))
+            ->select('orders.id as order_id', 'orders.buyer_user_id', 'subscriptions.reference', 'subscriptions.remote_user_id', 'subscriptions.remote_username', 'subscriptions.state');
+    }
+
     private function paidServices(): Builder
     {
         // Match the existing support profile's local ownership rule.

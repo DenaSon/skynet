@@ -11,7 +11,7 @@
         @foreach (array_slice($advancedConditions, 0, 5, true) as $index => $condition)
             @php
                 $field = data_get($condition, 'field');
-                $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
+                $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'pending_order', 'rw_has_active'], true);
                 $dateField = in_array($field, ['last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date'], true);
                 $categorical = in_array($field, ['rw_status', 'performance_tier', 'performance_state', 'trial_state', 'trial_end_reason', 'sales_bot_status'], true);
                 $minValue = match ($field) { 'wallet' => -1000000000000, 'growth_percent' => -100, default => 0 };
@@ -67,12 +67,21 @@
         @if (array_intersect(array_column($advancedConditions, 'field'), ['trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days', 'sales_bot_status', 'interaction_count']) !== [])
             <p class="text-xs text-base-content/70">وضعیت تست از سوابق داخلی است و مصرف واقعی یا اعتبار زنده را ثابت نمی‌کند. وضعیت بات فقط بر اساس آخرین شاهد حساب تلگرام متصل فعلی است و به معنای رضایت دریافت پیام نیست. تعداد تعاملات مستقل از بازه گزارش و فقط از آغاز ثبت رویدادهاست؛ نبود شواهد سراسری با صفر برابر نیست.</p>
         @endif
+        @if (in_array('pending_order', array_column($advancedConditions, 'field'), true))
+            <p class="text-xs text-base-content/70">سفارش در انتظار پرداخت مستقل از بازه گزارش است؛ وجود آن به معنی اقدام اخیر یا انصراف قطعی مشتری نیست.</p>
+        @endif
         @if ($section === 'resellers')
             <p class="text-xs text-base-content/70">رتبه فروش در کل جامعه نمایندگان پیش از اعمال فیلتر محاسبه می‌شود. سطح، رتبه عملکرد و رشد بر اساس ارزیابی فعلی ۳۰ روز کامل گذشته‌اند. رشد نامشخص با صفر برابر نیست. شماره‌های یکتا و رکوردهای نام بدون شماره جدا هستند؛ این اعداد شمار دقیق اشخاص نیستند. مبلغ خرید نماینده از دناگیت، نه فروش خرده‌فروشی او.</p>
         @endif
         <p class="text-xs text-base-content/70">مانده کیف پول، تست، تعامل و سوابق سرویس مستقل از بازه گزارش‌اند. تاریخ اولین و آخرین خرید و فاصله‌های زمانی مستقل از بازه گزارش‌اند. نبود شواهد تعامل، خرید یا رکورد کیف پول در مقایسه تاریخ، فاصله یا میانگین به معنی صفر نیست. بازه شامل هر دو حد است.</p>
-        @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_status', 'rw_days_left', 'rw_remaining_mb']) !== [])
-            <p class="text-xs text-base-content/70">اطلاعات اشتراک خریداری‌شده از سرویس‌دهنده، با اعتبار حداکثر دو دقیقه. هر شرط وجود حداقل یک سرویس منطبق را بررسی می‌کند؛ موارد نامشخص و تست رایگان در این فیلترها نیستند. روز باقی‌مانده رو به بالا گرد می‌شود؛ حجم نامحدود با صفر برابر نیست.</p>
+        @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_status', 'rw_days_left', 'rw_remaining_mb', 'rw_has_active', 'rw_active_count', 'rw_expired_count']) !== [])
+            <p class="text-xs text-base-content/70">اطلاعات اشتراک خریداری‌شده از سرویس‌دهنده، با اعتبار حداکثر دو دقیقه. تست رایگان در این فیلترها نیست؛ وضعیت فعال به معنی اتصال واقعی کاربر نیست.</p>
+            @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_status', 'rw_days_left', 'rw_remaining_mb']) !== [])
+                <p class="text-xs text-base-content/70">هر شرط وضعیت، روز یا حجم، وجود حداقل یک سرویس منطبق را بررسی می‌کند. روز باقی‌مانده رو به بالا گرد می‌شود؛ حجم نامحدود با صفر برابر نیست.</p>
+            @endif
+            @if (array_intersect(array_column($advancedConditions, 'field'), ['rw_has_active', 'rw_active_count', 'rw_expired_count']) !== [])
+                <p class="text-xs text-base-content/70">پاسخ منفی و تعداد دقیق فقط برای مشتریان دارای سوابق خرید اشتراک با وضعیت کاملاً تأییدشده است؛ اطلاعات ناقص یا مشتری فاقد سفارش خریداری‌شده، صفر محسوب نمی‌شود.</p>
+            @endif
             @if (isset($data['providerObservedAt']))
                 <p class="text-xs text-base-content/70">زمان مشاهده: {{ \App\Support\PersianCalendar::number(\Illuminate\Support\Carbon::createFromTimestamp($data['providerObservedAt'], 'Asia/Tehran')->format('H:i:s')) }}</p>
             @endif

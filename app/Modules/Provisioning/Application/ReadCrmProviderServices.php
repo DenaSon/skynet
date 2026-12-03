@@ -24,7 +24,11 @@ use Throwable;
  */
 final readonly class ReadCrmProviderServices
 {
-    public const array FIELDS = ['rw_status', 'rw_days_left', 'rw_remaining_mb'];
+    public const array SERVICE_FIELDS = ['rw_status', 'rw_days_left', 'rw_remaining_mb'];
+
+    public const array ACCOUNT_FIELDS = ['rw_has_active', 'rw_active_count', 'rw_expired_count'];
+
+    public const array FIELDS = [...self::SERVICE_FIELDS, ...self::ACCOUNT_FIELDS];
 
     private const int TTL = 120;
 
@@ -160,7 +164,8 @@ final readonly class ReadCrmProviderServices
     }
 
     /**
-     * Match each criterion against at least one verified service; conditions may match different services.
+     * Service criteria retain their existential semantics; account criteria use
+     * verified paid subscription evidence from the same snapshot.
      *
      * @param  Snapshot  $snapshot
      * @param  list<array{field:string,operator:string,value:mixed,valueTo?:mixed}>  $conditions
@@ -176,18 +181,72 @@ final readonly class ReadCrmProviderServices
             }
         }
 
-        foreach ($this->local->providerBindings($actorId, array_keys($snapshot['services']), $resellerOnly)->get() as $binding) {
-            $service = $snapshot['services'][(int) $binding->remote_user_id];
+        $accountIndexes = array_filter(array_keys($matches), static fn (int $index): bool => in_array($conditions[$index]['field'], self::ACCOUNT_FIELDS, true));
+        $serviceIndexes = array_diff(array_keys($matches), $accountIndexes);
+        $bindings = $accountIndexes === []
+            ? $this->local->providerBindings($actorId, array_keys($snapshot['services']), $resellerOnly)
+            : $this->local->providerAccountBindings($actorId);
+        $accounts = [];
+
+        foreach ($bindings->cursor() as $binding) {
+            $buyer = (int) $binding->buyer_user_id;
+            if ($accountIndexes !== []) {
+                $accounts[$buyer] ??= ['active' => 0, 'expired' => 0, 'complete' => true];
+            }
+            $service = $snapshot['services'][(int) $binding->remote_user_id] ?? null;
             $reference = 'sales-order:'.$binding->order_id;
-            if ($binding->reference !== $reference
+            if ($service === null || ($accountIndexes !== [] && $binding->state !== 'active')
+                || $binding->reference !== $reference
                 || $binding->remote_username !== $service['username']
                 || ! RemnawaveSubscriptionLifecycle::matchesIdentity($reference, $service['username'], $service['marker'])) {
+                if ($accountIndexes !== []) {
+                    $accounts[$buyer]['complete'] = false;
+                }
+
                 continue;
             }
 
-            foreach (array_keys($matches) as $index) {
+            foreach ($serviceIndexes as $index) {
                 if ($this->matches($service, $snapshot['observed_at'], $conditions[$index])) {
-                    $buyer = (int) $binding->buyer_user_id;
+                    $matches[$index][$buyer] = $buyer;
+                }
+            }
+
+            if ($accountIndexes !== []) {
+                if (! in_array($service['status'], ['ACTIVE', 'EXPIRED', 'DISABLED', 'LIMITED'], true)) {
+                    $accounts[$buyer]['complete'] = false;
+
+                    continue;
+                }
+                if ($service['status'] === 'EXPIRED' || $service['expires'] <= $snapshot['observed_at']) {
+                    $accounts[$buyer]['expired']++;
+                } elseif ($service['status'] === 'ACTIVE' && ($service['limit'] === 0 || $service['used'] < $service['limit'])) {
+                    $accounts[$buyer]['active']++;
+                }
+            }
+        }
+
+        foreach ($accountIndexes as $index) {
+            $condition = $conditions[$index];
+            foreach ($accounts as $buyer => $account) {
+                if ($condition['field'] === 'rw_has_active' && $account['active'] > 0) {
+                    if ((int) $condition['value'] === 1) {
+                        $matches[$index][$buyer] = $buyer;
+                    }
+
+                    continue;
+                }
+                // A missing binding or unverified state is not a zero count.
+                if (! $account['complete']) {
+                    continue;
+                }
+                $actual = match ($condition['field']) {
+                    'rw_has_active' => 0,
+                    'rw_active_count' => $account['active'],
+                    'rw_expired_count' => $account['expired'],
+                    default => throw new \LogicException('Unexpected CRM account subscription criterion.'),
+                };
+                if (self::matchesNumber($actual, $condition)) {
                     $matches[$index][$buyer] = $buyer;
                 }
             }
@@ -215,6 +274,13 @@ final readonly class ReadCrmProviderServices
         $actual = $condition['field'] === 'rw_days_left'
             ? intdiv($service['expires'] - $observed + 86399, 86400)
             : intdiv(max(0, $service['limit'] - $service['used']), 1048576);
+
+        return self::matchesNumber($actual, $condition);
+    }
+
+    /** @param array{field:string,operator:string,value:mixed,valueTo?:mixed} $condition */
+    private static function matchesNumber(int $actual, array $condition): bool
+    {
         $value = (int) $condition['value'];
 
         return match ($condition['operator']) {

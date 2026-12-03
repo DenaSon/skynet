@@ -2415,3 +2415,131 @@ it('renders and applies the new lifecycle criteria through real Livewire request
     expect($response->json('components.0.effects.html'))->toContain('پایان‌یافته', 'تعداد نتایج: ۱');
     Http::assertNothingSent();
 });
+
+it('filters unpaid orders and days since canonical last purchase independently of the reporting period', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    $pending = crm01bUser('member');
+    $cancelled = crm01bUser('member');
+    $unknown = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    $old = crm01bOrder($buyer, 'direct', 100_000);
+    DB::table('sales_order_settlements')->where('sales_order_id', $old)->update(['settled_at' => now()->subDays(31)]);
+    crm01bOrder($buyer, 'direct', 100_000, 'refunded');
+    crm01bOrder($pending, 'direct', 100_000, 'pending_payment', false);
+    crm01bOrder($cancelled, 'direct', 100_000, 'cancelled', false);
+    crm01bOrder($reseller, 'reseller', 100_000, 'pending_payment', false);
+    $reader = app(ReadCrmDirectory::class);
+    $ids = static function (array $condition) use ($reader, $root): array {
+        return collect($reader->handle($root->id, 'customers', crm01bFilters([
+            'period' => 'today', 'advancedConditions' => [$condition],
+        ]))['rows']->items())->pluck('id')->map(static fn ($id): int => (int) $id)->sort()->values()->all();
+    };
+    expect($ids(['field' => 'pending_order', 'operator' => 'eq', 'value' => '1']))->toBe([$pending->id])
+        ->and($ids(['field' => 'pending_order', 'operator' => 'eq', 'value' => '0']))->toBe([$buyer->id, $cancelled->id, $unknown->id])
+        ->and($ids(['field' => 'last_purchase_days', 'operator' => 'gte', 'value' => '30']))->toBe([$buyer->id])
+        ->and($ids(['field' => 'last_purchase_days', 'operator' => 'eq', 'value' => '0']))->toBe([]);
+    Http::assertNothingSent();
+});
+
+it('counts active and expired paid subscriptions at account level without treating unverified evidence as zero', function (): void {
+    crmProviderCache();
+    $root = crm01bUser('super-admin');
+    $mixed = crm01bUser('member');
+    $expired = crm01bUser('member');
+    $exhausted = crm01bUser('member');
+    $unknown = crm01bUser('member');
+    $partial = crm01bUser('member');
+    $never = crm01bUser('member');
+    $unlinked = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    $future = now()->addDays(3)->utc()->toIso8601String();
+    $past = now()->subDay()->utc()->toIso8601String();
+    $remote = [
+        crmProviderFixture(301, crm01bOrder($mixed, 'direct', 100_000), 'ACTIVE', $future, limit: 0),
+        crmProviderFixture(302, crm01bOrder($mixed, 'direct', 100_000), 'EXPIRED', $past),
+        crmProviderFixture(303, crm01bOrder($expired, 'direct', 100_000), 'EXPIRED', $past),
+        crmProviderFixture(304, crm01bOrder($exhausted, 'direct', 100_000), 'ACTIVE', $future, used: 104857600),
+        crmProviderFixture(305, crm01bOrder($unknown, 'direct', 100_000), 'EXPIRED', $past),
+        crmProviderFixture(306, crm01bOrder($partial, 'direct', 100_000), 'ACTIVE', $future),
+        crmProviderFixture(307, crm01bOrder($partial, 'direct', 100_000), 'EXPIRED', $past),
+        crmProviderFixture(308, crm01bOrder($reseller, 'reseller', 100_000), 'ACTIVE', $future),
+    ];
+    $remote[4]['description'] = 'SkyNetwork ref:'.str_repeat('a', 64);
+    array_splice($remote, 6, 1);
+    crm01bOrder($unlinked, 'direct', 100_000);
+    $source = DB::table('provisioning_order_links as links')
+        ->join('provisioning_subscriptions as subscriptions', 'subscriptions.id', '=', 'links.provisioning_subscription_id')
+        ->where('subscriptions.remote_user_id', 301)->first(['links.sales_order_id', 'links.provisioning_subscription_id']);
+    DB::table('sales_renewal_orders')->insert([
+        'sales_order_id' => crm01bOrder($mixed, 'direct', 100_000),
+        'source_order_id' => $source->sales_order_id,
+        'provisioning_subscription_id' => $source->provisioning_subscription_id,
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => $remote, 'total' => count($remote)]])]);
+    $reader = app(ReadCrmDirectory::class);
+    $ids = static function (array $conditions) use ($reader, $root): array {
+        return collect($reader->handle($root->id, 'customers', crm01bFilters([
+            'period' => 'yesterday', 'advancedMode' => 'and', 'advancedConditions' => $conditions,
+        ]))['rows']->items())->pluck('id')->map(static fn ($id): int => (int) $id)->sort()->values()->all();
+    };
+
+    $reader->handle($root->id, 'customers', crm01bFilters());
+    Http::assertNothingSent();
+    $withoutActive = ['field' => 'rw_has_active', 'operator' => 'eq', 'value' => '0'];
+    $hasActive = [...$withoutActive, 'value' => '1'];
+    expect($ids([$hasActive]))->toBe([$mixed->id, $partial->id])
+        ->and($ids([$withoutActive]))->toBe([$expired->id, $exhausted->id])
+        ->and($ids([['field' => 'rw_active_count', 'operator' => 'eq', 'value' => '0']]))->toBe([$expired->id, $exhausted->id])
+        ->and($ids([['field' => 'rw_active_count', 'operator' => 'eq', 'value' => '1']]))->toBe([$mixed->id])
+        ->and($ids([['field' => 'rw_expired_count', 'operator' => 'between', 'value' => '1', 'valueTo' => '2']]))->toBe([$mixed->id, $expired->id])
+        ->and($ids([$hasActive, ['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']]))->toBe([$mixed->id])
+        ->and($ids([['field' => 'rw_status', 'operator' => 'eq', 'value' => 'EXPIRED']]))->toBe([$mixed->id, $expired->id]);
+
+    $criteria = crm01bFilters(['segment' => 'off', 'advancedMode' => 'and', 'advancedConditions' => [$withoutActive]]);
+    $manager = app(ManageCrmSavedFilters::class);
+    $preset = $manager->save($root->id, 'بدون اشتراک فعال', $criteria);
+    expect($manager->load($root->id, $preset)['criteria']['advancedConditions'])->toBe([$withoutActive]);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'customers', $criteria, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect(collect($export['rows'])->pluck('id')->sort()->values()->all())->toBe([$expired->id, $exhausted->id]);
+    expect(fn () => $reader->handle($root->id, 'resellers', $criteria))->toThrow(ValidationException::class);
+    expect(fn () => $reader->handle($root->id, 'customers', crm01bFilters(['advancedConditions' => [
+        [...$withoutActive, 'operator' => 'neq'],
+    ]])))->toThrow(ValidationException::class);
+    Http::assertSentCount(1);
+});
+
+it('refuses account-level zero subscription results when provider inventory is unavailable', function (): void {
+    crmProviderCache();
+    $root = crm01bUser('super-admin');
+    crm01bUser('member');
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => [], 'total' => 1]])]);
+    expect(fn () => app(ReadCrmDirectory::class)->handle($root->id, 'customers', crm01bFilters([
+        'advancedConditions' => [['field' => 'rw_has_active', 'operator' => 'eq', 'value' => '0']],
+    ])))->toThrow(ValidationException::class);
+    Http::assertSentCount(1);
+});
+
+it('renders and applies the pending purchase criterion with the existing Mary filter drawer', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    crm01bUser('member');
+    crm01bOrder($buyer, 'direct', 100_000, 'pending_payment', false);
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+        'updates' => ['advancedFiltersOpen' => true],
+        'calls' => [['path' => '', 'method' => 'addAdvancedCondition', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['advancedConditions.0.field' => 'pending_order'],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('دارای سفارش در انتظار پرداخت', 'تعداد نتایج: ۱');
+    Http::assertNothingSent();
+});

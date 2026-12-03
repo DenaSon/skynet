@@ -45,7 +45,7 @@ final readonly class ReadCrmDirectory
 
     private const array TRIAL_FIELDS = ['trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days'];
 
-    private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', ...ReadCrmProviderServices::FIELDS];
+    private const array RESELLER_FIELDS = ['active', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'last_purchase_days', 'registered_date', 'service_count', 'service_active_count', 'service_review_count', 'phones', 'name_only', 'purchased_phones', 'purchased_name_only', 'sales_rank', 'performance_rank', 'performance_tier', 'performance_state', 'growth_percent', ...ReadCrmProviderServices::SERVICE_FIELDS];
 
     private const array PERFORMANCE_FIELDS = ['performance_rank', 'performance_tier', 'performance_state', 'growth_percent'];
 
@@ -208,7 +208,7 @@ final readonly class ReadCrmDirectory
             'advancedMode' => ['sometimes', 'string', Rule::in(['and', 'or'])],
             'advancedConditions' => ['sometimes', 'array', 'list', 'max:5'],
             'advancedConditions.*' => ['required', 'array:field,operator,value,valueTo'],
-            'advancedConditions.*.field' => ['required', 'string', Rule::in($section === 'resellers' ? self::RESELLER_FIELDS : ['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_seen_days', 'sales_bot_status', 'interaction_count', ...self::TRIAL_FIELDS, ...ReadCrmProviderServices::FIELDS])],
+            'advancedConditions.*.field' => ['required', 'string', Rule::in($section === 'resellers' ? self::RESELLER_FIELDS : ['active', 'telegram', 'orders', 'transactions', 'revenue', 'wallet', 'wallet_known', 'trial', 'seen', 'last_seen', 'service_count', 'service_active_count', 'service_review_count', 'first_purchase', 'last_purchase', 'purchased_gb', 'average_purchase', 'first_purchase_days', 'last_purchase_days', 'pending_order', 'last_seen_days', 'sales_bot_status', 'interaction_count', ...self::TRIAL_FIELDS, ...ReadCrmProviderServices::FIELDS])],
             'advancedConditions.*.operator' => ['required', 'string', Rule::in(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'])],
             'advancedConditions.*.value' => ['required'],
             'advancedConditions.*.valueTo' => ['sometimes', 'nullable'],
@@ -219,9 +219,9 @@ final readonly class ReadCrmDirectory
             throw ValidationException::withMessages(['advancedConditions' => 'Invalid customer filter scope.']);
         }
         foreach ($conditions as $condition) {
-            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status', 'performance_tier', 'performance_state', 'trial_state', 'trial_end_reason', 'sales_bot_status'], true);
+            $binary = in_array($condition['field'], ['active', 'telegram', 'wallet_known', 'trial', 'seen', 'rw_status', 'performance_tier', 'performance_state', 'trial_state', 'trial_end_reason', 'sales_bot_status', 'pending_order', 'rw_has_active'], true);
             $rules = match ($condition['field']) {
-                'active', 'telegram', 'wallet_known', 'trial', 'seen' => ['required', 'integer', 'min:0', 'max:1'],
+                'active', 'telegram', 'wallet_known', 'trial', 'seen', 'pending_order', 'rw_has_active' => ['required', 'integer', 'min:0', 'max:1'],
                 'last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date' => ['required', 'date_format:Y-m-d'],
                 'trial_state' => ['required', 'string', Rule::in(['none', ...ReadCrmTrialEvidence::STATES, 'unknown'])],
                 'trial_end_reason' => ['required', 'string', Rule::in(['traffic', 'time', 'unknown'])],
@@ -686,6 +686,10 @@ final readonly class ReadCrmDirectory
                         $item->whereExists(static fn (Builder $trial) => $trial->selectRaw('1')
                             ->from('trial_claims')->whereColumn('trial_claims.user_id', 'accounts.id')
                             ->whereNotNull('activated_at'), 'and', $value === 0);
+                    } elseif ($field === 'pending_order') {
+                        $item->whereExists(static fn (Builder $order) => $order->selectRaw('1')
+                            ->from('sales_orders')->whereColumn('sales_orders.buyer_user_id', 'accounts.id')
+                            ->where('status', 'pending_payment'), 'and', $value === 0);
                     } elseif (in_array($field, self::TRIAL_FIELDS, true)) {
                         self::applyTrialCriterion($item, $condition, $now);
                     } elseif ($field === 'sales_bot_status') {
