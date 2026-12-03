@@ -47,6 +47,7 @@ final readonly class ReadCrmTrialEvidence
     private function present(?object $row): array
     {
         $endedAt = isset($row->ended_at) ? (string) $row->ended_at : null;
+        $endReason = $row?->end_reason;
 
         return [
             'claimed' => $row !== null,
@@ -55,7 +56,7 @@ final readonly class ReadCrmTrialEvidence
             'endedAt' => $endedAt,
             'endReason' => $endedAt === null
                 ? null
-                : (in_array($row->end_reason, ['traffic', 'time'], true) ? (string) $row->end_reason : 'unknown'),
+                : (in_array($endReason, ['traffic', 'time'], true) ? (string) $endReason : 'unknown'),
         ];
     }
 }
