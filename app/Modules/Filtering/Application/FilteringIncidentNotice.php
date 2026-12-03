@@ -36,7 +36,8 @@ final readonly class FilteringIncidentNotice
 
         $id = (int) $matches[1];
         $row = DB::table('filtering_incidents')->where('id', $id)->first();
-        if ($row === null || ($kind === 'recover' && $row->state !== 'resolved')
+        if ($row === null || FilteringFoundation::isAdministrativeClosure($row->affected_modules)
+            || ($kind === 'recover' && $row->state !== 'resolved')
             || ($kind !== 'recover' && $row->state === 'resolved')) {
             return null;
         }
@@ -65,7 +66,7 @@ final readonly class FilteringIncidentNotice
         $heading = match ($kind) {
             'open' => '⚠️ نیازمند بررسی',
             'escalate' => '🚨 اختلال ثبت‌شده',
-            default => '✅ وضعیت عادی شد',
+            default => '✅ پایان هشدار اختلال',
         };
 
         $causes = [];
