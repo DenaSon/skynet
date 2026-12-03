@@ -83,14 +83,18 @@ final readonly class FilteringIncidentNotice
         }
         $causes = [];
         foreach (array_keys($causeCodes) as $cause) {
-            $causes[] = match ($cause) {
+            $label = match ($cause) {
                 'online_zero' => 'کاربران آنلاین صفر',
                 'traffic_zero' => 'ترافیک صفر',
                 'online_drop' => 'افت غیرعادی کاربران',
                 'traffic_drop' => 'افت غیرعادی ترافیک',
                 'regional_possible' => 'دسترسی نامطمئن از ایران',
                 'regional_likely' => 'اختلال گسترده دسترسی از ایران',
+                default => null,
             };
+            if ($label !== null) {
+                $causes[] = $label;
+            }
         }
         $eventTime = $eventAt->toDateTimeString();
         $time = PersianCalendar::utcDateTime((string) $eventTime);
