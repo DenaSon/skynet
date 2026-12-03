@@ -860,6 +860,15 @@ $bot->onCallbackQueryData('ari9:a:{id}:{page}:{token}', function (Nutgram $bot, 
 $bot->onCallbackQueryData('ari9:c:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
     app(AdminArianetCloudUi::class)->finishOperation($bot, $id, $page, $token, true);
 });
+$bot->onCallbackQueryData('fip:list:{page}', function (Nutgram $bot, string $page): void {
+    app(AdminArianetCloudUi::class)->floatingIps($bot, $page);
+});
+$bot->onCallbackQueryData('fip:view:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
+    app(AdminArianetCloudUi::class)->floatingIp($bot, $id, $page);
+});
+$bot->onCallbackQueryData('fip:catalog:{page}', function (Nutgram $bot, string $page): void {
+    app(AdminArianetCloudUi::class)->floatingCatalog($bot, $page);
+});
 $bot->onCallbackQueryData('ari2:list:{page}', function (Nutgram $bot, string $page): void {
     app(AdminArianetCloudUi::class)->browse($bot, $page);
 });

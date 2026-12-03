@@ -451,6 +451,10 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari2:'.$name;
     }
+    // FIP-01: Cloud Floating IP reads are private Admin-only routes.
+    $expected['ADMIN'][] = 'callback:fip:list:{page}';
+    $expected['ADMIN'][] = 'callback:fip:view:{id}:{page}';
+    $expected['ADMIN'][] = 'callback:fip:catalog:{page}';
     // SUP-DIAG-01: root-only, owner-verified customer diagnostics never register in Sales.
     $expected['ADMIN'][] = 'callback:sd:{kind}:{id}:{orderId}:{userPage}:{mode}:{servicePage}:{days}';
     $expected['SALES'][] = 'photo:*';
@@ -484,8 +488,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(437)
-        ->and(count(array_unique($legacy)))->toBe(437);
+        ->and(count($legacy))->toBe(440)
+        ->and(count(array_unique($legacy)))->toBe(440);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

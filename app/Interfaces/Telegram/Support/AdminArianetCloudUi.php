@@ -89,6 +89,7 @@ final readonly class AdminArianetCloudUi
         } catch (Throwable) {
             // A missing journal must not hide the existing server inventory.
         }
+        $buttons->addRow(InlineKeyboardButton::make('🌐 آی‌پی‌های شناور', callback_data: 'fip:list:1'));
         $buttons->addRow(InlineKeyboardButton::make('📦 پلن‌های ابری', callback_data: 'ari2:dc'));
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:list:'.$page));
         $buttons->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
@@ -126,6 +127,188 @@ final readonly class AdminArianetCloudUi
             .($result['monthlyRials'] === null ? '' : "\nبرآورد ماهانه: ".self::toman($result['monthlyRials']))
             ."\n".($simpleList === '' ? "\nهنوز سرور ابری ثبت نشده است." : $simpleList);
         $this->render($bot, $simple, $buttons, $rich);
+    }
+
+    public function floatingIps(Nutgram $bot, string $requested): void
+    {
+        $root = $this->root($bot);
+        if ($root === null) {
+            return;
+        }
+        $page = self::number($requested, 100);
+        $buttons = InlineKeyboardMarkup::make();
+        if ($page === null) {
+            $this->render($bot, 'صفحه معتبر نیست.', self::floatingBack(1));
+
+            return;
+        }
+
+        try {
+            $result = $this->cloud->floatingIps($root, $page);
+        } catch (Throwable) {
+            $this->render($bot, 'دریافت فهرست آی‌پی‌های شناور ممکن نیست.', self::floatingBack($page));
+
+            return;
+        }
+
+        $assigned = 0;
+        $rows = '';
+        $plain = '';
+        foreach ($result['items'] as $ip) {
+            $address = $ip['ip'] ?? 'آدرس نامشخص';
+            $assignment = self::floatingAssignment($ip['serverId']);
+            $assigned += $ip['serverId'] === null ? 0 : 1;
+            $buttons->addRow(InlineKeyboardButton::make(($ip['serverId'] === null ? '⚪ ' : '🔗 ').$address,
+                callback_data: 'fip:view:'.$ip['id'].':'.$page));
+            $rows .= self::row($address, $ip['datacenter'].' · '.$assignment);
+            $plain .= "\n".TelegramUi::escape($address.' · '.$ip['datacenter'].' · '.$assignment);
+        }
+        $this->floatingNavigation($buttons, 'fip:list:', $page, $result['pages']);
+        $buttons->addRow(InlineKeyboardButton::make('💰 هزینه‌ها و سهمیه', callback_data: 'fip:catalog:1'));
+        $buttons->addRow(InlineKeyboardButton::make('◀️ سرورهای ابری', callback_data: 'ari2:list:1'));
+        $count = count($result['items']);
+        $summary = ($result['total'] === null ? '' : 'کل: '.self::digits($result['total']).' · ')
+            .'صفحه: '.self::digits($page).' از '.self::digits($result['pages'])
+            ."\nتخصیص‌یافته در این صفحه: ".self::digits($assigned).' · آزاد: '.self::digits($count - $assigned);
+        $note = 'تخصیص در آریاسرویس به معنی فعال بودن آدرس در سیستم‌عامل یا نود نیست. آی‌پی آزاد نیز هزینه دارد.';
+        $title = '🌐 آی‌پی‌های شناور';
+        $this->render($bot, '<b>'.$title."</b>\n\n".TelegramUi::escape($summary)
+            .($plain === '' ? "\n\nآی‌پی شناوری یافت نشد." : $plain)."\n\n".$note, $buttons,
+            '<h2>'.$title.'</h2><p>'.TelegramUi::escape($summary).'</p>'
+            .($rows === '' ? '<p>آی‌پی شناوری یافت نشد.</p>' : '<table bordered striped compact>'.$rows.'</table>')
+            .'<footer>'.$note.'</footer>');
+    }
+
+    public function floatingIp(Nutgram $bot, string $requestedId, string $requestedPage): void
+    {
+        $root = $this->root($bot);
+        if ($root === null) {
+            return;
+        }
+        $id = self::number($requestedId, PHP_INT_MAX);
+        $page = self::number($requestedPage, 100);
+        $buttons = self::floatingBack($page ?? 1);
+        if ($id === null || $page === null) {
+            $this->render($bot, 'شناسه یا صفحه معتبر نیست.', $buttons);
+
+            return;
+        }
+
+        try {
+            $ip = $this->cloud->floatingIp($root, $id);
+        } catch (Throwable) {
+            $this->render($bot, 'جزئیات آی‌پی شناور در دسترس نیست.', $buttons);
+
+            return;
+        }
+        $buttons = InlineKeyboardMarkup::make();
+        if ($ip['serverId'] !== null) {
+            $buttons->addRow(InlineKeyboardButton::make('🖥 مشاهده سرور مرتبط',
+                callback_data: 'ari2:view:'.$ip['serverId'].':1'));
+        }
+        $buttons->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:'.$page));
+        $fields = [
+            ['آدرس', $ip['ip'] ?? 'نامشخص'],
+            ['نام', $ip['name']],
+            ['نوع', strtoupper($ip['type'])],
+            ['دیتاسنتر', $ip['datacenter']],
+            ['تخصیص', self::floatingAssignment($ip['serverId'])],
+            ['وضعیت ارائه‌دهنده', self::statusLabel($ip['status'], false)],
+            ['زمان ایجاد', self::date($ip['createdAt'])],
+            ['DNS معکوس', $ip['ptr']],
+            ['محافظت از حذف', self::yesNo($ip['protected'])],
+            ['نرخ ساعتی', self::floatingRate($ip['price']['hourly'] ?? null)],
+            ['نرخ ماهانه', self::floatingRate($ip['price']['monthly'] ?? null)],
+        ];
+        $rows = '';
+        $plain = '<b>🌐 جزئیات آی‌پی شناور</b>';
+        foreach ($fields as [$label, $value]) {
+            $rows .= self::row($label, $value);
+            $plain .= "\n".TelegramUi::escape($label.': '.$value);
+        }
+        $note = 'نرخ اعلامی حساب؛ هزینه واقعی تابع مدت استفاده است. آزاد بودن آی‌پی هزینه را متوقف نمی‌کند.';
+        $this->render($bot, $plain."\n\n".$note, $buttons,
+            '<h2>🌐 جزئیات آی‌پی شناور</h2><table bordered striped compact>'.$rows.'</table><footer>'.$note.'</footer>');
+    }
+
+    public function floatingCatalog(Nutgram $bot, string $requested): void
+    {
+        $root = $this->root($bot);
+        if ($root === null) {
+            return;
+        }
+        $page = self::number($requested, 100);
+        $buttons = self::floatingBack(1);
+        if ($page === null) {
+            $this->render($bot, 'صفحه معتبر نیست.', $buttons);
+
+            return;
+        }
+        try {
+            $result = $this->cloud->floatingCatalog($root, $page);
+        } catch (Throwable) {
+            $this->render($bot, 'دریافت هزینه‌ها و سهمیه ممکن نیست؛ دوباره تلاش کنید.', $buttons);
+
+            return;
+        }
+        $rows = '';
+        $plain = '<b>💰 هزینه‌ها و سهمیه آی‌پی شناور</b>';
+        foreach ($result['items'] as $dc) {
+            $supported = $dc['supported'] === null ? 'نامشخص' : ($dc['supported'] ? 'پشتیبانی می‌شود' : 'ارائه نمی‌شود');
+            $quota = self::amount($dc['used']).' از '.self::amount($dc['limit']);
+            $ipv4 = self::floatingRate($dc['ipv4']['hourly'] ?? null).' / '.self::floatingRate($dc['ipv4']['monthly'] ?? null);
+            $ipv6 = self::floatingRate($dc['ipv6']['hourly'] ?? null).' / '.self::floatingRate($dc['ipv6']['monthly'] ?? null);
+            $label = $dc['name'].' ('.$dc['datacenter'].')';
+            $rows .= self::row($label, $supported.' · سهمیه مصرف‌شده: '.$quota)
+                .self::row('IPv4 (ساعتی / ماهانه)', $ipv4)
+                .self::row('IPv6 (ساعتی / ماهانه)', $ipv6);
+            $plain .= "\n\n".TelegramUi::escape($label."\n".$supported.' · سهمیه مصرف‌شده: '.$quota
+                ."\nIPv4: ".$ipv4."\nIPv6: ".$ipv6);
+        }
+        $buttons = InlineKeyboardMarkup::make();
+        $this->floatingNavigation($buttons, 'fip:catalog:', $page, $result['pages']);
+        $buttons->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:1'));
+        $note = 'سهمیه مربوط به حساب در هر دیتاسنتر است؛ سقف تخصیص روی یک سرور از این داده قابل تعیین نیست. نرخ‌ها به‌ازای هر آی‌پی هستند.';
+        $this->render($bot, $plain.($rows === '' ? "\nاطلاعاتی یافت نشد." : '')."\n\n".$note, $buttons,
+            '<h2>💰 هزینه‌ها و سهمیه آی‌پی شناور</h2>'
+            .($rows === '' ? '<p>اطلاعاتی یافت نشد.</p>' : '<table bordered striped compact>'.$rows.'</table>')
+            .'<footer>'.$note.'</footer>');
+    }
+
+    private static function floatingBack(int $page): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:'.$page))
+            ->addRow(InlineKeyboardButton::make('◀️ سرورهای ابری', callback_data: 'ari2:list:1'));
+    }
+
+    private function floatingNavigation(InlineKeyboardMarkup $buttons, string $prefix, int $page, int $pages): void
+    {
+        $nav = [];
+        if ($page > 1) {
+            $nav[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: $prefix.($page - 1));
+        }
+        if ($page < $pages) {
+            $nav[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: $prefix.($page + 1));
+        }
+        if ($nav !== []) {
+            $buttons->addRow(...$nav);
+        }
+    }
+
+    private static function floatingAssignment(?int $serverId): string
+    {
+        return $serverId === null ? 'بدون تخصیص' : 'سرور #'.$serverId;
+    }
+
+    private static function floatingRate(int|float|null $rials): string
+    {
+        if ($rials === null) {
+            return 'نامشخص';
+        }
+        $formatted = rtrim(rtrim(number_format($rials / 10, 2, '.', ','), '0'), '.');
+
+        return PersianCalendar::number($formatted).' تومان';
     }
 
     public function detail(Nutgram $bot, string $requestedId, string $requestedPage): void

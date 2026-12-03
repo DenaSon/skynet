@@ -226,7 +226,8 @@ it('renders the bounded Cloud inventory as native RTL Rich and preserves paging/
                 && ! str_contains($html, '<script>')
                 && str_contains($html, '۱٬۴۸۵٬۰۳۹')
                 && ari2Has($request, 'ari2:view:'.ARI2_SERVER_ID.':1')
-                && ari2Has($request, 'ari2:dc')
+                && ari2Has($request, 'fip:list:1')
+            && ari2Has($request, 'ari2:dc')
                 && ari2Has($request, 'menu:admin:servers');
         }, index: 1);
     ari2OnlyReads();
@@ -492,4 +493,111 @@ it('fails closed on malformed Cloud history pagination instead of inventing page
 
     ari2OnlyReads();
     Http::assertSentCount(1);
+});
+
+function fip01Fake(): void
+{
+    $base = 'https://api.ariaservice.net/cloud/v1';
+    $first = [
+        'id' => 80, 'name' => '<tag>vip', 'datacenter' => 'ovh', 'type' => 'ipv4',
+        'ip' => '8.8.8.8', 'server_id' => ARI2_SERVER_ID, 'status' => 'active',
+        'created_at' => '2026-12-01T10:00:00Z', 'protection_delete' => false,
+        'dns_ptr' => 'example.test',
+    ];
+    $second = array_replace($first, ['id' => 81, 'ip' => '9.9.9.9']);
+    $free = array_replace($first, ['id' => 82, 'ip' => '1.1.1.1', 'server_id' => null]);
+    Http::fake([
+        $base.'/floating-ips?page=1&per_page=8' => Http::response(['data' => [$first, $second, $free],
+            'meta' => ['pagination' => ['page' => 1, 'last_page' => 1, 'total' => 3]]]),
+        $base.'/floating-ips/80' => Http::response(['data' => $first]),
+        $base.'/pricing' => Http::response(['data' => [
+            ['datacenter' => 'ovh', 'sku' => 'floating_ipv4', 'unit' => 'hour', 'is_active' => true,
+                'currency' => 'IRR', 'hourly_price' => 137.5, 'monthly_price' => 100375],
+            ['datacenter' => 'ovh', 'sku' => 'floating_ipv4', 'unit' => 'hour', 'is_active' => false,
+                'currency' => 'IRR', 'hourly_price' => 0, 'monthly_price' => 0],
+        ]]),
+        $base.'/datacenters' => Http::response(['data' => [
+            ['code' => 'ovh', 'name' => 'OVH', 'features' => ['ipv4', 'floating_ips']],
+            ['code' => 'other', 'name' => 'Other', 'features' => ['ipv4']],
+        ]]),
+        $base.'/limits' => Http::response(['data' => [
+            ['datacenter' => 'ovh', 'limits' => [
+                ['resource' => 'floating_ips', 'limit' => 5, 'used' => 3, 'source' => 'account'],
+                ['resource' => 'servers', 'limit' => 10, 'used' => 1, 'source' => 'default'],
+            ]],
+        ]]),
+    ]);
+}
+
+it('reads floating IP inventory without per-server fan-out and allows several addresses on one server', function (): void {
+    $root = ari2Root();
+    fip01Fake();
+    $cloud = app(ReadAdminArianetCloud::class);
+    $result = $cloud->floatingIps($root->id, 1);
+    expect($result['total'])->toBe(3)
+        ->and(array_column($result['items'], 'serverId'))->toBe([ARI2_SERVER_ID, ARI2_SERVER_ID, null]);
+    Http::assertSentCount(1);
+
+    ari2Bot()->hearCallbackQueryData('fip:list:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '9.9.9.9')
+            && str_contains(ari2Html($r), 'بدون تخصیص') && ari2Has($r, 'fip:view:80:1')
+            && ari2Has($r, 'fip:catalog:1') && ari2Has($r, 'ari2:list:1'), index: 1);
+    Http::assertSentCount(2);
+    ari2OnlyReads();
+});
+
+it('shows verified floating IP details with escaped name and actual account rates', function (): void {
+    ari2Root();
+    fip01Fake();
+    ari2Bot()->hearCallbackQueryData('fip:view:80:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '&lt;tag&gt;vip')
+            && ! str_contains(ari2Html($r), '<tag>')
+            && str_contains(ari2Html($r), '۱۳.۷۵ تومان')
+            && str_contains(ari2Html($r), '۱۰٬۰۳۷.۵ تومان')
+            && ari2Has($r, 'ari2:view:'.ARI2_SERVER_ID.':1')
+            && ari2Has($r, 'fip:list:1'), index: 1);
+    Http::assertSentCount(2);
+    ari2OnlyReads();
+});
+
+it('reads actual account quota and rates per datacenter, not a fictional per-server maximum', function (): void {
+    ari2Root();
+    fip01Fake();
+    ari2Bot()->hearCallbackQueryData('fip:catalog:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '۳ از ۵')
+            && str_contains(ari2Html($r), '۱۳.۷۵ تومان')
+            && str_contains(ari2Html($r), 'ارائه نمی‌شود')
+            && str_contains(ari2Html($r), 'نامشخص')
+            && str_contains(ari2Html($r), 'سقف تخصیص روی یک سرور از این داده قابل تعیین نیست')
+            && ari2Has($r, 'fip:list:1'), index: 1);
+    Http::assertSentCount(3);
+    ari2OnlyReads();
+});
+
+it('denies floating IP reads before network access and rejects invalid route parameters', function (): void {
+    $user = ari2Root(false);
+    Http::fake();
+    $cloud = app(ReadAdminArianetCloud::class);
+    expect(fn () => $cloud->floatingIps($user->id, 1))->toThrow(AuthorizationException::class)
+        ->and(fn () => $cloud->floatingIp($user->id, 80))->toThrow(AuthorizationException::class)
+        ->and(fn () => $cloud->floatingCatalog($user->id, 1))->toThrow(AuthorizationException::class);
+    ari2Bot()->hearCallbackQueryData('fip:list:1')->reply()
+        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    $user->syncRoles(['super-admin']);
+    ari2Bot(private: false)->hearCallbackQueryData('fip:catalog:1')->reply();
+    ari2Bot()->hearCallbackQueryData('fip:view:0:1')->reply();
+    expect(fn () => $cloud->floatingIps($user->id, 0))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $cloud->floatingIp($user->id, 0))->toThrow(InvalidArgumentException::class);
+    Http::assertNothingSent();
+});
+
+it('does not interpret missing assignment as free or accept a mismatched floating IP identity', function (): void {
+    $root = ari2Root();
+    Http::fakeSequence()
+        ->push(['data' => ['id' => 81]])
+        ->push(['data' => ['id' => 80, 'type' => 'ipv4', 'datacenter' => 'ovh']]);
+    $cloud = app(ReadAdminArianetCloud::class);
+    expect(fn () => $cloud->floatingIp($root->id, 80))->toThrow(RuntimeException::class)
+        ->and(fn () => $cloud->floatingIp($root->id, 80))->toThrow(RuntimeException::class);
+    Http::assertSentCount(2);
 });
