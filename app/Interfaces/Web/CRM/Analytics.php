@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Support\PersianCalendar;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -109,6 +110,15 @@ final class Analytics extends Component
         if ($data['cashRials'] !== null) {
             $financial[] = $line('واریزی بانکی (تومان)', $money(array_column($trend, 'cashRials')), '#2563EB');
         }
+        $movingAverage = $this->salesMovingAverage($trend);
+        if ($movingAverage !== []) {
+            $financial[] = [
+                ...$line('میانگین متحرک ۷ روزه فروش (تومان)', $money($movingAverage), '#B45309'),
+                'borderDash' => [6, 4],
+                'pointRadius' => 2,
+                'tension' => 0,
+            ];
+        }
         $this->charts['financial'] = $this->chart('line', $labels, $financial);
         $this->charts['selected'] = $this->chart('line', $labels, [
             $line('خرید تسویه‌شده (تومان)', $money(array_column($trend, 'selectedRials')), '#0F766E'),
@@ -147,6 +157,38 @@ final class Analytics extends Component
                 true,
             );
         }
+    }
+
+    /**
+     * A trailing average of seven completed Tehran calendar days inside the report.
+     * Do not interpret weekly/monthly totals as daily sales, or today's partial total as a full day.
+     *
+     * @param  list<array{start:string,end:string,salesRials:int}>  $trend
+     * @return list<float|null>
+     */
+    private function salesMovingAverage(array $trend): array
+    {
+        $today = Carbon::now('Asia/Tehran')->toDateString();
+        $window = [];
+        $averages = [];
+        foreach ($trend as $point) {
+            if ($point['start'] !== $point['end']) {
+                return [];
+            }
+            if ($point['start'] >= $today) {
+                $averages[] = null;
+
+                continue;
+            }
+
+            $window[] = $point['salesRials'];
+            if (count($window) > 7) {
+                array_shift($window);
+            }
+            $averages[] = count($window) === 7 ? array_sum($window) / 7.0 : null;
+        }
+
+        return count($window) === 7 ? $averages : [];
     }
 
     /**

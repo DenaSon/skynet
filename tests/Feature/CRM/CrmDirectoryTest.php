@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
+use App\Interfaces\Web\CRM\Analytics;
 use App\Modules\Billing\Application\BrowseCustomerWallets;
 use App\Modules\Billing\Application\CreditVerifiedAdminBankTopup;
 use App\Modules\Billing\Application\ReadAdminCashReceipts;
@@ -940,6 +941,53 @@ it('measures recorded conversion cohorts and repeat purchases with explicit cuto
         ->and($empty['conversion']['averageFirstPurchaseHours'])->toBeNull()
         ->and($empty['averageOrderRials'])->toBeNull()
         ->and($empty['repeatBuyerPercent'])->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('adds a seven complete day sales moving average only to daily financial charts', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    foreach (['19' => 70_000, '21' => 140_000, '25' => 280_000, '26' => 350_000, '27' => 900_000] as $day => $rials) {
+        $this->travelTo(Carbon::parse('2026-11-'.$day.' 10:00:00', 'Asia/Tehran')->utc());
+        crm01bOrder($buyer, 'direct', $rials);
+    }
+    $this->travelTo(Carbon::parse('2026-11-27 12:00:00', 'Asia/Tehran')->utc());
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+
+    $component = new Analytics;
+    $component->period = 'custom';
+    $component->from = '2026-11-19';
+    $component->until = '2026-11-27';
+    $component->render();
+    $datasets = $component->charts['financial']['data']['datasets'];
+    expect($datasets)->toHaveCount(3)
+        ->and($datasets[0]['data'])->toEqual([7000, 0, 14000, 0, 0, 0, 28000, 35000, 90000])
+        ->and($datasets[2]['label'])->toBe('میانگین متحرک ۷ روزه فروش (تومان)')
+        ->and($datasets[2]['data'])->toEqual([null, null, null, null, null, null, 7000, 11000, null])
+        ->and($datasets[2]['borderDash'])->toBe([6, 4])
+        ->and($datasets[2]['spanGaps'])->toBeFalse()
+        ->and($component->charts['selected']['data']['datasets'])->toHaveCount(1);
+
+    $component->until = '2026-11-25';
+    $component->render();
+    expect($component->charts['financial']['data']['datasets'][2]['data'])->toEqual([null, null, null, null, null, null, 7000]);
+
+    foreach (['today', '7', '90'] as $period) {
+        $component->period = $period;
+        $component->render();
+        expect($component->charts['financial']['data']['datasets'])->toHaveCount(2);
+    }
+
+    $html = $this->get('https://crm.denagate.ir/admin/crm/analytics')->assertOk()
+        ->assertSee('فروش امروز در میانگین لحاظ نمی‌شود.')->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $state = json_decode(htmlspecialchars_decode($matches[1], ENT_QUOTES), true, flags: JSON_THROW_ON_ERROR)['data'];
+    $financial = $state['charts'][0]['financial'][0]['data'][0]['datasets'][0];
+    expect($financial)->toHaveCount(3)
+        ->and($financial[2][0]['label'])->toBe('میانگین متحرک ۷ روزه فروش (تومان)')
+        ->and($financial[2][0]['data'][0])->toHaveCount(30)
+        ->and($financial[2][0]['data'][0][28])->toEqual(11_000)
+        ->and($financial[2][0]['data'][0][29])->toBeNull();
     Http::assertNothingSent();
 });
 
