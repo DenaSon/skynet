@@ -12,8 +12,8 @@
             @php
                 $field = data_get($condition, 'field');
                 $binary = in_array($field, ['active', 'telegram', 'wallet_known', 'trial', 'seen'], true);
-                $dateField = in_array($field, ['last_seen', 'first_purchase', 'last_purchase', 'registered_date'], true);
-                $categorical = in_array($field, ['rw_status', 'performance_tier', 'performance_state'], true);
+                $dateField = in_array($field, ['last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date'], true);
+                $categorical = in_array($field, ['rw_status', 'performance_tier', 'performance_state', 'trial_state', 'trial_end_reason', 'sales_bot_status'], true);
                 $minValue = match ($field) { 'wallet' => -1000000000000, 'growth_percent' => -100, default => 0 };
                 $between = data_get($condition, 'operator') === 'between';
                 $operators = $binary || $categorical ? ['eq' => 'برابر'] : ($dateField
@@ -27,6 +27,12 @@
                 <x-select label="عملگر" :options="$options($operators)" wire:model.live="advancedConditions.{{ $index }}.operator" />
                 @if ($binary)
                     <x-select label="مقدار" :options="$options(['1' => 'بله', '0' => 'خیر'])" wire:model.live="advancedConditions.{{ $index }}.value" />
+                @elseif ($field === 'trial_state')
+                    <x-select label="وضعیت" :options="$options(['none' => 'بدون درخواست ثبت‌شده', 'reserved' => 'درخواست ثبت‌شده', 'provisioning' => 'در حال فعال‌سازی', 'active' => 'فعال در سوابق داخلی', 'ended' => 'پایان‌یافته', 'failed' => 'ناموفق', 'needs_review' => 'نیازمند بررسی', 'unknown' => 'نامشخص'])" wire:model.live="advancedConditions.{{ $index }}.value" />
+                @elseif ($field === 'trial_end_reason')
+                    <x-select label="علت پایان" :options="$options(['traffic' => 'اتمام حجم', 'time' => 'اتمام زمان', 'unknown' => 'نامشخص'])" wire:model.live="advancedConditions.{{ $index }}.value" />
+                @elseif ($field === 'sales_bot_status')
+                    <x-select label="وضعیت دسترسی" :options="$options(['reachable' => 'در دسترس طبق آخرین شاهد', 'blocked' => 'مسدود', 'unknown' => 'نامشخص'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'rw_status')
                     <x-select label="وضعیت" :options="$options(['ACTIVE' => 'فعال', 'EXPIRED' => 'منقضی', 'DISABLED' => 'غیرفعال', 'LIMITED' => 'محدودشده'])" wire:model.live="advancedConditions.{{ $index }}.value" />
                 @elseif ($field === 'performance_tier')
@@ -58,6 +64,9 @@
                 </div>
             </div>
         @endforeach
+        @if (array_intersect(array_column($advancedConditions, 'field'), ['trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days', 'sales_bot_status', 'interaction_count']) !== [])
+            <p class="text-xs text-base-content/70">وضعیت تست از سوابق داخلی است و مصرف واقعی یا اعتبار زنده را ثابت نمی‌کند. وضعیت بات فقط بر اساس آخرین شاهد حساب تلگرام متصل فعلی است و به معنای رضایت دریافت پیام نیست. تعداد تعاملات مستقل از بازه گزارش و فقط از آغاز ثبت رویدادهاست؛ نبود شواهد سراسری با صفر برابر نیست.</p>
+        @endif
         @if ($section === 'resellers')
             <p class="text-xs text-base-content/70">رتبه فروش در کل جامعه نمایندگان پیش از اعمال فیلتر محاسبه می‌شود. سطح، رتبه عملکرد و رشد بر اساس ارزیابی فعلی ۳۰ روز کامل گذشته‌اند. رشد نامشخص با صفر برابر نیست. شماره‌های یکتا و رکوردهای نام بدون شماره جدا هستند؛ این اعداد شمار دقیق اشخاص نیستند. مبلغ خرید نماینده از دناگیت، نه فروش خرده‌فروشی او.</p>
         @endif
