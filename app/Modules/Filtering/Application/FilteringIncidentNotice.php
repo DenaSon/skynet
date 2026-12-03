@@ -122,7 +122,8 @@ final readonly class FilteringIncidentNotice
         $opening = DB::table('telegram_notification_deliveries')
             ->where('event_key', FilteringGroupDestination::eventKey($id, 'open', $chat))
             ->where('event_type', 'FilteringOpened')->value('state');
-        if (in_array($opening, $live, true)) {
+        if (in_array($opening, $live, true)
+            && ! ($opening === 'pending' && $delivery->event_type === 'FilteringRecovered')) {
             return true;
         }
 
@@ -198,6 +199,7 @@ final readonly class FilteringIncidentNotice
         $check = DB::table('filtering_checks')
             ->where('node_uuid', $uuid)->where('module', $module)
             ->where('observed_at', '<=', $eventAt->toDateTimeString())
+            ->where('created_at', '<=', $eventAt->toDateTimeString())
             ->where('observed_at', '>=', $eventAt->subMinutes($minutes)->toDateTimeString())
             ->orderByDesc('observed_at')->orderByDesc('id')
             ->first(['evidence']);
