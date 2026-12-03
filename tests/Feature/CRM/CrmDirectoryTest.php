@@ -1603,7 +1603,11 @@ it('exports bounded trial and Sales Bot evidence without exposing private identi
         ->and($json)->not->toContain((string) $telegramId, '9920000', '9920001', '9920002', 'chat_id', 'update_id', 'phone_fingerprint');
 
     $csv = $exporter->handle($root->id, 'customers', $filters, 'csv')['content'];
-    expect($csv)->toContain('trial_state', 'sales_bot_status', 'interaction_count');
+    expect($csv)->toContain('trial_state', 'sales_bot_status', 'interaction_count')
+        ->not->toContain((string) $telegramId, '9920000', '9920001', '9920002');
+    $markdown = $exporter->handle($root->id, 'customers', $filters, 'md')['content'];
+    expect($markdown)->toContain('trial_state', 'sales_bot_status', 'interaction_count')
+        ->not->toContain((string) $telegramId, '9920000', '9920001', '9920002');
     Http::assertNothingSent();
 });
 
