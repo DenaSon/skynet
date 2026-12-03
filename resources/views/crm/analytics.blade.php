@@ -3,6 +3,7 @@
         $section = 'analytics';
         $titles = ['dashboard' => 'داشبورد', 'analytics' => 'تحلیل و آمار', 'customers' => 'مشتریان مستقیم', 'resellers' => 'نمایندگان', 'contacts' => 'مشتریان نمایندگان'];
         $icons = ['dashboard' => 'o-squares-2x2', 'analytics' => 'o-chart-bar', 'customers' => 'o-users', 'resellers' => 'o-user-group', 'contacts' => 'o-identification'];
+        $dateConfig = ['dateFormat' => 'Y-m-d', 'altInput' => false, 'locale' => 'fa', 'disableMobile' => true];
         $options = static fn (array $items) => collect($items)->map(fn ($name, $id) => ['id' => (string) $id, 'name' => $name])->values()->all();
         $number = static fn ($value) => \App\Support\PersianCalendar::number(number_format($value));
         $money = static fn ($rials) => $rials === null ? 'نامشخص' : \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
@@ -28,13 +29,13 @@
                     <x-select label="بازه گزارش" :options="$options(['today' => 'امروز', '7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', '90' => '۹۰ روز اخیر', 'all' => 'از ابتدا', 'custom' => 'بازه دلخواه'])" wire:model.live="period" />
                     @if ($period === 'custom')
                         <div>
-                            <x-datetime label="از تاریخ (میلادی)" wire:model.live="from" />
+                            <x-datepicker label="از تاریخ (میلادی)" wire:model.live="from" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($from !== '')
                                 <p class="mt-1 text-xs text-base-content/70">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($from) }}</bdi></p>
                             @endif
                         </div>
                         <div>
-                            <x-datetime label="تا تاریخ (میلادی)" wire:model.live="until" />
+                            <x-datepicker label="تا تاریخ (میلادی)" wire:model.live="until" :config="$dateConfig" icon="o-calendar" clearable />
                             @if ($until !== '')
                                 <p class="mt-1 text-xs text-base-content/70">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($until) }}</bdi></p>
                             @endif
