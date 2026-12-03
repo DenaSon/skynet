@@ -136,11 +136,7 @@ final class DispatchTelegramNotification implements ShouldQueue
                     'last_failure' => $e->category,
                     'updated_at' => now(),
                 ]);
-            if ($filtering) {
-                Log::log($e->category === 'obsolete_filtering_notice' ? 'info' : 'warning', 'Filtering notification unavailable', [
-                    'delivery_id' => $this->deliveryId, 'event_type' => $row->event_type, 'reason' => $e->category,
-                ]);
-            }
+            $this->logFilteringUnavailable($row, $e);
         } catch (Throwable $error) {
             if ($filtering) {
                 DB::table('telegram_notification_deliveries')
@@ -169,5 +165,16 @@ final class DispatchTelegramNotification implements ShouldQueue
                     'updated_at' => now(),
                 ]);
         }
+    }
+
+    private function logFilteringUnavailable(object $row, NotificationUnavailable $error): void
+    {
+        if (! in_array($row->event_type, FilteringGroupDestination::EVENTS, true)) {
+            return;
+        }
+
+        Log::log($error->category === 'obsolete_filtering_notice' ? 'info' : 'warning', 'Filtering notification unavailable', [
+            'delivery_id' => $this->deliveryId, 'event_type' => $row->event_type, 'reason' => $error->category,
+        ]);
     }
 }
