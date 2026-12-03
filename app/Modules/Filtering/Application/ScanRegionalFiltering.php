@@ -10,6 +10,8 @@ use App\Support\Health\NodeTcpProbe;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /** FLT-03: independently gated, budgeted Iran TCP scans; no operational writes. */
@@ -20,6 +22,8 @@ final readonly class ScanRegionalFiltering
     private const WINDOW_SECONDS = 720;
 
     private const MAX_CONTINUITY_WINDOW_SECONDS = 3600;
+
+    private const TARGET_LOCK_SECONDS = 90;
 
     public function __construct(
         private NodeTcpProbe $targets,
@@ -39,7 +43,9 @@ final readonly class ScanRegionalFiltering
             // Strict mode rejects unverified inbound associations, CDN aliases,
             // disabled/disconnected Nodes and every non-public/ambiguous target.
             $targets = $this->targets->targets(true);
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            Log::warning('Filtering regional target discovery unavailable', ['exception_type' => class_basename($error)]);
+
             return 0;
         }
 
@@ -72,105 +78,146 @@ final readonly class ScanRegionalFiltering
 
         try {
             $nodes = $this->provider->iranNodes();
-        } catch (Throwable) {
+        } catch (RuntimeException) {
+            // The adapter logs provider failures; deliberate cooldown is quiet.
+            $nodes = [];
+        } catch (Throwable $error) {
+            Log::warning('Filtering regional probe discovery failed', ['exception_type' => class_basename($error)]);
             $nodes = [];
         }
 
         $checked = 0;
         foreach ($targets as $uuid => $endpoint) {
-            if (DB::table('filtering_checks')->where('module', 'regional')
-                ->where('node_uuid', $uuid)->where('observed_at', '>=', now()->subMinutes(2))->exists()) {
+            try {
+                $lock = Cache::lock('filtering:regional:target:'.$uuid, self::TARGET_LOCK_SECONDS);
+                if (! $lock->get()) {
+                    continue;
+                }
+            } catch (Throwable $error) {
+                Log::warning('Filtering regional target lock unavailable', ['node_uuid' => $uuid, 'exception_type' => class_basename($error)]);
+
                 continue;
             }
 
-            $counts = [];
-            $round = 'unknown';
             try {
-                if (count($nodes) >= 4) {
-                    $counts = $this->provider->tcp($endpoint['ip'], $endpoint['port'], $nodes);
-                    $round = RegionalRoundClassifier::classify($counts);
+                if ($this->scanTarget($uuid, $endpoint, $nodes, $continuityWindow)) {
+                    $checked++;
                 }
-            } catch (Throwable) {
-                // Provider outage/429/timeout/malformed metadata are UNKNOWN,
-                // never a completed failed probe.
+            } finally {
+                $lock->release();
             }
-
-            $observed = CarbonImmutable::instance(now())->utc()->startOfMinute();
-            $previous = DB::table('filtering_checks')
-                ->where('node_uuid', $uuid)->where('module', 'regional')
-                ->where('observed_at', '<', $observed)
-                ->orderByDesc('observed_at')->first(['observed_at', 'outcome', 'evidence']);
-            $elapsed = $previous === null ? PHP_INT_MAX
-                : $observed->timestamp - CarbonImmutable::parse($previous->observed_at)->timestamp;
-            $prior = $previous === null ? 'unknown'
-                : RegionalRoundClassifier::classify($this->decode($previous->evidence));
-            $consecutive = $elapsed > 0 && $elapsed <= $continuityWindow
-                && $previous !== null && $previous->outcome !== 'unknown';
-            $current = $this->foundation->read($uuid)['affected_modules']['regional']['causes'] ?? [];
-            $current = is_array($current) ? $current : [];
-
-            $outcome = 'unknown';
-            $causes = [];
-            if ($round === 'possible' || $round === 'likely') {
-                // Preserve a confirmed LIKELY incident through weaker/pending
-                // rounds; recovery is only ever two qualified CLEAR rounds.
-                if (in_array('regional_likely', $current, true)) {
-                    $causes = ['regional_likely'];
-                    $outcome = 'disrupted';
-                } else {
-                    $causes = ['regional_possible'];
-                    $outcome = 'suspicious';
-                    if ($round === 'likely' && $consecutive && $prior === 'likely') {
-                        try {
-                            // A separate control TCP target from the *same Iran
-                            // vantage points* distinguishes broad reachability
-                            // failures from the Node-specific service issue.
-                            $control = $this->provider->tcp('1.1.1.1', 443, $nodes);
-                            if (RegionalRoundClassifier::externalControlHealthy($control)) {
-                                $causes = ['regional_likely'];
-                                $outcome = 'disrupted';
-                            } else {
-                                $outcome = 'unknown';
-                                $causes = [];
-                            }
-                        } catch (Throwable) {
-                            $outcome = 'unknown';
-                            $causes = [];
-                        }
-                    }
-                }
-            } elseif ($round === 'clear') {
-                if ($current === [] || ($consecutive && $prior === 'clear')) {
-                    $outcome = 'healthy';
-                } else {
-                    // First good round does not resolve a prior incident.
-                    $causes = $current;
-                    $outcome = in_array('regional_likely', $causes, true) ? 'disrupted' : 'suspicious';
-                }
-            }
-
-            $evidence = array_intersect_key($counts, array_fill_keys([
-                'completed_probes', 'failed_probes', 'pending_probes', 'asn_count',
-                'city_count', 'failed_asn_count', 'failed_city_count',
-            ], true));
-            if ($causes !== []) {
-                $evidence['causes'] = $causes;
-            }
-
-            DB::transaction(function () use ($uuid, $outcome, $observed, $evidence, $round, $consecutive, $prior): void {
-                $before = $this->foundation->read($uuid);
-                $after = $this->foundation->record($uuid, 'regional', $outcome, $observed, $evidence);
-                $incident = $after['incident_id'] ?? $before['incident_id'];
-                if ($incident !== null && $outcome !== 'unknown') {
-                    $confirmed = in_array($round, ['possible', 'likely'], true)
-                        && $consecutive && in_array($prior, ['possible', 'likely'], true);
-                    $this->alerts->sync($incident, 'regional', $confirmed);
-                }
-            }, 3);
-            $checked++;
         }
 
         return $checked;
+    }
+
+    /**
+     * @param  array{ip:string,port:int}  $endpoint
+     * @param  list<array{name:string,asn:string,city:string}>  $nodes
+     */
+    private function scanTarget(string $uuid, array $endpoint, array $nodes, int $continuityWindow): bool
+    {
+        if (DB::table('filtering_checks')->where('module', 'regional')
+            ->where('node_uuid', $uuid)->where('observed_at', '>=', now()->subMinutes(2))->exists()) {
+            return false;
+        }
+
+        $fingerprint = hash_hmac('sha256', $endpoint['ip'].':'.$endpoint['port'], (string) config('app.key'));
+        $counts = [];
+        $round = 'unknown';
+        try {
+            if (count($nodes) >= 4) {
+                $counts = $this->provider->tcp($endpoint['ip'], $endpoint['port'], $nodes);
+                $round = RegionalRoundClassifier::classify($counts);
+            }
+        } catch (RuntimeException) {
+            // Provider failures are already logged by the adapter; cooldown is quiet.
+        } catch (Throwable $error) {
+            Log::warning('Filtering regional probe failed', ['node_uuid' => $uuid, 'exception_type' => class_basename($error)]);
+        }
+
+        $observed = CarbonImmutable::instance(now())->utc()->startOfMinute();
+        $previous = DB::table('filtering_checks')
+            ->where('node_uuid', $uuid)->where('module', 'regional')
+            ->where('observed_at', '<', $observed)
+            ->orderByDesc('observed_at')->first(['observed_at', 'outcome', 'evidence']);
+        $elapsed = $previous === null ? PHP_INT_MAX
+            : $observed->timestamp - CarbonImmutable::parse($previous->observed_at)->timestamp;
+        $prior = $previous === null ? 'unknown'
+            : RegionalRoundClassifier::classify($this->decode($previous->evidence));
+        $previousEvidence = $previous === null ? null : json_decode((string) $previous->evidence, true);
+        $consecutive = $elapsed > 0 && $elapsed <= $continuityWindow
+            && $previous !== null && $previous->outcome !== 'unknown'
+            && is_array($previousEvidence) && ($previousEvidence['endpoint_fingerprint'] ?? null) === $fingerprint;
+        $current = $this->foundation->read($uuid)['affected_modules']['regional']['causes'] ?? [];
+        $current = is_array($current) ? $current : [];
+
+        $outcome = 'unknown';
+        $causes = [];
+        if ($round === 'possible' || $round === 'likely') {
+            // Preserve a confirmed LIKELY incident through weaker/pending
+            // rounds; recovery is only ever two qualified CLEAR rounds.
+            if (in_array('regional_likely', $current, true)) {
+                $causes = ['regional_likely'];
+                $outcome = 'disrupted';
+            } else {
+                $causes = ['regional_possible'];
+                $outcome = 'suspicious';
+                if ($round === 'likely' && $consecutive && $prior === 'likely') {
+                    try {
+                        // A separate control TCP target from the *same Iran
+                        // vantage points* distinguishes broad reachability
+                        // failures from the Node-specific service issue.
+                        $control = $this->provider->tcp('1.1.1.1', 443, $nodes);
+                        if (RegionalRoundClassifier::externalControlHealthy($control)) {
+                            $causes = ['regional_likely'];
+                            $outcome = 'disrupted';
+                        } else {
+                            Log::notice('Filtering regional control inconclusive', ['node_uuid' => $uuid]);
+                            $outcome = 'unknown';
+                            $causes = [];
+                        }
+                    } catch (RuntimeException) {
+                        $outcome = 'unknown';
+                        $causes = [];
+                    } catch (Throwable $error) {
+                        Log::warning('Filtering regional control failed', ['node_uuid' => $uuid, 'exception_type' => class_basename($error)]);
+                        $outcome = 'unknown';
+                        $causes = [];
+                    }
+                }
+            }
+        } elseif ($round === 'clear') {
+            if ($current === [] || ($consecutive && $prior === 'clear')) {
+                $outcome = 'healthy';
+            } else {
+                // First good round does not resolve a prior incident.
+                $causes = $current;
+                $outcome = in_array('regional_likely', $causes, true) ? 'disrupted' : 'suspicious';
+            }
+        }
+
+        $evidence = array_intersect_key($counts, array_fill_keys([
+            'completed_probes', 'failed_probes', 'pending_probes', 'asn_count',
+            'city_count', 'failed_asn_count', 'failed_city_count',
+        ], true));
+        $evidence['endpoint_fingerprint'] = $fingerprint;
+        if ($causes !== []) {
+            $evidence['causes'] = $causes;
+        }
+
+        DB::transaction(function () use ($uuid, $outcome, $observed, $evidence, $round, $consecutive, $prior): void {
+            $before = $this->foundation->read($uuid);
+            $after = $this->foundation->record($uuid, 'regional', $outcome, $observed, $evidence);
+            $incident = $after['incident_id'] ?? $before['incident_id'];
+            if ($incident !== null && $outcome !== 'unknown') {
+                $confirmed = in_array($round, ['possible', 'likely'], true)
+                    && $consecutive && in_array($prior, ['possible', 'likely'], true);
+                $this->alerts->sync($incident, 'regional', $confirmed);
+            }
+        }, 3);
+
+        return true;
     }
 
     /** Emergency confirmation: one per Node / 15 min and one provider-wide / 5 min. */
@@ -193,8 +240,10 @@ final readonly class ScanRegionalFiltering
             });
 
             return true;
-        } catch (Throwable) {
+        } catch (Throwable $error) {
             // A dead cache or queue must not affect Node incident persistence.
+            Log::warning('Filtering regional confirmation unavailable', ['exception_type' => class_basename($error)]);
+
             return false;
         }
     }
