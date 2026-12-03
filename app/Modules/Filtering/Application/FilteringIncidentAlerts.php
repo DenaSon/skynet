@@ -92,7 +92,7 @@ final readonly class FilteringIncidentAlerts
         } elseif ($resolved && $openingLive) {
             $kind = 'recover';
             $type = 'FilteringRecovered';
-        } elseif (! $resolved && $opening !== null && $openingLive && $sourceState === 'disrupted'
+        } elseif (! $resolved && $openingLive && $sourceState === 'disrupted'
             && (FilteringIncidentNotice::eventState($incident, $opening)
                 ?? ($opening->state === 'sent' ? $incident->last_notified_state : null)) === 'suspicious') {
             $kind = 'escalate';
@@ -138,7 +138,7 @@ final readonly class FilteringIncidentAlerts
             'available_at' => now(),
             'updated_at' => now(),
         ];
-        if ($retryOpening && $opening !== null) {
+        if ($retryOpening) {
             // A known rejection did not deliver the message. Refresh the
             // sponsor on the same unique intent, retaining its event time.
             $inserted = DB::table('telegram_notification_deliveries')
