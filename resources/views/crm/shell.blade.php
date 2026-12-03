@@ -209,6 +209,7 @@
             <form wire:submit="previewCampaign" class="space-y-4">
                 <p class="text-sm text-base-content/70">فاز آزمایشی: هیچ پیامی ارسال نمی‌شود و چیزی در صف قرار نمی‌گیرد.</p>
                 <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
+                <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
                 <x-button type="submit" label="محاسبه و پیش‌نمایش" class="btn-primary btn-sm" wire:loading.attr="disabled" />
                 @error('campaignPreview')
                     <p class="text-sm text-error" role="alert">{{ $message }}</p>
@@ -220,6 +221,10 @@
                         <p>غیرفعال: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['inactive']) }} | بدون تماس معتبر: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['unreachable']) }}</p>
                         <p class="text-xs text-base-content/70">تماس معتبر به معنی رضایت تبلیغاتی نیست.</p>
                         <p class="whitespace-pre-wrap break-words">{{ $campaignPreview['text'] }}</p>
+                        @if (($campaignPreview['actionLabel'] ?? null) !== null)
+                            <x-button type="button" :label="$campaignPreview['actionLabel']" class="btn-success btn-sm" aria-label="دکمهٔ پیش‌نمایش: خرید سرویس" disabled />
+                            <p class="text-xs text-base-content/70">در بات، این دکمه صفحه انتخاب پلن را باز می‌کند و خرید انجام نمی‌دهد.</p>
+                        @endif
                     </div>
                     <x-button type="button" label="آزمون داخلی بدون ارسال" wire:click="simulateCampaignPreview" wire:loading.attr="disabled" class="btn-outline btn-sm" />
                     @if ($campaignSimulated)
