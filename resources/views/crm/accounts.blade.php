@@ -27,7 +27,7 @@
     <x-stat :value="'تعداد نتایج: '.\App\Support\PersianCalendar::number(number_format($rows->total()))" icon="o-users" color="text-primary" class="mb-3 !px-0 !py-1" />
     <x-table :headers="$headers" :rows="$rows" :sort-by="$sortBy" with-pagination>
         @scope('cell_name', $row, $resellers)
-            <x-button :label="$row->name" :link="route($resellers ? 'crm.resellers.show' : 'crm.customers.show', ['id' => $row->id])" class="btn-ghost btn-sm text-primary" />
+            <x-button :label="$row->name" :link="route($resellers ? 'crm.resellers.show' : 'crm.customers.show', ['id' => $row->id])" no-wire-navigate wire:click.prevent="openProfile({{ $row->id }})" class="btn-ghost btn-sm text-primary" />
         @endscope
         @scope('cell_is_active', $row)
             <x-badge :value="$row->is_active ? 'فعال' : 'غیرفعال'" :class="$row->is_active ? 'badge-success badge-soft' : 'badge-error badge-soft'" />
