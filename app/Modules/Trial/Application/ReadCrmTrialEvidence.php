@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Trial\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 final readonly class ReadCrmTrialEvidence
@@ -41,6 +43,15 @@ final readonly class ReadCrmTrialEvidence
         }
 
         return $result;
+    }
+
+    /** Recorded activation evidence only; not usage or live service status. */
+    public function activationsBetween(int $actorId, Carbon $from, Carbon $until): Builder
+    {
+        $this->access->handle($actorId);
+
+        return DB::table('trial_claims')->where('activated_at', '>=', $from)->where('activated_at', '<', $until)
+            ->select('user_id', 'activated_at');
     }
 
     /** @return array{claimed:bool,state:string,activatedAt:?string,endedAt:?string,endReason:?string} */

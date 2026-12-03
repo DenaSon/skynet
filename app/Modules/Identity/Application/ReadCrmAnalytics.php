@@ -6,6 +6,8 @@ namespace App\Modules\Identity\Application;
 
 use App\Modules\Billing\Application\ReadAdminCashReceipts;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
+use App\Modules\Sales\Application\ReadCrmSales;
+use App\Modules\Trial\Application\ReadCrmTrialEvidence;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
@@ -25,6 +27,8 @@ final readonly class ReadCrmAnalytics
         private ReadAdminBusinessReport $business,
         private ReadAdminCashReceipts $cash,
         private AssertBillingAccess $billingAccess,
+        private ReadCrmSales $crmSales,
+        private ReadCrmTrialEvidence $trials,
     ) {}
 
     /** @param  array<string, mixed> $filters
@@ -189,6 +193,13 @@ final readonly class ReadCrmAnalytics
             $salesRials = array_sum(array_column($trend, 'salesRials'));
             $cashRials = $cashTrend === null ? null : array_sum(array_column($trend, 'cashRials'));
             $renewals = (int) ($totals->renewals ?? 0);
+            $orders = (int) ($totals->orders_count ?? 0);
+            $buyers = (int) ($totals->buyers ?? 0);
+            $repeatBuyers = DB::query()->fromSub(
+                (clone $selected)->select('buyer_id')->groupBy('buyer_id')->havingRaw('COUNT(DISTINCT order_id) >= 2'),
+                'repeat_buyers',
+            )->count();
+            $conversion = $this->conversionMetrics($actorId, $from, $until);
 
             return [
                 'trend' => $trend,
@@ -198,9 +209,13 @@ final readonly class ReadCrmAnalytics
                 'previousCashRials' => $priorCash,
                 'previousSelectedRials' => $previousSelected,
                 'selectedRials' => (int) ($totals->revenue ?? 0),
-                'buyers' => (int) ($totals->buyers ?? 0),
-                'newPurchases' => (int) ($totals->orders_count ?? 0) - $renewals,
+                'buyers' => $buyers,
+                'newPurchases' => $orders - $renewals,
                 'renewals' => $renewals,
+                'averageOrderRials' => $orders === 0 ? null : (int) round((int) ($totals->revenue ?? 0) / $orders),
+                'repeatBuyers' => $repeatBuyers,
+                'repeatBuyerPercent' => $buyers === 0 ? null : $repeatBuyers / $buyers * 100.0,
+                'conversion' => $conversion,
                 'channels' => $channels,
                 'top' => $top,
                 'products' => $products,
@@ -208,6 +223,54 @@ final readonly class ReadCrmAnalytics
                 'end' => $end->copy()->subSecond()->format('Y-m-d'),
             ];
         });
+    }
+
+    /**
+     * Current direct-account cohorts, independent of the selected purchase channel.
+     * First recorded canonical purchase is measured across channels up to the report cutoff.
+     *
+     * @return array{registered:int,registeredConverted:int,registrationPercent:?float,trialEligible:int,trialConverted:int,trialPercent:?float,averageFirstPurchaseHours:?float}
+     */
+    private function conversionMetrics(int $actorId, Carbon $from, Carbon $until): array
+    {
+        $historyStart = $from->copy()->min(Carbon::parse('1970-01-01', 'UTC'));
+        $firstPurchases = $this->crmSales->purchaseDates($actorId, $historyStart, $until);
+        $activations = $this->trials->activationsBetween($actorId, $from, $until);
+        $registered = 'accounts.created_at >= ? AND accounts.created_at < ?';
+        $converted = "$registered AND purchases.first_purchase_at >= accounts.created_at";
+        // Pre-existing buyers (including same-second evidence) are not trial conversion candidates.
+        $eligibleTrial = 'trials.activated_at >= accounts.created_at AND (purchases.first_purchase_at IS NULL OR purchases.first_purchase_at > trials.activated_at)';
+        $convertedTrial = "$eligibleTrial AND purchases.first_purchase_at IS NOT NULL";
+        $elapsed = DB::connection()->getDriverName() === 'sqlite'
+            ? "(strftime('%s', purchases.first_purchase_at) - strftime('%s', accounts.created_at)) / 3600.0"
+            : 'TIMESTAMPDIFF(SECOND, accounts.created_at, purchases.first_purchase_at) / 3600.0';
+
+        $row = DB::query()->fromSub($this->directory->commercialAccounts($actorId, false), 'accounts')
+            ->leftJoinSub($firstPurchases, 'purchases', 'purchases.buyer_id', '=', 'accounts.id')
+            ->leftJoinSub($activations, 'trials', 'trials.user_id', '=', 'accounts.id')
+            ->where(static fn (Builder $query) => $query->whereBetween('accounts.created_at', [$from, $until])->orWhereNotNull('trials.activated_at'))
+            ->selectRaw("COUNT(CASE WHEN $registered THEN 1 END) as registered,
+                COUNT(CASE WHEN $converted THEN 1 END) as registered_converted,
+                COUNT(CASE WHEN $eligibleTrial THEN 1 END) as trial_eligible,
+                COUNT(CASE WHEN $convertedTrial THEN 1 END) as trial_converted,
+                AVG(CASE WHEN $converted THEN $elapsed END) as average_hours",
+                [$from, $until, $from, $until, $from, $until])
+            ->first();
+
+        $registrationCount = (int) ($row->registered ?? 0);
+        $registrationConverted = (int) ($row->registered_converted ?? 0);
+        $trialEligible = (int) ($row->trial_eligible ?? 0);
+        $trialConverted = (int) ($row->trial_converted ?? 0);
+
+        return [
+            'registered' => $registrationCount,
+            'registeredConverted' => $registrationConverted,
+            'registrationPercent' => $registrationCount === 0 ? null : $registrationConverted / $registrationCount * 100.0,
+            'trialEligible' => $trialEligible,
+            'trialConverted' => $trialConverted,
+            'trialPercent' => $trialEligible === 0 ? null : $trialConverted / $trialEligible * 100.0,
+            'averageFirstPurchaseHours' => isset($row->average_hours) ? (float) $row->average_hours : null,
+        ];
     }
 
     private function filterPurchases(Builder $query, string $channel, ?int $resellerId): Builder

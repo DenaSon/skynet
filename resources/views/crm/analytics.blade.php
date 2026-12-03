@@ -7,6 +7,7 @@
         $options = static fn (array $items) => collect($items)->map(fn ($name, $id) => ['id' => (string) $id, 'name' => $name])->values()->all();
         $number = static fn ($value) => \App\Support\PersianCalendar::number(number_format($value));
         $money = static fn ($rials) => $rials === null ? 'نامشخص' : \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
+        $percent = static fn ($value) => $value === null ? 'نامشخص' : \App\Support\PersianCalendar::number(number_format($value, 1)).'٪';
         $comparison = static function ($current, $previous) {
             if ($current === null || $previous === null || $previous === 0) {
                 return 'تغییر نسبت به دوره قبل: نامشخص';
@@ -46,7 +47,7 @@
                         <x-input label="شناسه نماینده (اختیاری)" type="number" min="1" wire:model.live.debounce.500ms="reseller" />
                     @endif
                 </div>
-                <p class="mt-3 text-xs text-base-content/70">فیلتر کانال و نماینده فقط بخش «خریدهای انتخاب‌شده» را محدود می‌کند. شاخص‌های کل کسب‌وکار و ثبت‌نام مستقل‌اند.</p>
+                <p class="mt-3 text-xs text-base-content/70">فیلتر کانال و نماینده فقط بخش «خریدهای انتخاب‌شده» را محدود می‌کند. شاخص‌های کل کسب‌وکار، ثبت‌نام و تبدیل مشتریان مستقل‌اند.</p>
                 <p wire:loading.delay class="mt-2 text-sm text-base-content/60" role="status">در حال دریافت اطلاعات...</p>
             </x-card>
 
@@ -81,6 +82,15 @@
                         <x-chart id="analytics-registrations" wire:model="charts.registrations" x-crm-chart-cleanup class="h-64 w-full" />
                     </x-card>
                 </div>
+                <x-card title="تبدیل مشتریان مستقیم" subtitle="گروه‌های ثبت‌نام یا فعال‌سازی تست در بازه گزارش؛ مشاهده تا پایان همان بازه" class="border border-base-300">
+                    <div class="crm-metric-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        <x-stat title="تبدیل ثبت‌نام به اولین خرید" :value="$percent($data['conversion']['registrationPercent'])" :description="$number($data['conversion']['registeredConverted']).' از '.$number($data['conversion']['registered']).' ثبت‌نام'" icon="o-user-plus" class="crm-tone-blue" />
+                        <x-stat title="تبدیل تست به اولین خرید" :value="$percent($data['conversion']['trialPercent'])" :description="$number($data['conversion']['trialConverted']).' از '.$number($data['conversion']['trialEligible']).' تست واجد شرایط'" icon="o-sparkles" class="crm-tone-green" />
+                        <x-stat title="میانگین زمان تا اولین خرید" :value="$data['conversion']['averageFirstPurchaseHours'] === null ? 'نامشخص' : \App\Support\PersianCalendar::number(number_format($data['conversion']['averageFirstPurchaseHours'], 1)).' ساعت'" description="از عضویت؛ فقط ثبت‌نام‌های تبدیل‌شده" icon="o-clock" />
+                    </div>
+                    <p class="mt-3 text-xs text-base-content/70">فقط حساب‌های مشتری مستقیم بر اساس نقش فعلی. اولین خرید معتبر ثبت‌شده در همه کانال‌ها ملاک است. در شاخص تست، خریداران قبل یا هم‌زمان با فعال‌سازی حذف می‌شوند. ثبت‌نام یا تست‌های اخیر فرصت کمتری برای تبدیل داشته‌اند؛ این شاخص مصرف واقعی تست یا نرخ تبدیل نهایی نیست.</p>
+                </x-card>
+
                 <x-card title="۱۰ نماینده برتر" subtitle="خرید تسویه‌شده نزد دناگیت، نه فروش خرده‌فروشی" class="border border-base-300">
                     @if (isset($charts['resellers']))
                         <x-chart id="analytics-resellers" wire:model="charts.resellers" x-crm-chart-cleanup class="h-80 w-full" />
@@ -100,6 +110,10 @@
                     <x-card class="border border-base-300"><x-stat title="خریداران یکتای کل بازه" :value="$number($data['buyers'])" icon="o-users" /></x-card>
                     <x-card class="border border-base-300"><x-stat title="خرید جدید" :value="$number($data['newPurchases'])" icon="o-shopping-bag" /></x-card>
                     <x-card class="border border-base-300"><x-stat title="تمدید" :value="$number($data['renewals'])" icon="o-arrow-path" /></x-card>
+                </div>
+                <div class="crm-metric-grid grid gap-3 sm:grid-cols-2">
+                    <x-card class="border border-base-300"><x-stat title="میانگین مبلغ سفارش" :value="$money($data['averageOrderRials'])" description="مبلغ تسویه‌شده تقسیم بر تعداد سفارش معتبر متمایز" icon="o-currency-dollar" /></x-card>
+                    <x-card class="border border-base-300"><x-stat title="نرخ خرید مجدد در بازه" :value="$percent($data['repeatBuyerPercent'])" :description="$number($data['repeatBuyers']).' از '.$number($data['buyers']).' خریدار؛ حداقل دو سفارش معتبر در همین بازه'" icon="o-arrow-path" /></x-card>
                 </div>
                 <div class="grid gap-4 xl:grid-cols-2">
                     <x-card title="روند خرید انتخاب‌شده" subtitle="بر اساس کانال و نماینده انتخابی، تومان" class="min-w-0 border border-base-300">
