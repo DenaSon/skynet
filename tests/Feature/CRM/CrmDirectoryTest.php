@@ -921,12 +921,12 @@ it('measures recorded conversion cohorts and repeat purchases with explicit cuto
         'registrationPercent' => 50.0,
         'trialEligible' => 3,
         'trialConverted' => 1,
-        'trialPercent' => 100 / 3,
+        'trialPercent' => 1 / 3 * 100.0,
         'averageFirstPurchaseHours' => 24.0,
     ])
         ->and($all['averageOrderRials'])->toBe(250_000)
         ->and($all['repeatBuyers'])->toBe(1)
-        ->and($all['repeatBuyerPercent'])->toBe(100 / 3);
+        ->and($all['repeatBuyerPercent'])->toBe(1 / 3 * 100.0);
 
     $selected = $reader->handle($root->id, ['period' => '7', 'channel' => 'reseller', 'reseller' => $reseller->id]);
     expect($selected['conversion'])->toBe($all['conversion'])
