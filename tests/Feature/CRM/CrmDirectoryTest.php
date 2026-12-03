@@ -409,6 +409,66 @@ it('renders real profile links for populated directories and dashboard', functio
     $this->get($base)->assertOk()->assertSee($base.'/resellers/'.$reseller->id, false);
 });
 
+it('restores customer and reseller directory criteria and page through an explicit profile return link', function (): void {
+    $root = crm01bUser('super-admin');
+    $member = crm01bUser('member', ['name' => 'Return fixture customer']);
+    $reseller = crm01bUser('reseller', ['name' => 'Return fixture reseller']);
+    crm01bOrder($member, 'direct', 100_000);
+    crm01bOrder($reseller, 'reseller', 200_000);
+    $base = 'https://crm.denagate.ir/admin/crm';
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+    foreach (['customers' => $member, 'resellers' => $reseller] as $section => $account) {
+        $html = $this->get($base.'/'.$section)->assertOk()->getContent() ?: '';
+        expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+        $response = $this->postJson($url, ['components' => [[
+            'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+            'updates' => [
+                'period' => 'custom', 'from' => '2026-11-27', 'until' => '2026-11-27',
+                'registeredFrom' => '2026-11-27', 'search' => 'Return fixture', 'status' => 'active',
+                'purchase' => 'yes', 'advancedMode' => 'or',
+                'advancedConditions' => [['field' => 'orders', 'operator' => 'gte', 'value' => '1']],
+                'sortBy' => ['column' => 'name', 'direction' => 'asc'],
+            ],
+            'calls' => [['path' => '', 'method' => 'setPage', 'params' => [2]]],
+        ]]], ['X-Livewire' => 'true'])->assertOk();
+        $response = $this->postJson($url, ['components' => [[
+            'snapshot' => $response->json('components.0.snapshot'),
+            'updates' => [],
+            'calls' => [['path' => '', 'method' => 'openProfile', 'params' => [$account->id]]],
+        ]]], ['X-Livewire' => 'true'])->assertOk();
+        $redirect = $response->json('components.0.effects.redirect');
+        expect($redirect)->toStartWith($base.'/'.$section.'/'.$account->id.'?return=')
+            ->not->toContain('Return fixture');
+        $token = request()->session()->get('crm.directory_return.'.$section.'.token');
+        $returnUrl = $base.'/'.$section.'?return='.$token;
+        $this->get($redirect)->assertOk()->assertSee($returnUrl, false)->assertSee('خط زمانی');
+        $html = $this->get($returnUrl)->assertOk()->getContent() ?: '';
+        expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+        $state = json_decode(htmlspecialchars_decode($matches[1], ENT_QUOTES), true, flags: JSON_THROW_ON_ERROR)['data'];
+        expect($state['period'])->toBe('custom')
+            ->and($state['from'])->toBe('2026-11-27')
+            ->and($state['until'])->toBe('2026-11-27')
+            ->and($state['registeredFrom'])->toBe('2026-11-27')
+            ->and($state['search'])->toBe('Return fixture')
+            ->and($state['status'])->toBe('active')
+            ->and($state['purchase'])->toBe('yes')
+            ->and($state['advancedMode'])->toBe('or')
+            ->and($state['advancedConditions'][0][0][0]['field'] ?? $state['advancedConditions'][0][0]['field'] ?? null)->not->toBeNull()
+            ->and($state['sortBy'][0]['column'])->toBe('name')
+            ->and($state['sortBy'][0]['direction'])->toBe('asc')
+            ->and($state['paginators'][0]['page'])->toBe(2);
+
+        $plain = $this->get($base.'/'.$section.'/'.$account->id)->assertOk()->getContent() ?: '';
+        expect($plain)->not->toContain($returnUrl);
+        $html = $this->get($base.'/'.$section.'?return=invalid')->assertOk()->getContent() ?: '';
+        expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+        $state = json_decode(htmlspecialchars_decode($matches[1], ENT_QUOTES), true, flags: JSON_THROW_ON_ERROR)['data'];
+        expect($state['period'])->toBe('all')->and($state['search'])->toBe('')->and($state['paginators'][0]['page'])->toBe(1);
+    }
+    Http::assertNothingSent();
+});
+
 it('keeps local services available when the reporting period on another tab is incomplete', function (): void {
     $root = crm01bUser('super-admin');
     $member = crm01bUser('member');
