@@ -122,7 +122,10 @@ final class Shell extends Component
         unset($this->advancedConditions[$index]['valueTo']);
         $this->advancedConditions[$index]['operator'] = 'eq';
         $this->advancedConditions[$index]['value'] = match ($value) {
-            'last_seen', 'first_purchase', 'last_purchase', 'registered_date' => '',
+            'last_seen', 'first_purchase', 'last_purchase', 'registered_date', 'trial_activated_date', 'trial_ended_date' => '',
+            'trial_state' => 'ended',
+            'trial_end_reason' => 'traffic',
+            'sales_bot_status' => 'reachable',
             'performance_tier' => 'gold',
             'performance_state' => 'ranked',
             'rw_status' => 'ACTIVE',

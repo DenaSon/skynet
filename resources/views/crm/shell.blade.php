@@ -16,6 +16,13 @@
             'active' => 'فعال بودن حساب',
             'telegram' => 'اتصال تلگرام',
             'trial' => 'شاهد فعال‌سازی تست',
+            'trial_state' => 'وضعیت ثبت‌شده تست',
+            'trial_end_reason' => 'علت ثبت‌شده پایان تست',
+            'trial_activated_date' => 'تاریخ فعال‌سازی تست (میلادی)',
+            'trial_ended_date' => 'تاریخ پایان تست (میلادی)',
+            'trial_ended_days' => 'روزهای گذشته از پایان تست',
+            'sales_bot_status' => 'وضعیت دسترسی بات فروش',
+            'interaction_count' => 'تعداد تعاملات ثبت‌شده بات فروش',
             'seen' => 'شاهد تعامل با بات فروش',
             'last_seen' => 'تاریخ آخرین تعامل بات فروش (میلادی)',
             'first_purchase' => 'تاریخ اولین خرید معتبر (میلادی)',
@@ -32,7 +39,7 @@
             'rw_remaining_mb' => 'حجم باقی‌مانده اشتراک (مگابایت)',
         ];
         if ($section === 'resellers') {
-            $fields = array_diff_key($fields, array_flip(['telegram', 'trial', 'seen', 'last_seen', 'first_purchase_days', 'last_seen_days']));
+            $fields = array_diff_key($fields, array_flip(['telegram', 'trial', 'trial_state', 'trial_end_reason', 'trial_activated_date', 'trial_ended_date', 'trial_ended_days', 'sales_bot_status', 'interaction_count', 'seen', 'last_seen', 'first_purchase_days', 'last_seen_days']));
             $fields += [
                 'registered_date' => 'تاریخ عضویت حساب (میلادی)',
                 'last_purchase_days' => 'روزهای گذشته از آخرین خرید نمایندگی',

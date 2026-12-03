@@ -2282,3 +2282,136 @@ it('opens and saves reseller advanced filters through the existing Mary UI Livew
         ->and($presets->list($root->id, 'resellers'))->toHaveCount(1);
     Http::assertNothingSent();
 });
+
+it('filters recorded trial lifecycle, local completion reason and dates without conflating absence with failure', function (): void {
+    $root = crm01bUser('super-admin');
+    $ended = crm01bUser('member');
+    $time = crm01bUser('member');
+    $active = crm01bUser('member');
+    $failed = crm01bUser('member');
+    $none = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
+    foreach ([
+        [$ended, 'ended', 'traffic', '2026-11-25 00:00:00', '2026-11-25 00:30:00'],
+        [$time, 'ended', 'time', '2026-11-26 20:00:00', '2026-11-26 21:00:00'],
+        [$active, 'active', null, '2026-11-27 08:00:00', null],
+        [$failed, 'failed', null, null, null],
+        [$reseller, 'ended', 'traffic', '2026-11-25 00:00:00', '2026-11-25 00:30:00'],
+    ] as $index => [$user, $state, $reason, $activated, $endedAt]) {
+        DB::table('trial_claims')->insert([
+            'user_id' => $user->id, 'telegram_user_id' => 9998000 + $index,
+            'phone_fingerprint' => hash('sha256', 'crm-f06-trial-'.$index),
+            'state' => $state, 'activated_at' => $activated, 'ended_at' => $endedAt, 'end_reason' => $reason,
+            'created_at' => now()->subDays(3), 'updated_at' => now(),
+        ]);
+    }
+
+    $reader = app(ReadCrmDirectory::class);
+    $ids = static function (array $conditions, string $mode = 'and') use ($reader, $root): array {
+        return collect($reader->handle($root->id, 'customers', crm01bFilters([
+            'period' => 'today', 'advancedConditions' => $conditions, 'advancedMode' => $mode,
+        ]))['rows']->items())->pluck('id')->map(static fn ($id): int => (int) $id)->sort()->values()->all();
+    };
+    expect($ids([['field' => 'trial_state', 'operator' => 'eq', 'value' => 'ended']]))->toBe([$ended->id, $time->id])
+        ->and($ids([['field' => 'trial_state', 'operator' => 'eq', 'value' => 'none']]))->toBe([$none->id])
+        ->and($ids([['field' => 'trial_state', 'operator' => 'eq', 'value' => 'failed']]))->toBe([$failed->id])
+        ->and($ids([['field' => 'trial_end_reason', 'operator' => 'eq', 'value' => 'traffic']]))->toBe([$ended->id])
+        ->and($ids([['field' => 'trial_end_reason', 'operator' => 'eq', 'value' => 'unknown']]))->toBe([])
+        ->and($ids([['field' => 'trial_ended_date', 'operator' => 'eq', 'value' => '2026-11-27']]))->toBe([$time->id])
+        ->and($ids([['field' => 'trial_activated_date', 'operator' => 'between', 'value' => '2026-11-25', 'valueTo' => '2026-11-26']]))->toBe([$ended->id, $time->id])
+        ->and($ids([['field' => 'trial_ended_days', 'operator' => 'gte', 'value' => '2']]))->toBe([$ended->id])
+        ->and($ids([
+            ['field' => 'trial_state', 'operator' => 'eq', 'value' => 'active'],
+            ['field' => 'trial_end_reason', 'operator' => 'eq', 'value' => 'traffic'],
+        ], 'or'))->toBe([$ended->id, $active->id]);
+
+    $criteria = crm01bFilters(['segment' => 'off', 'advancedMode' => 'and', 'advancedConditions' => [
+        ['field' => 'trial_end_reason', 'operator' => 'eq', 'value' => 'traffic'],
+        ['field' => 'trial_ended_days', 'operator' => 'gte', 'value' => '2'],
+    ]]);
+    $manager = app(ManageCrmSavedFilters::class);
+    $preset = $manager->save($root->id, 'تست پایان‌یافته', $criteria);
+    expect($manager->load($root->id, $preset)['criteria']['advancedConditions'])->toBe($criteria['advancedConditions']);
+    $export = json_decode(app(ExportCrmDirectory::class)->handle($root->id, 'customers', $criteria, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    expect(array_column($export['rows'], 'id'))->toBe([$ended->id]);
+
+    $profile = app(ReadCrmProfile::class)->handle($root->id, $ended->id, false, crm01cFilters());
+    expect($profile['trial']['state'])->toBe('ended')->and($profile['trial']['endReason'])->toBe('traffic');
+    Http::assertNothingSent();
+});
+
+it('filters current linked Sales Bot contact separately from recorded interaction counts', function (): void {
+    $root = crm01bUser('super-admin');
+    $reachable = crm01bUser('member');
+    $blocked = crm01bUser('member');
+    $stale = crm01bUser('member');
+    $unknown = crm01bUser('member');
+    foreach ([[$reachable, 998801, 998801, 'reachable'], [$blocked, 998802, 998802, 'blocked'], [$stale, 998803, 998804, 'reachable']] as [$user, $linked, $chat, $status]) {
+        TelegramAccount::query()->create(['user_id' => $user->id, 'telegram_user_id' => $linked]);
+        DB::table('telegram_bot_contacts')->insert([
+            'user_id' => $user->id, 'bot_key' => 'sales', 'chat_id' => $chat,
+            'delivery_status' => $status, 'last_seen_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+    $reader = app(ReadCrmDirectory::class);
+    $ids = static function (string $field, string $value, string $operator = 'eq') use ($reader, $root): array {
+        return collect($reader->handle($root->id, 'customers', crm01bFilters([
+            'period' => 'today', 'advancedConditions' => [['field' => $field, 'operator' => $operator, 'value' => $value]],
+        ]))['rows']->items())->pluck('id')->map(static fn ($id): int => (int) $id)->sort()->values()->all();
+    };
+    expect($ids('sales_bot_status', 'reachable'))->toBe([$reachable->id])
+        ->and($ids('sales_bot_status', 'blocked'))->toBe([$blocked->id])
+        ->and($ids('sales_bot_status', 'unknown'))->toBe([$stale->id, $unknown->id])
+        ->and($ids('interaction_count', '0'))->toBe([]);
+
+    foreach ([[$reachable, 999801], [$reachable, 999802], [$stale, 999803]] as [$user, $update]) {
+        DB::table('sales_bot_interactions')->insert([
+            'user_id' => $user->id, 'update_id' => $update, 'kind' => 'callback', 'recorded_at' => now()->subDays(2),
+        ]);
+    }
+    expect($ids('interaction_count', '2', 'gte'))->toBe([$reachable->id])
+        ->and($ids('interaction_count', '0'))->toBe([$blocked->id, $unknown->id])
+        ->and(app(ReadCrmInteractions::class)->handle($root->id, $stale->id)['currentDeliveryStatus'])->toBe('unknown')
+        ->and(app(ReadCrmInteractions::class)->handle($root->id, $reachable->id)['recordedCount'])->toBe(2);
+
+    foreach ([
+        ['field' => 'trial_state', 'operator' => 'neq', 'value' => 'ended'],
+        ['field' => 'trial_end_reason', 'operator' => 'eq', 'value' => 'invented'],
+        ['field' => 'trial_ended_days', 'operator' => 'gte', 'value' => '-1'],
+        ['field' => 'sales_bot_status', 'operator' => 'eq', 'value' => 'consented'],
+    ] as $invalid) {
+        expect(fn () => $reader->handle($root->id, 'customers', crm01bFilters(['advancedConditions' => [$invalid]])))->toThrow(ValidationException::class);
+    }
+    expect(fn () => $reader->handle($root->id, 'resellers', crm01bFilters(['advancedConditions' => [
+        ['field' => 'sales_bot_status', 'operator' => 'eq', 'value' => 'reachable'],
+    ]])))->toThrow(ValidationException::class);
+    Http::assertNothingSent();
+});
+
+it('renders and applies the new lifecycle criteria through real Livewire requests', function (): void {
+    $root = crm01bUser('super-admin');
+    $member = crm01bUser('member');
+    crm01bUser('member');
+    DB::table('trial_claims')->insert([
+        'user_id' => $member->id, 'telegram_user_id' => 999811,
+        'phone_fingerprint' => hash('sha256', 'crm-f06-ui'), 'state' => 'ended',
+        'activated_at' => now()->subDay(), 'ended_at' => now()->subHours(20),
+        'end_reason' => 'time', 'created_at' => now()->subDay(), 'updated_at' => now(),
+    ]);
+    $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))
+        ->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent() ?: '';
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+        'updates' => ['advancedFiltersOpen' => true],
+        'calls' => [['path' => '', 'method' => 'addAdvancedCondition', 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $response = $this->postJson($url, ['components' => [[
+        'snapshot' => $response->json('components.0.snapshot'),
+        'updates' => ['advancedConditions.0.field' => 'trial_state'],
+        'calls' => [],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    expect($response->json('components.0.effects.html'))->toContain('پایان‌یافته', 'تعداد نتایج: ۱');
+    Http::assertNothingSent();
+});
