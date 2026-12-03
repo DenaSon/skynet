@@ -157,7 +157,9 @@ final readonly class ManageAdminArianetFloatingIps
                 'action_id' => $receipt['action_id'], 'updated_at' => now(),
             ]);
         } catch (ArianetCloudWriteRejected $exception) {
-            $this->transition($id, 'reserved', 'failed', true);
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'reserved')->update([
+                'status' => 'failed', 'active_key' => null, 'failure_code' => $exception->providerCode ?? 'provider_rejected', 'updated_at' => now(),
+            ]);
             CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
         } catch (Throwable $exception) {
             $this->transition($id, 'reserved', 'uncertain', false);
@@ -376,7 +378,8 @@ final readonly class ManageAdminArianetFloatingIps
         return ['id' => (int) $row->id, 'operation' => $row->operation, 'status' => $row->status,
             'floatingId' => $row->floating_id === null ? null : (int) $row->floating_id,
             'actionId' => $row->action_id === null ? null : (int) $row->action_id,
-            'snapshot' => self::decode($row->snapshot), 'createdAt' => $row->created_at];
+            'snapshot' => self::decode($row->snapshot), 'createdAt' => $row->created_at,
+            'failureCode' => $row->failure_code];
     }
 
     /** @param array<string,mixed> $snapshot */

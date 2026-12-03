@@ -11,6 +11,10 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use SergiX44\Nutgram\Nutgram;
+use SergiX44\Nutgram\Telegram\Properties\ChatType;
+use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
+use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
 
 uses(RefreshDatabase::class);
 
@@ -201,6 +205,7 @@ it('never resends uncertain purchases, permits explicit quiet review and disting
     $next = $ops->preparePurchase($actor->id, 'ovh');
     $ops->confirm($actor->id, $next['id'], $next['token']);
     expect($ops->status($actor->id, $next['id'])['status'])->toBe('failed')
+        ->and($ops->status($actor->id, $next['id'])['failureCode'])->toBe('plan_sold_out')
         ->and(fip02Mutations())->toBe(2);
 });
 
@@ -239,4 +244,21 @@ it('retains accepted state on mismatched action or nonterminal result and suppor
     $ops->reconcile($actor->id, $intent['id']);
     expect($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted')
         ->and(fip02Mutations())->toBe(1);
+});
+
+it('routes the private Admin Floating IP preview with Rich confirmation and no provider write before consent', function (): void {
+    fip02Fake();
+    fip02Root();
+    $bot = Nutgram::fake();
+    require base_path('app/Interfaces/Telegram/routes/admin.php');
+    $bot->setCommonUser(TelegramUser::make(996501, false, 'Root'));
+    $bot->setCommonChat(Chat::make(996501, ChatType::PRIVATE));
+    $bot->hearCallbackQueryData('fip:catalog:1')->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('fip2:buy:ovh')->reply()->assertCalled('editMessageText');
+    expect(DB::table('arianet_cloud_floating_operations')->where('status', 'prepared')->count())->toBe(1)
+        ->and(fip02Mutations())->toBe(0);
+    $bot->setCommonChat(Chat::make(-1001234, ChatType::GROUP));
+    $bot->hearCallbackQueryData('fip2:buy:ovh')->reply();
+    expect(DB::table('arianet_cloud_floating_operations')->count())->toBe(1)
+        ->and(fip02Mutations())->toBe(0);
 });

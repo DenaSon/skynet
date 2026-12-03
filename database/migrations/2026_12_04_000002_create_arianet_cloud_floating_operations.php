@@ -20,6 +20,7 @@ return new class extends Migration
             $table->string('token_hash', 64)->unique();
             $table->json('snapshot');
             $table->string('status', 24);
+            $table->string('failure_code', 64)->nullable();
             $table->unsignedBigInteger('action_id')->nullable();
             $table->timestamp('expires_at');
             $table->timestamps();

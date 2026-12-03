@@ -190,6 +190,16 @@ final readonly class AdminArianetFloatingIpUi
         $row = $this->operations->status($actor, $id);
         $fields = ['عملیات' => self::operation($row['operation']), 'وضعیت' => self::state($row['status'])]
             + self::snapshotFields($row['snapshot']);
+        if ($row['failureCode'] !== null) {
+            $fields['علت رد درخواست'] = match ($row['failureCode']) {
+                'plan_sold_out', 'datacenter_unavailable', 'datacenter_closed' => 'ظرفیت یا ارائه آی‌پی در دیتاسنتر فعلاً ممکن نیست.',
+                'quota_exceeded' => 'سهمیه حساب تکمیل شده است.',
+                'insufficient_balance', 'not_enough_balance' => 'موجودی حساب کافی نیست.',
+                'locked', 'server_locked' => 'منبع در حال انجام عملیات دیگری است.',
+                'identity_needed' => 'احراز هویت حساب لازم است.',
+                default => 'درخواست از سوی ارائه‌دهنده رد شد.',
+            };
+        }
         $fields['شناسه درخواست'] = (string) $id;
         $fields['شناسه آی‌پی'] = $row['floatingId'] === null ? 'نامشخص' : (string) $row['floatingId'];
         $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
