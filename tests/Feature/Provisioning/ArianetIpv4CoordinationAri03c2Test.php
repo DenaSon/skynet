@@ -7,6 +7,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -385,6 +386,9 @@ it('runs the complete Node and DNS sequence in a single queue execution after Cl
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($coordination->status($actor, ARI8_SERVER)['stage'])->toBe('completed')
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
+    $registry = app(NetworkIpRegistry::class);
+    expect($registry->findId(ARI8_OLD))->not->toBeNull()
+        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId(ARI8_NEW))->where('active', 1)->count())->toBe(2);
 });
 
 it('ignores Node name, connection flags, profile, inbound and Host display metadata changes', function (): void {
@@ -516,9 +520,11 @@ it('does not repeat an ambiguous Node write and resumes after GET verifies the n
     expect($service->status($root['user']->id, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
 
+    expect(app(NetworkIpRegistry::class)->findId(ARI8_NEW))->toBeNull();
     $service->reconcile($root['user']->id, ARI8_SERVER);
     $service->continueDns($root['user']->id, ARI8_SERVER);
 
+    expect(app(NetworkIpRegistry::class)->findId(ARI8_NEW))->not->toBeNull();
     expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
     Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', [

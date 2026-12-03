@@ -258,7 +258,7 @@ final readonly class AdminNodesUi
             return true;
         }
         $this->save($root, ['stage' => 'node_port', 'name' => $name, 'address' => $address]);
-        $this->render($bot, "➕ ثبت نود آماده — گام ۲ از ۴\n\nپورت ارتباط نود با پنل را ارسال کنید.\nپورت پیش‌فرض نصب دناگیت: 2222\n\nاین پورت با پورت SSH و اتصال کاربران متفاوت است.", $this->cancelKeyboard());
+        $this->render($bot, "➕ ثبت نود آماده — گام ۲ از ۴\n\nپورت ارتباط نود با پنل را ارسال کنید.\nپورت پیش‌فرض نصب دناگیت: 2222\n\nاین پورت با پورت SSH و اتصال کاربران متفاوت است.".NetworkIpWarning::suffix($address), $this->cancelKeyboard());
 
         return true;
     }
@@ -347,6 +347,7 @@ final readonly class AdminNodesUi
         $this->save($root, $state);
         $title = '➕ ثبت نود آماده — گام ۴ از ۴';
         $notice = 'با تأیید، درخواست ساخت نود ارسال می‌شود. از تأیید دوباره خودداری کنید.';
+        $warning = NetworkIpWarning::forAddress($state['address']);
         $fields = [
             'نام' => $this->safe($state['name']),
             'IP مدیریتی' => $this->safe($state['address']),
@@ -361,8 +362,9 @@ final readonly class AdminNodesUi
             $rows .= '<tr><td>'.$label.'</td><td><b>'.$escaped.'</b></td></tr>';
             $fallback .= $label.': '.$escaped."\n";
         }
-        $fallback .= "\n".$notice;
-        $rich = '<h2>'.$title.'</h2><table bordered striped compact>'.$rows.'</table><footer>'.$notice.'</footer>';
+        $fallback .= "\n".$notice.($warning === '' ? '' : "\n\n".$warning);
+        $rich = '<h2>'.$title.'</h2><table bordered striped compact>'.$rows.'</table>'
+            .($warning === '' ? '' : '<p>'.$warning.'</p>').'<footer>'.$notice.'</footer>';
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('✅ تأیید ساخت', callback_data: 'node1:apply:'.$token, style: ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'node1:cancel'));

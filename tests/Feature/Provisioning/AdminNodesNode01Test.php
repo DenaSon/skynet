@@ -8,6 +8,7 @@ use App\Interfaces\Telegram\Support\AdminNodesUi;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminNodes;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\NodeSshPreflight;
 use GuzzleHttp\Psr7\Request as TelegramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
@@ -190,6 +192,7 @@ it('guides Admin name/address, profile, inbound, preview and a one-use provider 
     $actors = node01Actors();
     config()->set('services.remnawave.writes_enabled', true);
     node01FakeProvider(includeExisting: false);
+    $ipId = app(NetworkIpRegistry::class)->register('194.5.192.133');
     $bot = node01Bot();
     $ui = app(AdminNodesUi::class);
 
@@ -210,6 +213,7 @@ it('guides Admin name/address, profile, inbound, preview and a one-use provider 
     expect(Cache::get($key))->toBeNull();
     $bot->hearCallbackQueryData('node1:apply:'.$draft['token'])->reply()->assertCalled('editMessageText');
 
+    expect(DB::table('network_ip_assignments')->where('network_ip_id', $ipId)->where('active', 1)->count())->toBe(1);
     Http::assertSentCount(6);
     Http::assertSent(static fn (Request $r): bool => $r->method() === 'POST'
         && $r->url() === 'https://remna.node01.test/api/nodes'
@@ -227,6 +231,7 @@ it('renders registration preview Rich RTL and preserves escaped data and callbac
     $actors = node01Actors();
     config()->set('services.remnawave.writes_enabled', true);
     node01FakeProvider();
+    app(NetworkIpRegistry::class)->register('194.5.192.133');
     $key = TelegramBotContext::current()->cacheKey('node01:draft:'.$actors['root']->id);
     Cache::put($key, [
         'stage' => 'inbounds', 'name' => 'New & Node', 'address' => '194.5.192.133',
@@ -249,7 +254,7 @@ it('renders registration preview Rich RTL and preserves escaped data and callbac
             $richKeyboard = collect($arguments)->first(static fn ($arg): bool => $arg instanceof InlineKeyboardMarkup);
             expect($rich)->toBeInstanceOf(InputRichMessage::class)
                 ->and($rich->is_rtl)->toBeTrue()
-                ->and($rich->html)->toContain('<table bordered striped compact>', '<footer>', 'New &amp; Node', 'Main &lt;Test&gt;', '194.5.192.133', '2222', 'ورودی‌های انتخاب‌شده')
+                ->and($rich->html)->toContain('<table bordered striped compact>', '<footer>', 'New &amp; Node', 'Main &lt;Test&gt;', '194.5.192.133', '2222', 'ورودی‌های انتخاب‌شده', 'قبلاً در بانک آی‌پی ثبت شده است')
                 ->not->toContain('Main <Test>');
             expect($richKeyboard)->toBeInstanceOf(InlineKeyboardMarkup::class)
                 ->and(json_encode($richKeyboard, JSON_THROW_ON_ERROR))->toContain('node1:apply:'.Cache::get($key)['token'], 'node1:cancel');
@@ -263,7 +268,7 @@ it('renders registration preview Rich RTL and preserves escaped data and callbac
         $bot->shouldReceive($callback ? 'editMessageText' : 'sendMessage')->once()
             ->andReturnUsing(function (...$arguments) use (&$richKeyboard): null {
                 $keyboard = collect($arguments)->first(static fn ($arg): bool => $arg instanceof InlineKeyboardMarkup);
-                expect($arguments[0])->toContain('New &amp; Node', 'Main &lt;Test&gt;', '194.5.192.133', '2222', 'ورودی‌های انتخاب‌شده')
+                expect($arguments[0])->toContain('New &amp; Node', 'Main &lt;Test&gt;', '194.5.192.133', '2222', 'ورودی‌های انتخاب‌شده', 'قبلاً در بانک آی‌پی ثبت شده است')
                     ->not->toContain('Main <Test>');
                 expect($keyboard)->toBe($richKeyboard)
                     ->and(in_array('HTML', $arguments, true))->toBeTrue();
@@ -357,6 +362,7 @@ it('consumes confirmation even if provider response is uncertain and never retri
     $bot->hearCallbackQueryData('node1:apply:'.$token)->reply();
     expect(Cache::get($key))->toBeNull();
     expect(collect(Http::recorded())->filter(static fn ($pair): bool => $pair[0]->method() === 'POST'))->toHaveCount(1);
+    expect(app(NetworkIpRegistry::class)->findId('194.5.192.133'))->toBeNull();
 });
 
 it('revalidates chosen profile/inbounds and current root authority immediately before a write', function (): void {

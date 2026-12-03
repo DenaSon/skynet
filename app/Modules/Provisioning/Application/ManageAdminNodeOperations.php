@@ -79,6 +79,9 @@ final readonly class ManageAdminNodeOperations
                 if ($mode === 'edit') {
                     $response = $api->update($actual['uuid'], $changes);
                     $this->assertIdentity($response, $actual['uuid']);
+                    if (($response['address'] ?? null) === $changes['address']) {
+                        app(NetworkIpRegistry::class)->capturePrimary('node_management', $actual['uuid'], $changes['address']);
+                    }
                 } elseif ($mode === 'enable') {
                     $response = $api->enable($actual['uuid']);
                     $this->assertIdentity($response, $actual['uuid']);

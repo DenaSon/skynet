@@ -6,8 +6,10 @@ namespace App\Modules\Provisioning\Application;
 
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Local IP registry. Assignments record observed resource associations,
@@ -34,10 +36,7 @@ final class NetworkIpRegistry
     public function assign(string $address, string $resourceType, string $resourceId): int
     {
         $packed = $this->pack($address);
-        if (preg_match('/\A[a-z][a-z0-9_-]{0,31}\z/', $resourceType) !== 1
-            || preg_match('/\A[\x21-\x7e]{1,128}\z/', $resourceId) !== 1) {
-            throw new InvalidArgumentException('Invalid network IP resource identity.');
-        }
+        $this->validateResource($resourceType, $resourceId);
 
         return DB::transaction(function () use ($packed, $resourceType, $resourceId): int {
             $ipId = $this->registerPacked($packed);
@@ -77,6 +76,53 @@ final class NetworkIpRegistry
             ->where('id', $assignmentId)
             ->where('active', 1)
             ->update(['active' => null, 'released_at' => now()]) === 1;
+    }
+
+    /**
+     * Capture a verified single-primary-address observation from an existing
+     * operation. Use a dedicated resource type for each single-address role.
+     * A known previous literal is retained, without inventing allocation dates.
+     * Registry failures must never change the outcome of an upstream mutation.
+     */
+    public function capturePrimary(string $resourceType, string $resourceId, string $address, ?string $previousAddress = null): void
+    {
+        try {
+            $this->validateResource($resourceType, $resourceId);
+            DB::transaction(function () use ($resourceType, $resourceId, $address, $previousAddress): void {
+                $isIp = filter_var($address, FILTER_VALIDATE_IP) !== false;
+                if (! $isIp && filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false) {
+                    throw new InvalidArgumentException('Invalid observed primary address.');
+                }
+
+                if ($previousAddress !== null && filter_var($previousAddress, FILTER_VALIDATE_IP) !== false
+                    && (! $isIp || $this->pack($previousAddress) !== $this->pack($address))) {
+                    $this->register($previousAddress);
+                }
+
+                $assignmentId = $isIp ? $this->assign($address, $resourceType, $resourceId) : null;
+                $previous = DB::table('network_ip_assignments')
+                    ->where('resource_type', $resourceType)
+                    ->where('resource_id', $this->binaryLiteral($resourceId))
+                    ->where('active', 1);
+
+                if ($assignmentId !== null) {
+                    $previous->where('id', '<>', $assignmentId);
+                }
+
+                $previous->update(['active' => null, 'released_at' => now()]);
+            });
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.capture_failed', ['exception_type' => $exception::class]);
+        }
+    }
+
+    private function validateResource(string $resourceType, string $resourceId): void
+    {
+        if (preg_match('/\A[a-z][a-z0-9_-]{0,31}\z/', $resourceType) !== 1
+            || preg_match('/\A[\x21-\x7e]{1,128}\z/', $resourceId) !== 1) {
+            throw new InvalidArgumentException('Invalid network IP resource identity.');
+        }
+
     }
 
     private function registerPacked(string $packed): int

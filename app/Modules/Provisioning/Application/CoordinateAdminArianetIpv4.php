@@ -628,6 +628,9 @@ final readonly class CoordinateAdminArianetIpv4
         if ($updated !== 1) {
             throw new RuntimeException('Verified IPv4 step could not be committed to its journal.');
         }
+        if ($state['steps'][$index]['kind'] === 'node') {
+            app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
+        }
     }
 
     /** MySQL stores normalized JSON; compare JSON values rather than serialized text. */

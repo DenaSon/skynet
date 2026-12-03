@@ -440,6 +440,9 @@ jobs:
       - name: Verify provider-independent IP registry on disposable MySQL
         run: vendor/bin/pest tests/Feature/Provisioning/NetworkIpRegistryTest.php
 
+      - name: Verify IP registry capture in existing Node flows on disposable MySQL
+        run: vendor/bin/pest tests/Feature/Provisioning/AdminNodesNode01Test.php tests/Feature/Provisioning/AdminNodeReplacementNw05Test.php
+
       - name: Migrate disposable MySQL database
         run: php artisan migrate --force
 
