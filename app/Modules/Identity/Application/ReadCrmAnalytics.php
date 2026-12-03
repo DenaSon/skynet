@@ -214,7 +214,7 @@ final readonly class ReadCrmAnalytics
                 'renewals' => $renewals,
                 'averageOrderRials' => $orders === 0 ? null : (int) round((int) ($totals->revenue ?? 0) / $orders),
                 'repeatBuyers' => $repeatBuyers,
-                'repeatBuyerPercent' => $buyers === 0 ? null : $repeatBuyers / $buyers * 100,
+                'repeatBuyerPercent' => $buyers === 0 ? null : $repeatBuyers / $buyers * 100.0,
                 'conversion' => $conversion,
                 'channels' => $channels,
                 'top' => $top,
@@ -265,10 +265,10 @@ final readonly class ReadCrmAnalytics
         return [
             'registered' => $registrationCount,
             'registeredConverted' => $registrationConverted,
-            'registrationPercent' => $registrationCount === 0 ? null : $registrationConverted / $registrationCount * 100,
+            'registrationPercent' => $registrationCount === 0 ? null : $registrationConverted / $registrationCount * 100.0,
             'trialEligible' => $trialEligible,
             'trialConverted' => $trialConverted,
-            'trialPercent' => $trialEligible === 0 ? null : $trialConverted / $trialEligible * 100,
+            'trialPercent' => $trialEligible === 0 ? null : $trialConverted / $trialEligible * 100.0,
             'averageFirstPurchaseHours' => isset($row->average_hours) ? (float) $row->average_hours : null,
         ];
     }
