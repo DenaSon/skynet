@@ -210,6 +210,12 @@
                 <p class="text-sm text-base-content/70">فاز آزمایشی: هیچ پیامی ارسال نمی‌شود و چیزی در صف قرار نمی‌گیرد.</p>
                 <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
                 <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
+                <details class="space-y-2 rounded-lg border border-base-300 p-3">
+                    <summary class="cursor-pointer">زمان‌بندی آزمایشی (اختیاری)</summary>
+                    <x-select label="موعد نمونه" :options="$options(['none' => 'بدون زمان‌بندی', 'now' => 'همین حالا', 'in_24h' => '۲۴ ساعت دیگر', 'stopped' => 'متوقف'])" wire:model="campaignSchedule" />
+                    <x-select label="حداقل فاصله بین پیام‌ها" :options="$options(['1' => '۱ روز', '3' => '۳ روز', '7' => '۷ روز'])" wire:model="campaignCooldownDays" />
+                    <p class="text-xs text-base-content/70">فقط روی سابقهٔ ساختگی امتحان می‌شود و هیچ برنامه‌ای ذخیره نمی‌شود.</p>
+                </details>
                 <x-button type="submit" label="محاسبه و پیش‌نمایش" class="btn-primary btn-sm" wire:loading.attr="disabled" />
                 @error('campaignPreview')
                     <p class="text-sm text-error" role="alert">{{ $message }}</p>
@@ -229,6 +235,17 @@
                     <x-button type="button" label="آزمون داخلی بدون ارسال" wire:click="simulateCampaignPreview" wire:loading.attr="disabled" class="btn-outline btn-sm" />
                     @if ($campaignSimulated)
                         <p class="text-sm text-success" role="status">آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.</p>
+                        @if ($scheduleSample = $this->campaignScheduleSample)
+                            <div class="space-y-1 rounded-lg border border-base-300 p-3" aria-label="نتیجهٔ زمان‌بندی آزمایشی">
+                                <p class="font-semibold">نتیجهٔ زمان‌بندی با دادهٔ ساختگی</p>
+                                @if ($scheduleSample['state'] === 'stopped')
+                                    <p>سناریو متوقف است؛ هیچ مخاطبی انتخاب نمی‌شود.</p>
+                                @else
+                                    <p>{{ $scheduleSample['state'] === 'not_due' ? 'موعد فرضی هنوز نرسیده است.' : 'موعد فرضی رسیده است.' }}</p>
+                                    <p>در موعد فرضی: {{ \App\Support\PersianCalendar::number((string) $scheduleSample['eligible']) }} نفر خارج از محدودیت تکرار، {{ \App\Support\PersianCalendar::number((string) $scheduleSample['coolingDown']) }} نفر در محدودیت تکرار</p>
+                                @endif
+                            </div>
+                        @endif
                         @if ($sampleReport = $this->campaignAttributionSample)
                             <div class="space-y-1 rounded-lg border border-base-300 p-3" aria-label="نمونهٔ گزارش کمپین">
                                 <p class="font-semibold">نمونهٔ گزارش کمپین با دادهٔ ساختگی</p>

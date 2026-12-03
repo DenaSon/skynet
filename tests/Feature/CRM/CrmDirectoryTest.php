@@ -2996,7 +2996,7 @@ it('previews the complete filtered campaign audience and simulates without sendi
     expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.')
         ->not->toContain('نمونهٔ گزارش کمپین با دادهٔ ساختگی');
     $staleAction = $post($simulated->json('components.0.snapshot'), 'simulateCampaignPreview', ['campaignAction' => 'buy_service']);
-    expect($staleAction->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند')
+    expect($staleAction->json('components.0.effects.html'))->toContain('متن، دکمه، زمان‌بندی یا مخاطبان تغییر کرده‌اند')
         ->not->toContain('آزمون پیش‌نمایش انجام شد');
 
     $invalidAction = $post($staleAction->json('components.0.snapshot'), 'previewCampaign', ['campaignAction' => 'sales:buy']);
@@ -3016,9 +3016,31 @@ it('previews the complete filtered campaign audience and simulates without sendi
         'بازهٔ انتساب: ۷ روز',
     );
 
+    $staleSchedule = $post($buySimulated->json('components.0.snapshot'), 'simulateCampaignPreview', ['campaignSchedule' => 'in_24h']);
+    expect($staleSchedule->json('components.0.effects.html'))->toContain('متن، دکمه، زمان‌بندی یا مخاطبان تغییر کرده‌اند')
+        ->not->toContain('نتیجهٔ زمان‌بندی با دادهٔ ساختگی');
+
+    $invalidSchedule = $post($staleSchedule->json('components.0.snapshot'), 'previewCampaign', ['campaignCooldownDays' => '90']);
+    expect($invalidSchedule->json('components.0.effects.html'))->toContain('فاصلهٔ معتبر بین پیام‌ها را انتخاب کنید.');
+    $schedulePreview = $post($invalidSchedule->json('components.0.snapshot'), 'previewCampaign', ['campaignCooldownDays' => '3']);
+    expect($schedulePreview->json('components.0.effects.html'))->toContain('تماس معتبر بات فروش: ۱')
+        ->not->toContain('نتیجهٔ زمان‌بندی با دادهٔ ساختگی');
+
+    $scheduleSimulation = $post($schedulePreview->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($scheduleSimulation->json('components.0.effects.html'))->toContain(
+        'نتیجهٔ زمان‌بندی با دادهٔ ساختگی',
+        'موعد فرضی هنوز نرسیده است.',
+        '۳ نفر خارج از محدودیت تکرار، ۱ نفر در محدودیت تکرار',
+    );
+
+    $stopPreview = $post($scheduleSimulation->json('components.0.snapshot'), 'previewCampaign', ['campaignSchedule' => 'stopped']);
+    $stopSimulation = $post($stopPreview->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($stopSimulation->json('components.0.effects.html'))->toContain('سناریو متوقف است؛ هیچ مخاطبی انتخاب نمی‌شود.')
+        ->not->toContain('نفر خارج از محدودیت تکرار');
+
     DB::table('telegram_bot_contacts')->where('user_id', $included->id)->update(['delivery_status' => 'blocked']);
-    $changed = $post($buySimulated->json('components.0.snapshot'), 'simulateCampaignPreview');
-    expect($changed->json('components.0.effects.html'))->toContain('متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.')
+    $changed = $post($stopSimulation->json('components.0.snapshot'), 'simulateCampaignPreview');
+    expect($changed->json('components.0.effects.html'))->toContain('متن، دکمه، زمان‌بندی یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.')
         ->not->toContain('نمونهٔ گزارش کمپین با دادهٔ ساختگی');
     expect(DB::table('telegram_notification_deliveries')->count())->toBe($before)
         ->and(DB::table('sales_orders')->count())->toBe($ordersBefore);

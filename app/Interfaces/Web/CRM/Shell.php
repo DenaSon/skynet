@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\ExportCrmDirectory;
 use App\Modules\Identity\Application\ManageCrmSavedFilters;
 use App\Modules\Identity\Application\PreviewCrmCampaignAudience;
 use App\Modules\Identity\Application\ReadCrmDirectory;
+use App\Modules\Identity\Application\SimulateCrmCampaignSchedule;
 use App\Modules\Identity\Application\SummarizeCrmCampaignAttribution;
 use App\Support\PersianCalendar;
 use Illuminate\Database\QueryException;
@@ -80,7 +81,11 @@ final class Shell extends Component
 
     public string $campaignAction = 'none';
 
-    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,actionLabel:?string,signature:string}|null */
+    public string $campaignSchedule = 'none';
+
+    public string $campaignCooldownDays = '3';
+
+    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,actionLabel:?string,schedule:array{delayHours:int,cooldownDays:int,stopped:bool}|null,signature:string}|null */
     #[Locked]
     public ?array $campaignPreview = null;
 
@@ -241,7 +246,7 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText', 'campaignAction'], true)) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
             $this->resetPage();
         }
     }
@@ -265,6 +270,17 @@ final class Shell extends Component
             : null;
     }
 
+    /** @return array{state:'due'|'not_due'|'stopped',eligible:int,coolingDown:int}|null */
+    #[Computed]
+    public function campaignScheduleSample(): ?array
+    {
+        $schedule = $this->campaignPreview['schedule'] ?? null;
+
+        return $this->campaignSimulated && $schedule !== null
+            ? app(SimulateCrmCampaignSchedule::class)->sample($schedule['delayHours'], $schedule['cooldownDays'], $schedule['stopped'])
+            : null;
+    }
+
     private function prepareCampaign(bool $simulate): void
     {
         abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
@@ -273,16 +289,22 @@ final class Shell extends Component
         $previous = $this->campaignPreview;
         $this->campaignPreview = null;
         $this->campaignSimulated = false;
-        $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction']);
+        $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays']);
         $this->campaignText = trim($this->campaignText);
         $this->validate([
             'campaignText' => 'required|string|max:4096',
             'campaignAction' => 'required|in:none,buy_service',
+            'campaignSchedule' => 'required|in:none,now,in_24h,stopped',
+            'campaignCooldownDays' => 'required|in:1,3,7',
         ], [
             'campaignText.required' => 'متن پیام را وارد کنید.',
             'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
             'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
             'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+            'campaignSchedule.required' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
+            'campaignSchedule.in' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
+            'campaignCooldownDays.required' => 'فاصلهٔ معتبر بین پیام‌ها را انتخاب کنید.',
+            'campaignCooldownDays.in' => 'فاصلهٔ معتبر بین پیام‌ها را انتخاب کنید.',
         ]);
 
         try {
@@ -302,15 +324,20 @@ final class Shell extends Component
         $action = $this->campaignAction === 'buy_service'
             ? ['label' => 'خرید سرویس', 'callback' => 'sales:buy']
             : null;
-        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText, $action]), (string) config('app.key'));
+        $schedule = $this->campaignSchedule === 'none' ? null : [
+            'delayHours' => $this->campaignSchedule === 'in_24h' ? 24 : 0,
+            'cooldownDays' => (int) $this->campaignCooldownDays,
+            'stopped' => $this->campaignSchedule === 'stopped',
+        ];
+        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText, $action, $schedule]), (string) config('app.key'));
         unset($audience['fingerprint']);
         if ($simulate && ($previous === null || ! hash_equals($previous['signature'], $signature))) {
-            $this->addError('campaignPreview', 'متن، دکمه یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
+            $this->addError('campaignPreview', 'متن، دکمه، زمان‌بندی یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
 
             return;
         }
 
-        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null, 'signature' => $signature];
+        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null, 'schedule' => $schedule, 'signature' => $signature];
         $this->campaignSimulated = $simulate;
     }
 
