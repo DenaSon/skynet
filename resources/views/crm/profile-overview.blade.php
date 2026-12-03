@@ -2,6 +2,9 @@
     $summary = $data['summary'];
     $interaction = $data['interactions'];
     $trial = $data['trial'];
+    $trialStates = ['none' => 'بدون درخواست ثبت‌شده', 'reserved' => 'درخواست ثبت‌شده', 'provisioning' => 'در حال فعال‌سازی', 'active' => 'فعال در سوابق داخلی', 'ended' => 'پایان‌یافته', 'failed' => 'ناموفق', 'needs_review' => 'نیازمند بررسی', 'unknown' => 'نامشخص'];
+    $trialEndReasons = ['traffic' => 'اتمام حجم', 'time' => 'اتمام زمان', 'unknown' => 'نامشخص'];
+    $deliveryStates = ['reachable' => 'در دسترس طبق آخرین شاهد', 'blocked' => 'مسدود', 'unknown' => 'نامشخص'];
     $date = static fn ($value) => $value === null ? 'نامشخص' : \App\Support\PersianCalendar::utcDateTime((string) $value);
 @endphp
 <div class="crm-metric-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -42,7 +45,13 @@
         <x-stat title="اولین خرید معتبر در بازه" :value="$date($summary['firstPurchaseAt'])" />
         <x-stat title="آخرین خرید معتبر در بازه" :value="$date($summary['lastPurchaseAt'])" />
         @if (! $reseller)
-            <x-stat title="تست رایگان" :value="$trial['activatedAt'] !== null ? 'فعال‌سازی ثبت‌شده' : ($trial['claimed'] ? 'درخواست ثبت‌شده' : 'بدون درخواست ثبت‌شده')" />
+            <x-stat title="دسترسی بات فروش" :value="$deliveryStates[$interaction['currentDeliveryStatus']]" description="حساب تلگرام متصل فعلی" icon="o-chat-bubble-left-ellipsis" />
+            <x-stat title="تست رایگان" :value="$trialStates[$trial['state']]" description="وضعیت ثبت‌شده، نه اعتبار زنده" />
+            @if ($trial['claimed'])
+                <x-stat title="زمان فعال‌سازی تست" :value="$date($trial['activatedAt'])" />
+                <x-stat title="زمان پایان تست" :value="$date($trial['endedAt'])" />
+                <x-stat title="علت پایان تست" :value="$trialEndReasons[$trial['endReason'] ?? 'unknown']" />
+            @endif
         @endif
     </div>
     <p class="mt-4 text-sm text-base-content/60">اولین رویداد ثبت‌شده در سیستم: <bdi dir="ltr">{{ $date($interaction['firstObservedAt']) }}</bdi>. این زمان تضمین پوشش کامل تاریخچه نیست. تعداد تعاملات ثبت‌شده، تعداد کل تعاملات گذشته کاربر محسوب نمی‌شود.</p>
