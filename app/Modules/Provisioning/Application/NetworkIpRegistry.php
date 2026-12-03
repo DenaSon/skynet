@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Application;
 
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -18,6 +20,12 @@ use Throwable;
 final class NetworkIpRegistry
 {
     public const HEALTH_UNKNOWN = 0;
+
+    public const HEALTH_CLEAR = 1;
+
+    public const HEALTH_POSSIBLE = 2;
+
+    public const HEALTH_LIKELY = 3;
 
     public function findId(string $address): ?int
     {
@@ -116,13 +124,42 @@ final class NetworkIpRegistry
         }
     }
 
+    /**
+     * Record the latest regional TCP round for the actual tested IP, not the
+     * Node UUID or its incident state. No allocation is inferred from a probe.
+     */
+    public function recordRegionalObservation(string $address, string $round, DateTimeInterface $observedAt): void
+    {
+        try {
+            $status = match ($round) {
+                'clear' => self::HEALTH_CLEAR,
+                'possible' => self::HEALTH_POSSIBLE,
+                'likely' => self::HEALTH_LIKELY,
+                'unknown' => self::HEALTH_UNKNOWN,
+                default => throw new InvalidArgumentException('Invalid regional observation.'),
+            };
+            $observed = CarbonImmutable::instance($observedAt)->utc()->startOfSecond();
+            $id = $this->register($address);
+
+            DB::table('network_ips')->where('id', $id)
+                ->where(function ($query) use ($observed): void {
+                    $query->whereNull('last_checked_at')->orWhere('last_checked_at', '<', $observed);
+                })->update([
+                    'health_status' => $status,
+                    'last_checked_at' => $observed,
+                    'updated_at' => now(),
+                ]);
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.observation_failed', ['exception_type' => $exception::class]);
+        }
+    }
+
     private function validateResource(string $resourceType, string $resourceId): void
     {
         if (preg_match('/\A[a-z][a-z0-9_-]{0,31}\z/', $resourceType) !== 1
             || preg_match('/\A[\x21-\x7e]{1,128}\z/', $resourceId) !== 1) {
             throw new InvalidArgumentException('Invalid network IP resource identity.');
         }
-
     }
 
     private function registerPacked(string $packed): int

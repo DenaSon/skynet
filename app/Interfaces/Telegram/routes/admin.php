@@ -29,6 +29,7 @@ use App\Interfaces\Telegram\Support\AdminHostBatchUi;
 use App\Interfaces\Telegram\Support\AdminHostOperationsUi;
 use App\Interfaces\Telegram\Support\AdminHostsUi;
 use App\Interfaces\Telegram\Support\AdminManagementKpiUi;
+use App\Interfaces\Telegram\Support\AdminNetworkIpUi;
 use App\Interfaces\Telegram\Support\AdminNodeBatchUi;
 use App\Interfaces\Telegram\Support\AdminNodeGeoCheckUi;
 use App\Interfaces\Telegram\Support\AdminNodeMetricsUi;
@@ -310,6 +311,22 @@ $bot->onCallbackQueryData('host2:batch:apply:{token}', function (Nutgram $bot, s
 });
 $bot->onCallbackQueryData('host2:batch:cancel', function (Nutgram $bot): void {
     app(AdminHostBatchUi::class)->cancel($bot);
+});
+
+$bot->onCommand('ipbank', function (Nutgram $bot): void {
+    app(AdminNetworkIpUi::class)->page($bot);
+});
+$bot->onCommand('iplookup {address}', function (Nutgram $bot, string $address): void {
+    app(AdminNetworkIpUi::class)->search($bot, $address);
+});
+$bot->onCallbackQueryData('ipbank:list:{cursor}', function (Nutgram $bot, string $cursor): void {
+    app(AdminNetworkIpUi::class)->page($bot, $cursor);
+});
+$bot->onCallbackQueryData('ipbank:search', function (Nutgram $bot): void {
+    app(AdminNetworkIpUi::class)->searchHelp($bot);
+});
+$bot->onCallbackQueryData('ipbank:view:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
+    app(AdminNetworkIpUi::class)->detail($bot, $id, $cursor);
 });
 
 $bot->onCommand('nodes', function (Nutgram $bot): void {

@@ -6,6 +6,7 @@ namespace App\Modules\Filtering\Application;
 
 use App\Modules\Filtering\Infrastructure\CheckHostRegionalProbe;
 use App\Modules\Filtering\Jobs\ScanRegionalNodeJob;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Support\Health\NodeTcpProbe;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -216,6 +217,9 @@ final readonly class ScanRegionalFiltering
                 $this->alerts->sync($incident, 'regional', $confirmed);
             }
         }, 3);
+
+        // The per-IP registry must not inherit incidents from an earlier endpoint.
+        app(NetworkIpRegistry::class)->recordRegionalObservation($endpoint['ip'], $round, $observed);
 
         return true;
     }
