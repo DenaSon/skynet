@@ -139,11 +139,12 @@ it('provides an advisory exact lookup without creating rows or reserving an addr
     expect(NetworkIpWarning::forAddress('192.0.2.1'))->toBe('')
         ->and(NetworkIpWarning::forAddress('node.example.test'))->toBe('');
     $registry->register('192.0.2.1');
-    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toContain('قبلاً در بانک آی‌پی ثبت شده است')
+    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toBe('')
         ->and(DB::table('network_ips')->count())->toBe(1)
         ->and(DB::table('network_ip_assignments')->count())->toBe(0);
     $registry->capturePrimary('node_management', 'node-a', '192.0.2.1');
     expect(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(1);
+    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toContain('قبلاً در بانک آی‌پی ثبت شده است', now()->format('Y-m-d H:i:s'), 'دفعات تخصیص: 1');
 });
 
 it('logs a failed capture without propagating it into the existing operation', function (): void {
@@ -154,4 +155,24 @@ it('logs a failed capture without propagating it into the existing operation', f
         'exception_type' => InvalidArgumentException::class,
     ]);
     expect(DB::table('network_ips')->count())->toBe(0);
+});
+
+it('warns only about real Node history and includes previous allocation and release times', function (): void {
+    $registry = app(NetworkIpRegistry::class);
+    $this->travelTo(now()->startOfSecond());
+    $address = '192.0.2.24';
+    $registry->assign($address, 'server_primary', 'cloud-a');
+    expect(NetworkIpWarning::forAddress($address))->toBe('');
+
+    $assignment = $registry->assign($address, 'node_management', 'node-a');
+    $assignedAt = now()->format('Y-m-d H:i:s');
+    $this->travel(2)->minutes();
+    $registry->release($assignment);
+    $releasedAt = now()->format('Y-m-d H:i:s');
+    $registry->recordRegionalObservation($address, 'likely', now());
+
+    expect(NetworkIpWarning::forAddress($address))->toContain(
+        'دفعات تخصیص: 1', 'آخرین نود: node-a', $assignedAt, $releasedAt, 'اختلال گسترده در آزمون',
+    )->not->toContain('cloud-a');
+    expect(DB::table('network_ip_assignments')->count())->toBe(2);
 });

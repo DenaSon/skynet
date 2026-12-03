@@ -683,6 +683,7 @@ it('skips an overlapping regional target without counting a second observation',
 
 it('records each regional round against the actual probed address without inheriting Node incidents', function (): void {
     $registry = app(NetworkIpRegistry::class);
+    $registry->assign('8.8.8.8', 'node_management', FLT03_NODE);
     $GLOBALS['flt03_failed'] = [1, 2, 3, 4, 5, 6, 7, 8];
     flt03Scan();
 
@@ -693,10 +694,13 @@ it('records each regional round against the actual probed address without inheri
     $GLOBALS['flt03_endpoint_ip'] = '9.9.9.9';
     $GLOBALS['flt03_failed'] = [];
     flt03Scan(10);
+    expect($registry->findId('9.9.9.9'))->toBeNull();
+    $registry->capturePrimary('node_management', FLT03_NODE, '9.9.9.9');
+    flt03Scan(10);
 
     $newId = $registry->findId('9.9.9.9');
     expect($newId)->not->toBeNull()
         ->and((int) DB::table('network_ips')->find($newId)->health_status)->toBe(NetworkIpRegistry::HEALTH_CLEAR)
         ->and((int) DB::table('network_ips')->find($oldId)->health_status)->toBe(NetworkIpRegistry::HEALTH_LIKELY)
-        ->and(DB::table('network_ip_assignments')->count())->toBe(0);
+        ->and(DB::table('network_ip_assignments')->count())->toBe(2);
 });

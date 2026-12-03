@@ -74,6 +74,9 @@ final readonly class AdminArianetIpv4CoordinationUi
                 ));
             }
 
+            if (is_string($operation['newIpv4'] ?? null)) {
+                $message .= NetworkIpWarning::suffix($operation['newIpv4']);
+            }
             $this->render($bot, $message, $buttons);
 
             return;
@@ -128,6 +131,10 @@ final readonly class AdminArianetIpv4CoordinationUi
 
         $notice = 'پس از تأیید IP نود و رکوردهای DNS، عملیات خودکار تکمیل می‌شود. '
             .'در نتیجه نامشخص، فقط وضعیت همان مرحله خوانده می‌شود و درخواست تکرار نخواهد شد.';
+        $history = $state['priorIpHistory'] ?? null;
+        if (is_array($history)) {
+            $notice .= "\n\n".NetworkIpWarning::format($history);
+        }
         $rich = '<h2>⚙️ تعویض IP و اتصال‌ها</h2>'
             .'<table bordered striped compact>'.$rows.'</table>'
             .'<footer>'.TelegramUi::escape($notice).'</footer>';
@@ -192,7 +199,7 @@ final readonly class AdminArianetIpv4CoordinationUi
             .self::row('نود', $preview['node'])
             .self::row('آدرس فعلی نود', $preview['address'])
             .self::row('دامنه‌ها', implode('، ', $preview['dns']));
-        $notice = 'فقط IP نود و رکوردهای مشخص‌شده هماهنگ می‌شوند؛ تعویض IP آریاسرویس تکرار نمی‌شود و هزینه جدیدی ندارد.';
+        $notice = 'فقط IP نود و رکوردهای مشخص‌شده هماهنگ می‌شوند؛ تعویض IP آریاسرویس تکرار نمی‌شود و هزینه جدیدی ندارد.'.NetworkIpWarning::suffix($preview['newIp']);
         $plain = '<b>تکمیل هماهنگی IP</b>'
             ."\nIP قبلی: ".TelegramUi::escape($preview['oldIp'])
             ."\nIP جدید: ".TelegramUi::escape($preview['newIp'])

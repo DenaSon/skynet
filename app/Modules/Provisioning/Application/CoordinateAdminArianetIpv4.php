@@ -11,6 +11,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -88,6 +89,7 @@ final readonly class CoordinateAdminArianetIpv4
                 'targetId' => $step['kind'] === 'node' ? $state['node']['uuid'] : $step['record']['id'],
             ], $state['steps']),
             'next' => $this->next($state),
+            'priorIpHistory' => $state['priorIpHistory'] ?? null,
         ];
     }
 
@@ -279,6 +281,13 @@ final readonly class CoordinateAdminArianetIpv4
             'steps' => $steps,
             'cloudActionId' => $row->action_id === null ? null : (int) $row->action_id,
         ];
+        // Snapshot the advisory before the new Node allocation, so the
+        // completed operation cannot warn about its own newly created history.
+        try {
+            $state['priorIpHistory'] = app(NetworkIpRegistry::class)->nodeHistory($newIp);
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.lookup_failed', ['exception_type' => $exception::class]);
+        }
         if ($recovery) {
             $state['recovery'] = true;
         }

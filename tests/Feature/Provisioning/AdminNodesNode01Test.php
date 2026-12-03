@@ -192,7 +192,9 @@ it('guides Admin name/address, profile, inbound, preview and a one-use provider 
     $actors = node01Actors();
     config()->set('services.remnawave.writes_enabled', true);
     node01FakeProvider(includeExisting: false);
-    $ipId = app(NetworkIpRegistry::class)->register('194.5.192.133');
+    $registry = app(NetworkIpRegistry::class);
+    $registry->release($registry->assign('194.5.192.133', 'node_management', 'old-node'));
+    $ipId = $registry->findId('194.5.192.133');
     $bot = node01Bot();
     $ui = app(AdminNodesUi::class);
 
@@ -231,7 +233,8 @@ it('renders registration preview Rich RTL and preserves escaped data and callbac
     $actors = node01Actors();
     config()->set('services.remnawave.writes_enabled', true);
     node01FakeProvider();
-    app(NetworkIpRegistry::class)->register('194.5.192.133');
+    $registry = app(NetworkIpRegistry::class);
+    $registry->release($registry->assign('194.5.192.133', 'node_management', 'old-node'));
     $key = TelegramBotContext::current()->cacheKey('node01:draft:'.$actors['root']->id);
     Cache::put($key, [
         'stage' => 'inbounds', 'name' => 'New & Node', 'address' => '194.5.192.133',

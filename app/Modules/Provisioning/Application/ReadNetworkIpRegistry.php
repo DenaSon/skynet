@@ -18,6 +18,8 @@ final readonly class ReadNetworkIpRegistry
 {
     private const PAGE_SIZE = 8;
 
+    private const NODE_HISTORY = "EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = 'node_management')";
+
     public function __construct(
         private AssertCatalogManagementAccess $access,
         private NetworkIpRegistry $registry,
@@ -31,7 +33,8 @@ final readonly class ReadNetworkIpRegistry
 
         $query = DB::table('network_ips')
             ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at'])
-            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND active = 1) AS is_assigned');
+            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned');
+        $query->whereRaw(self::NODE_HISTORY);
         if ($before > 0) {
             $query->where('id', '<', $before);
         }
@@ -42,8 +45,8 @@ final readonly class ReadNetworkIpRegistry
         return [
             'items' => $items,
             'next' => $rows->count() > self::PAGE_SIZE ? $items[self::PAGE_SIZE - 1]['id'] : null,
-            'total' => $before === 0 ? DB::table('network_ips')->count() : null,
-            'assigned' => $before === 0 ? DB::table('network_ip_assignments')->where('active', 1)->distinct()->count('network_ip_id') : null,
+            'total' => $before === 0 ? DB::table('network_ips')->whereRaw(self::NODE_HISTORY)->count() : null,
+            'assigned' => $before === 0 ? DB::table('network_ip_assignments')->where('resource_type', NetworkIpRegistry::NODE_RESOURCE)->where('active', 1)->distinct()->count('network_ip_id') : null,
         ];
     }
 
@@ -71,15 +74,16 @@ final readonly class ReadNetworkIpRegistry
     /** @return Detail|null */
     private function readDetail(int $id, int $before): ?array
     {
-        $row = DB::table('network_ips')->where('id', $id)
+        $row = DB::table('network_ips')->where('id', $id)->whereRaw(self::NODE_HISTORY)
             ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at'])
-            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND active = 1) AS is_assigned')
+            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned')
             ->first();
         if ($row === null) {
             return null;
         }
 
-        $query = DB::table('network_ip_assignments')->where('network_ip_id', $id);
+        $query = DB::table('network_ip_assignments')->where('network_ip_id', $id)
+            ->where('resource_type', NetworkIpRegistry::NODE_RESOURCE);
         if ($before > 0) {
             $query->where('id', '<', $before);
         }

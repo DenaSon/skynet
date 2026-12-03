@@ -33,7 +33,7 @@ it('reads canonical IPs with bounded keyset pages and counts distinct assigned a
     $read = app(ReadNetworkIpRegistry::class);
 
     for ($i = 1; $i <= 18; $i++) {
-        $registry->register('192.0.2.'.$i);
+        $registry->release($registry->assign('192.0.2.'.$i, 'node_management', 'old-'.$i));
     }
     $registry->assign('192.0.2.18', 'node_management', 'a');
     $registry->assign('192.0.2.18', 'server_primary', 'b');
@@ -45,7 +45,7 @@ it('reads canonical IPs with bounded keyset pages and counts distinct assigned a
         ->and($first['items'][0]['address'])->toBe('192.0.2.18')
         ->and($first['items'][0]['active'])->toBeTrue();
 
-    $registry->register('192.0.2.19');
+    $registry->release($registry->assign('192.0.2.19', 'node_management', 'old-19'));
     $second = $read->page($root->id, $first['next']);
     $third = $read->page($root->id, $second['next']);
     expect($second['items'])->toHaveCount(8)
@@ -82,7 +82,8 @@ it('does not allow non-root or revoked root to read inventory or assignment hist
     $root = ip03Root();
     $registry = app(NetworkIpRegistry::class);
     $read = app(ReadNetworkIpRegistry::class);
-    $id = $registry->register('192.0.2.1');
+    $registry->assign('192.0.2.1', 'node_management', 'node-a');
+    $id = $registry->findId('192.0.2.1');
     $member = User::factory()->create();
 
     expect(fn () => $read->page($member->id))->toThrow(AuthorizationException::class)
@@ -96,6 +97,9 @@ it('keeps only the latest per-address round and never creates an allocation from
     $registry = app(NetworkIpRegistry::class);
     $time = now()->startOfSecond();
     $registry->recordRegionalObservation('192.0.2.1', 'likely', $time);
+    expect($registry->findId('192.0.2.1'))->toBeNull();
+    $registry->assign('192.0.2.1', 'node_management', 'node-a');
+    $registry->recordRegionalObservation('192.0.2.1', 'likely', $time);
     $registry->recordRegionalObservation('192.0.2.1', 'clear', $time->copy()->subMinute());
 
     $id = $registry->findId('192.0.2.1');
@@ -103,5 +107,21 @@ it('keeps only the latest per-address round and never creates an allocation from
     $registry->recordRegionalObservation('192.0.2.1', 'unknown', $time->copy()->addMinute());
     expect((int) DB::table('network_ips')->find($id)->health_status)->toBe(NetworkIpRegistry::HEALTH_UNKNOWN)
         ->and(DB::table('network_ips')->find($id)->last_checked_at)->toBe($time->copy()->addMinute()->format('Y-m-d H:i:s'))
-        ->and(DB::table('network_ip_assignments')->count())->toBe(0);
+        ->and(DB::table('network_ip_assignments')->count())->toBe(1);
+});
+
+it('excludes legacy cloud-only and observation-only rows without deleting historical data', function (): void {
+    $root = ip03Root();
+    $registry = app(NetworkIpRegistry::class);
+    $read = app(ReadNetworkIpRegistry::class);
+    $registry->register('192.0.2.1');
+    $registry->assign('192.0.2.2', 'server_primary', 'cloud-a');
+    $registry->release($registry->assign('192.0.2.3', 'node_management', 'node-a'));
+
+    expect($read->page($root->id)['total'])->toBe(1)
+        ->and($read->page($root->id)['assigned'])->toBe(0)
+        ->and($read->search($root->id, '192.0.2.1'))->toBeNull()
+        ->and($read->search($root->id, '192.0.2.2'))->toBeNull()
+        ->and($read->search($root->id, '192.0.2.3'))->not->toBeNull()
+        ->and(DB::table('network_ips')->count())->toBe(3);
 });

@@ -1922,7 +1922,10 @@ final readonly class AdminNodeSetupUi
                 .$this->replacementRichRow('روش ورود', ($draft['authMode'] ?? 'password') === 'key' ? 'کلید SSH' : 'رمز عبور')
                 .$this->replacementRichRow('پروفایل فعلی', $draft['profile']['name'])
                 .$this->replacementRichRow('ورودی‌های حفظ‌شده', (string) count($target['inboundUuids']));
+            $warning = NetworkIpWarning::forAddress($draft['ip']);
+            $message .= $warning === '' ? '' : "\n\n".$warning;
             $rich = '<h2>🔁 بازبینی جایگزینی سرور</h2><table bordered striped compact>'.$rows.'</table>'
+                .($warning === '' ? '' : '<p>'.$warning.'</p>')
                 .'<footer>در این مرحله هیچ تغییری روی Node یا DNS انجام نمی‌شود.</footer>';
             $this->renderRich($bot, $rich, $message, $keyboard);
 

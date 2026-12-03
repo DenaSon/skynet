@@ -388,7 +388,8 @@ it('runs the complete Node and DNS sequence in a single queue execution after Cl
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
     $registry = app(NetworkIpRegistry::class);
     expect($registry->findId(ARI8_OLD))->not->toBeNull()
-        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId(ARI8_NEW))->where('active', 1)->count())->toBe(2);
+        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId(ARI8_NEW))->where('active', 1)->count())->toBe(1)
+        ->and(DB::table('network_ip_assignments')->where('resource_type', 'server_primary')->count())->toBe(0);
 });
 
 it('ignores Node name, connection flags, profile, inbound and Host display metadata changes', function (): void {
@@ -972,4 +973,25 @@ it('yields only at a safe checkpoint when the execution budget is spent', functi
     expect($service->continueDns($actor, ARI8_SERVER, $plan['operationId']))->toBeTrue()
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($service->status($actor, ARI8_SERVER)['stage'])->toBe('completed');
+});
+
+it('snapshots prior Node use before automatic coordination without counting the new allocation itself', function (): void {
+    ['actor' => $actor, 'api' => $api, 'changes' => $changes, 'coordination' => $coordination,
+        'job' => $job] = ari8Automatic();
+    $registry = app(NetworkIpRegistry::class);
+    $registry->release($registry->assign(ARI8_NEW, 'node_management', 'old-node'));
+    $prior = $registry->nodeHistory(ARI8_NEW);
+
+    $api->cloudIp = ARI8_NEW;
+    $api->cloudActionStatus = 'success';
+    $job->handle($changes, $coordination);
+
+    $saved = $coordination->status($actor, ARI8_SERVER)['priorIpHistory'];
+    // MySQL JSON objects normalize key order; compare every value strictly.
+    expect($saved)->toBeArray()->and($prior)->toBeArray();
+    ksort($saved);
+    ksort($prior);
+    expect($saved)->toBe($prior)
+        ->and($registry->nodeHistory(ARI8_NEW)['count'])->toBe(2)
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
 });

@@ -19,6 +19,8 @@ use Throwable;
  */
 final class NetworkIpRegistry
 {
+    public const NODE_RESOURCE = 'node_management';
+
     public const HEALTH_UNKNOWN = 0;
 
     public const HEALTH_CLEAR = 1;
@@ -124,6 +126,48 @@ final class NetworkIpRegistry
         }
     }
 
+    /** @return array{count:int,resource:string,assignedAt:string,releasedAt:?string,health:int,checkedAt:?string}|null */
+    public function nodeHistory(string $address): ?array
+    {
+        $id = $this->findId($address);
+        if ($id === null) {
+            return null;
+        }
+
+        $query = DB::table('network_ip_assignments')->where('network_ip_id', $id)
+            ->where('resource_type', self::NODE_RESOURCE);
+        $latest = (clone $query)->orderByDesc('id')->first();
+        if ($latest === null) {
+            return null;
+        }
+
+        $ip = DB::table('network_ips')->where('id', $id)->first(['health_status', 'last_checked_at']);
+        if ($ip === null) {
+            return null;
+        }
+
+        return [
+            'count' => $query->count(),
+            'resource' => (string) $latest->resource_id,
+            'assignedAt' => (string) $latest->assigned_at,
+            'releasedAt' => $latest->released_at === null ? null : (string) $latest->released_at,
+            'health' => (int) $ip->health_status,
+            'checkedAt' => $ip->last_checked_at === null ? null : (string) $ip->last_checked_at,
+        ];
+    }
+
+    /** Release the recorded Node associations only after verified deletion. */
+    public function releaseNode(string $uuid): void
+    {
+        try {
+            DB::table('network_ip_assignments')->where('resource_type', self::NODE_RESOURCE)
+                ->where('resource_id', $this->binaryLiteral($uuid))->where('active', 1)
+                ->update(['active' => null, 'released_at' => now()]);
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.release_failed', ['exception_type' => $exception::class]);
+        }
+    }
+
     /**
      * Record the latest regional TCP round for the actual tested IP, not the
      * Node UUID or its incident state. No allocation is inferred from a probe.
@@ -139,7 +183,11 @@ final class NetworkIpRegistry
                 default => throw new InvalidArgumentException('Invalid regional observation.'),
             };
             $observed = CarbonImmutable::instance($observedAt)->utc()->startOfSecond();
-            $id = $this->register($address);
+            $id = $this->findId($address);
+            if ($id === null || ! DB::table('network_ip_assignments')->where('network_ip_id', $id)
+                ->where('resource_type', self::NODE_RESOURCE)->exists()) {
+                return;
+            }
 
             DB::table('network_ips')->where('id', $id)
                 ->where(function ($query) use ($observed): void {
