@@ -177,7 +177,7 @@ final class FilteringFoundation
      */
     public function closeRetiredNodes(array $current, array $previous, CarbonImmutable $minute): void
     {
-        if ($current === [] || count($previous) > 100) {
+        if ($current === [] || $previous === [] || count($previous) > 100) {
             return;
         }
         foreach ($previous as $uuid) {
