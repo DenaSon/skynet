@@ -87,8 +87,7 @@ final readonly class ExportCrmDirectory
                 'created_at_utc' => (string) $row->created_at,
                 'last_purchase_at_utc' => isset($row->last_purchase_at) ? (string) $row->last_purchase_at : null,
                 'trial_activated_at_utc', 'trial_ended_at_utc', 'sales_bot_last_seen_at_utc',
-                'interaction_first_recorded_at_utc', 'interaction_last_recorded_at_utc', 'interaction_evidence_since_utc'
-                    => isset($row->{$column}) ? (string) $row->{$column} : null,
+                'interaction_first_recorded_at_utc', 'interaction_last_recorded_at_utc', 'interaction_evidence_since_utc' => isset($row->{$column}) ? (string) $row->{$column} : null,
                 'is_active', 'telegram_linked', 'purchased' => (bool) $row->{$column},
                 'phone_present' => isset($row->phone) && $row->phone !== '',
                 'performance_rank' => isset($row->performance['rank']) ? (int) $row->performance['rank'] : null,
