@@ -2,8 +2,10 @@
     $opportunityCards = [
         'renewal' => ['title' => 'فرصت تمدید', 'description' => 'حداکثر ۳ روز اعتبار باقی‌مانده', 'icon' => 'o-clock'],
         'low_volume' => ['title' => 'فرصت خرید حجم', 'description' => 'کمتر از ۱ گیگابایت حجم باقی‌مانده', 'icon' => 'o-chart-bar'],
-        'trial_conversion' => ['title' => 'مشتریان بالقوه', 'description' => 'تست فعال‌شده بدون خرید معتبر', 'icon' => 'o-sparkles'],
-        'expired' => ['title' => 'بازگشت مشتری', 'description' => 'حداقل یک اشتراک منقضی‌شده', 'icon' => 'o-arrow-path'],
+        'trial_conversion' => ['title' => 'تبدیل تست به خرید', 'description' => 'تست پایان‌یافته بدون خرید معتبر', 'icon' => 'o-sparkles'],
+        'expired' => ['title' => 'بازگشت مشتری', 'description' => 'خرید قبلی بدون اشتراک فعال تأییدشده', 'icon' => 'o-arrow-path'],
+        'pending_purchase' => ['title' => 'خرید نیمه‌کاره', 'description' => 'دارای سفارش در انتظار پرداخت', 'icon' => 'o-shopping-cart'],
+        'new_customer' => ['title' => 'مشتریان جدید', 'description' => 'عضویت در ۷ روز اخیر بدون خرید معتبر', 'icon' => 'o-user-plus'],
         'inactive' => ['title' => 'مشتریان کم‌تعامل', 'description' => 'حداقل ۳۰ روز از آخرین تعامل ثبت‌شده', 'icon' => 'o-user-minus'],
         'unused_wallet' => ['title' => 'اعتبار استفاده‌نشده', 'description' => 'موجودی مثبت و بدون خرید در ۳۰ روز اخیر', 'icon' => 'o-wallet'],
     ];
@@ -45,6 +47,6 @@
         @elseif (isset($data['opportunities']))
             <p class="mt-3 text-xs text-base-content/70">داده اشتراک در دسترس نیست؛ تعداد نامشخص به معنی صفر نیست. فرصت‌های محلی همچنان قابل مشاهده‌اند.</p>
         @endif
-        <p class="mt-2 text-xs text-base-content/70">فرصت‌های اشتراک بر اساس حداقل یک سرویس خریداری‌شده منطبق هستند؛ حجم نامحدود و تعامل نامشخص در مقایسه‌های عددی لحاظ نمی‌شوند.</p>
+        <p class="mt-2 text-xs text-base-content/70">تمدید و خرید حجم بر اساس حداقل یک سرویس خریداری‌شده منطبق‌اند؛ بازگشت مشتری فقط با وضعیت کاملاً تأییدشده و نبود اشتراک فعال. داده ناقص به معنی نبود اشتراک فعال نیست. حجم نامحدود و تعامل نامشخص در مقایسه‌های عددی لحاظ نمی‌شوند.</p>
     @endif
 </x-card>

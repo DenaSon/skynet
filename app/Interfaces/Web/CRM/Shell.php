@@ -189,6 +189,8 @@ final class Shell extends Component
         $this->status = 'active';
         $this->period = $criteria['period'];
         $this->purchase = $criteria['purchase'];
+        $this->registeredFrom = $criteria['registeredFrom'] ?? '';
+        $this->registeredUntil = $criteria['registeredUntil'] ?? '';
         $this->advancedConditions = $criteria['advancedConditions'];
     }
 
