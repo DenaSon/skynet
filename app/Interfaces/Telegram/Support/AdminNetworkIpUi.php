@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Telegram\Support;
 
+use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
 use App\Modules\Provisioning\Application\RegisterManualNetworkIps;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use SergiX44\Nutgram\Nutgram;
+use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
+use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
+use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 use Throwable;
 
-/** Private Super Admin IP registry. No draft or remote requests. */
+/** Private Super Admin IP registry and bounded two-step manual registration. */
 final readonly class AdminNetworkIpUi
 {
     public function __construct(
@@ -33,6 +38,7 @@ final readonly class AdminNetworkIpUi
             return;
         }
 
+        self::forgetDraft($actor);
         try {
             $data = $this->read->page($actor, self::number($cursor));
         } catch (Throwable $exception) {
@@ -42,10 +48,14 @@ final readonly class AdminNetworkIpUi
         }
 
         $lines = ['🌐 بانک آی‌پی'];
+        $rich = '<h2>🌐 بانک آی‌پی</h2>';
         if ($data['total'] !== null && $data['assigned'] !== null) {
             $lines[] = 'کل آدرس‌ها: '.$data['total'];
             $lines[] = 'دارای تخصیص ثبت‌شده: '.$data['assigned'];
             $lines[] = 'بدون تخصیص ثبت‌شده: '.($data['total'] - $data['assigned']);
+            $rich .= '<table bordered striped compact>'.self::row('کل آدرس‌ها', (string) $data['total'])
+                .self::row('دارای تخصیص ثبت‌شده', (string) $data['assigned'])
+                .self::row('بدون تخصیص ثبت‌شده', (string) ($data['total'] - $data['assigned'])).'</table>';
         }
         $lines[] = '';
         $lines[] = $data['items'] === [] ? 'آدرسی در این صفحه نیست.' : 'برای مشاهده جزئیات، یک آدرس را انتخاب کنید.';
@@ -64,24 +74,111 @@ final readonly class AdminNetworkIpUi
         if ($cursor !== '0') {
             $keyboard->addRow(InlineKeyboardButton::make('◀️ ابتدای فهرست', callback_data: 'ipbank:list:0'));
         }
-        $keyboard->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add'));
+        $keyboard->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add', style: ButtonStyle::SUCCESS));
         $keyboard->addRow(InlineKeyboardButton::make('🔎 جست‌وجوی آی‌پی', callback_data: 'ipbank:search'));
         $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
-        $this->render($bot, implode("\n", $lines), $keyboard);
+        $rich .= '<p>'.($data['items'] === [] ? 'آدرسی در این صفحه نیست.' : 'برای مشاهده جزئیات، یک آدرس را انتخاب کنید.').'</p>';
+        $this->render($bot, implode("\n", $lines), $keyboard, $rich);
     }
 
     public function addHelp(Nutgram $bot): void
     {
-        if ($this->root($bot) === null) {
+        $actor = $this->root($bot);
+        if ($actor === null) {
             return;
         }
 
+        Cache::put(self::draftKey($actor), ['stage' => 'input'], now()->addMinutes(10));
+        $this->inputPrompt($bot);
+    }
+
+    private function inputPrompt(Nutgram $bot, bool $invalid = false): void
+    {
+        $sample = "203.0.113.24\n203.0.113.25";
+        $hint = $invalid
+            ? 'یک یا چند آدرس معتبر IPv4 یا IPv6 ارسال کنید؛ حداکثر ۵۰ آدرس. هیچ آدرسی ثبت نشده است.'
+            : 'آدرس‌ها را بدون دستور ارسال کنید. برای ثبت گروهی هر آی‌پی در یک خط (حداکثر ۵۰ آدرس).';
         $keyboard = InlineKeyboardMarkup::make()
-            ->addRow(TelegramUi::copy('/ipadd unknown ', '⚪ نامشخص · کپی دستور'))
-            ->addRow(TelegramUi::copy('/ipadd healthy ', '🟢 سالم · کپی دستور'))
-            ->addRow(TelegramUi::copy('/ipadd impaired ', '🔴 دارای اختلال · کپی دستور'))
-            ->addRow(InlineKeyboardButton::make('◀️ بانک آی‌پی', callback_data: 'ipbank:list:0'));
-        $this->render($bot, "➕ افزودن دستی آی‌پی\n\nوضعیت را انتخاب کنید و دستور کپی‌شده را همراه یک یا چند IPv4/IPv6 بفرستید (هر آی‌پی در یک خط، حداکثر ۵۰ آدرس).\n\nنمونه:\n/ipadd impaired 203.0.113.24\n203.0.113.25\n\nموارد تکراری و نتایج آزمون قبلی تغییر نمی‌کنند.", $keyboard);
+            ->addRow(TelegramUi::copy($sample, '📋 کپی نمونه'))
+            ->addRow(InlineKeyboardButton::make('◀️ انصراف', callback_data: 'ipbank:list:0'));
+        $this->render($bot, "➕ افزودن آی‌پی — مرحله ۱ از ۲\n\n".$hint."\n\n".$sample, $keyboard,
+            '<h2>➕ افزودن آی‌پی</h2><p><b>مرحله ۱ از ۲</b></p><p>'.$hint.'</p><pre>'.$sample.'</pre>');
+    }
+
+    /** Consume plain text only for an active private root IP input draft. */
+    public function text(Nutgram $bot, string $input): bool
+    {
+        if (TelegramBotContext::current()->key !== TelegramBotContext::ADMIN || str_starts_with(ltrim($input), '/')) {
+            return false;
+        }
+        $telegramId = $this->private->id($bot);
+        $actor = $telegramId === null ? null : $this->actors->handle($telegramId);
+        if ($actor?->canManageRoles() !== true) {
+            return false;
+        }
+        $key = self::draftKey($actor->userId);
+        $draft = Cache::get($key);
+        if (! is_array($draft) || ($draft['stage'] ?? null) !== 'input') {
+            return false;
+        }
+
+        try {
+            $preview = $this->register->preview($actor->userId, $input);
+        } catch (InvalidArgumentException) {
+            $this->inputPrompt($bot, true);
+
+            return true;
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.manual_preview_failed', ['exception_type' => $exception::class]);
+            $this->render($bot, 'بررسی آدرس‌ها فعلاً ممکن نیست؛ دوباره ارسال کنید.', self::back());
+
+            return true;
+        }
+
+        $token = bin2hex(random_bytes(12));
+        Cache::put($key, ['stage' => 'status', 'addresses' => $input, 'token' => $token], now()->addMinutes(10));
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('🟢 سالم', callback_data: 'ipbank:save:'.$token.':healthy', style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('🔴 دارای اختلال', callback_data: 'ipbank:save:'.$token.':impaired', style: ButtonStyle::DANGER))
+            ->addRow(InlineKeyboardButton::make('⚪ نامشخص', callback_data: 'ipbank:save:'.$token.':unknown'))
+            ->addRow(InlineKeyboardButton::make('◀️ اصلاح آدرس‌ها', callback_data: 'ipbank:add'),
+                InlineKeyboardButton::make('انصراف', callback_data: 'ipbank:list:0'));
+        $hint = 'با انتخاب وضعیت، ثبت انجام می‌شود. آی‌پی‌های تکراری تغییر نمی‌کنند.';
+        $this->render($bot, "وضعیت آی‌پی‌ها — مرحله ۲ از ۲\n\nآدرس جدید: ".$preview['new']
+            ."\nتکراری: ".$preview['duplicates']."\n\n".$hint, $keyboard,
+            '<h2>وضعیت آی‌پی‌ها</h2><p><b>مرحله ۲ از ۲</b></p><table bordered striped compact>'
+            .self::row('آدرس جدید', (string) $preview['new']).self::row('تکراری', (string) $preview['duplicates'])
+            .'</table><p>'.$hint.'</p>');
+
+        return true;
+    }
+
+    public function save(Nutgram $bot, string $token, string $status): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        $draft = Cache::get(self::draftKey($actor));
+        if (! is_array($draft) || ($draft['stage'] ?? null) !== 'status'
+            || ! is_string($draft['token'] ?? null) || ! hash_equals($draft['token'], $token)
+            || ! is_string($draft['addresses'] ?? null) || ! in_array($status, ['healthy', 'impaired', 'unknown'], true)) {
+            $this->render($bot, 'این درخواست منقضی یا قبلاً ثبت شده است.', self::back());
+
+            return;
+        }
+
+        $this->registerAddresses($bot, $actor, $status, $draft['addresses']);
+    }
+
+    public static function forgetDraft(int $actorId): void
+    {
+        Cache::forget(self::draftKey($actorId));
+    }
+
+    private static function draftKey(int $actorId): string
+    {
+        return TelegramBotContext::current()->cacheKey('ipbank:draft:'.$actorId);
     }
 
     public function add(Nutgram $bot, string $status, string $addresses): void
@@ -97,7 +194,14 @@ final readonly class AdminNetworkIpUi
             return;
         }
 
-        $keyboard = self::back()->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add'));
+        $this->registerAddresses($bot, $actor, $status, $addresses);
+    }
+
+    private function registerAddresses(Nutgram $bot, int $actor, string $status, string $addresses): void
+    {
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('➕ ثبت آی‌پی جدید', callback_data: 'ipbank:add', style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('◀️ بانک آی‌پی', callback_data: 'ipbank:list:0'));
         try {
             $result = $this->register->handle($actor, $status, $addresses);
         } catch (InvalidArgumentException) {
@@ -111,14 +215,19 @@ final readonly class AdminNetworkIpUi
             return;
         }
 
-        $this->render($bot, 'ثبت دستی آی‌پی'."\n\n".'افزوده‌شده: '.$result['added']."\n".'تکراری (بدون تغییر): '.$result['duplicates'], $keyboard);
+        self::forgetDraft($actor);
+        $this->render($bot, "✅ نتیجه ثبت آی‌پی\n\nافزوده‌شده: ".$result['added']."\nتکراری (بدون تغییر): ".$result['duplicates'], $keyboard,
+            '<h2>✅ نتیجه ثبت آی‌پی</h2><table bordered striped compact>'.self::row('افزوده‌شده', (string) $result['added'])
+            .self::row('تکراری (بدون تغییر)', (string) $result['duplicates']).'</table>');
     }
 
     public function searchHelp(Nutgram $bot): void
     {
-        if ($this->root($bot) === null) {
+        $actor = $this->root($bot);
+        if ($actor === null) {
             return;
         }
+        self::forgetDraft($actor);
 
         $this->render($bot, "🔎 جست‌وجوی آی‌پی\n\nدستور زیر را همراه با آدرس موردنظر ارسال کنید:\n/iplookup 203.0.113.24", self::back());
     }
@@ -130,6 +239,7 @@ final readonly class AdminNetworkIpUi
             return;
         }
 
+        self::forgetDraft($actor);
         try {
             $data = $this->read->search($actor, trim($address));
         } catch (InvalidArgumentException) {
@@ -152,6 +262,7 @@ final readonly class AdminNetworkIpUi
             return;
         }
 
+        self::forgetDraft($actor);
         try {
             $before = self::number($cursor);
             $data = $this->read->detail($actor, self::number($id), $before);
@@ -186,10 +297,17 @@ final readonly class AdminNetworkIpUi
             $lines[] = 'زمان ثبت دستی: '.$ip['manualAddedAt'];
             $lines[] = 'وضعیت اعلامی مدیر: '.NetworkIpWarning::manualHealth($ip['manualHealth']);
         }
+        $rich = '<h2>🌐 '.TelegramUi::escape($ip['address']).'</h2><table bordered striped compact>';
+        foreach (array_slice($lines, 1) as $line) {
+            [$label, $value] = explode(': ', $line, 2);
+            $rich .= self::row($label, $value);
+        }
+        $rich .= '</table><h3>سوابق تخصیص (UTC)</h3>';
         $lines[] = '';
         $lines[] = 'سوابق تخصیص (UTC):';
         if ($data['items'] === []) {
             $lines[] = 'سابقه تخصیصی در این صفحه ثبت نشده است.';
+            $rich .= '<p>سابقه تخصیصی در این صفحه ثبت نشده است.</p>';
         }
         foreach ($data['items'] as $assignment) {
             $type = match ($assignment['type']) {
@@ -201,9 +319,13 @@ final readonly class AdminNetworkIpUi
             $lines[] = $type.': '.$assignment['resource'];
             $lines[] = 'تخصیص: '.$assignment['assignedAt'];
             $lines[] = 'آزادسازی: '.($assignment['releasedAt'] ?? 'ثبت نشده');
+            $rich .= '<table bordered compact>'.self::row($type, $assignment['resource'])
+                .self::row('تخصیص', $assignment['assignedAt']).self::row('آزادسازی', $assignment['releasedAt'] ?? 'ثبت نشده').'</table>';
         }
         $lines[] = '';
-        $lines[] = 'زمان‌ها UTC هستند. نتیجه آخرین آزمون یک درگاه، تضمین اتصال فعلی نیست. نبود تخصیص به معنی آزاد بودن آی‌پی نیست.';
+        $footer = 'زمان‌ها UTC هستند. نتیجه آخرین آزمون یک درگاه، تضمین اتصال فعلی نیست. نبود تخصیص به معنی آزاد بودن آی‌پی نیست.';
+        $lines[] = $footer;
+        $rich .= '<footer>'.$footer.'</footer>';
 
         $keyboard = InlineKeyboardMarkup::make();
         if ($data['next'] !== null) {
@@ -213,7 +335,7 @@ final readonly class AdminNetworkIpUi
             $keyboard->addRow(InlineKeyboardButton::make('◀️ ابتدای سوابق', callback_data: 'ipbank:view:'.$ip['id'].':0'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ بانک آی‌پی', callback_data: 'ipbank:list:0'));
-        $this->render($bot, implode("\n", $lines), $keyboard);
+        $this->render($bot, implode("\n", $lines), $keyboard, $rich);
     }
 
     private static function health(int $status): string
@@ -276,8 +398,22 @@ final readonly class AdminNetworkIpUi
             ->addRow(InlineKeyboardButton::make('◀️ بانک آی‌پی', callback_data: 'ipbank:list:0'));
     }
 
-    private function render(Nutgram $bot, string $text, InlineKeyboardMarkup $keyboard): void
+    private static function row(string $label, string $value): string
     {
+        return '<tr><td>'.TelegramUi::escape($label).'</td><td><b>'.TelegramUi::escape($value).'</b></td></tr>';
+    }
+
+    private function render(Nutgram $bot, string $text, InlineKeyboardMarkup $keyboard, ?string $rich = null): void
+    {
+        if ($rich !== null) {
+            try {
+                TelegramUi::editRichText($bot, new InputRichMessage(html: $rich, is_rtl: true), $keyboard);
+
+                return;
+            } catch (TelegramException) {
+                // Preserve the same data and controls on clients without Rich support.
+            }
+        }
         if ($bot->isCallbackQuery()) {
             TelegramUi::editText($bot, $text, $keyboard);
 

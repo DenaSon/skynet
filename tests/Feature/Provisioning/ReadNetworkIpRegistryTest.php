@@ -193,3 +193,19 @@ it('preserves manual registration during a rollback attempt and ignores a probe 
     $migration = require database_path('migrations/2026_12_04_000001_add_manual_registration_to_network_ips.php');
     expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'Manual network IP history exists');
 });
+
+it('previews manual batches with the same canonical membership rules without any writes', function (): void {
+    $root = ip03Root();
+    $registry = app(NetworkIpRegistry::class);
+    $manual = app(RegisterManualNetworkIps::class);
+    $registry->assign('192.0.2.1', 'node_management', 'node-a');
+    $registry->register('192.0.2.2');
+    $input = "192.0.2.1\n::ffff:c000:201\n192.0.2.2\n2001:db8::1\n2001:0db8::1";
+    $before = DB::table('network_ips')->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all();
+    expect($manual->preview($root->id, $input))->toBe(['new' => 2, 'duplicates' => 3])
+        ->and(DB::table('network_ips')->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all())->toBe($before)
+        ->and(fn () => $manual->preview($root->id, "192.0.2.1\ninvalid"))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $manual->preview(User::factory()->create()->id, $input))->toThrow(AuthorizationException::class);
+    expect($manual->handle($root->id, 'healthy', $input))->toBe(['added' => 2, 'duplicates' => 3]);
+    Http::assertNothingSent();
+});

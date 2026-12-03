@@ -14,6 +14,14 @@ final readonly class RegisterManualNetworkIps
         private NetworkIpRegistry $registry,
     ) {}
 
+    /** @return array{new:int,duplicates:int} */
+    public function preview(int $actorId, string $addresses): array
+    {
+        $this->access->handle($actorId);
+
+        return $this->registry->previewManual($this->addresses($addresses));
+    }
+
     /** @return array{added:int,duplicates:int} */
     public function handle(int $actorId, string $status, string $addresses): array
     {
@@ -24,6 +32,13 @@ final readonly class RegisterManualNetworkIps
             'impaired' => NetworkIpRegistry::HEALTH_LIKELY,
             default => throw new InvalidArgumentException('Invalid manual IP status.'),
         };
+
+        return $this->registry->registerManual($this->addresses($addresses), $health);
+    }
+
+    /** @return list<string> */
+    private function addresses(string $addresses): array
+    {
         if (strlen($addresses) > 4000) {
             throw new InvalidArgumentException('IP input is too long.');
         }
@@ -32,6 +47,6 @@ final readonly class RegisterManualNetworkIps
             throw new InvalidArgumentException('Invalid IP input.');
         }
 
-        return $this->registry->registerManual($items, $health);
+        return $items;
     }
 }
