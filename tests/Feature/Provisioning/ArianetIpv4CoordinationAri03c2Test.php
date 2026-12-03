@@ -986,7 +986,12 @@ it('snapshots prior Node use before automatic coordination without counting the 
     $api->cloudActionStatus = 'success';
     $job->handle($changes, $coordination);
 
-    expect($coordination->status($actor, ARI8_SERVER)['priorIpHistory'])->toBe($prior)
+    $saved = $coordination->status($actor, ARI8_SERVER)['priorIpHistory'];
+    // MySQL JSON objects normalize key order; compare every value strictly.
+    expect($saved)->toBeArray()->and($prior)->toBeArray();
+    ksort($saved);
+    ksort($prior);
+    expect($saved)->toBe($prior)
         ->and($registry->nodeHistory(ARI8_NEW)['count'])->toBe(2)
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
 });

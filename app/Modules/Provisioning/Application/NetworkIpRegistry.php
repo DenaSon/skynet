@@ -141,7 +141,7 @@ final class NetworkIpRegistry
             return null;
         }
 
-        $ip = DB::table('network_ips')->find($id);
+        $ip = DB::table('network_ips')->where('id', $id)->first(['health_status', 'last_checked_at']);
         if ($ip === null) {
             return null;
         }
