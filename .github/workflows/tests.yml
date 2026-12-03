@@ -438,7 +438,7 @@ jobs:
         run: vendor/bin/pest tests/Feature/Provisioning/ArianetIpv4CoordinationAri03c2Test.php
 
       - name: Verify provider-independent IP registry on disposable MySQL
-        run: vendor/bin/pest tests/Feature/Provisioning/NetworkIpRegistryTest.php
+        run: vendor/bin/pest tests/Feature/Provisioning/NetworkIpRegistryTest.php tests/Feature/Provisioning/ReadNetworkIpRegistryTest.php
 
       - name: Verify IP registry capture in existing Node flows on disposable MySQL
         run: vendor/bin/pest tests/Feature/Provisioning/AdminNodesNode01Test.php tests/Feature/Provisioning/AdminNodeReplacementNw05Test.php

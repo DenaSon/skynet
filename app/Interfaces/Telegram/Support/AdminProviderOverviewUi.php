@@ -65,7 +65,10 @@ final readonly class AdminProviderOverviewUi
         $keyboard->addRow(InlineKeyboardButton::make(
             '☁️ سرورهای ابری', callback_data: 'ari2:list:1', style: ButtonStyle::PRIMARY,
         ));
-        $keyboard->addRow(InlineKeyboardButton::make('📊 مانیتورینگ', callback_data: 'metrics:refresh'));
+        $keyboard->addRow(
+            InlineKeyboardButton::make('📊 مانیتورینگ', callback_data: 'metrics:refresh'),
+            InlineKeyboardButton::make('🌐 بانک آی‌پی', callback_data: 'ipbank:list:0'),
+        );
         $keyboard->addRow(
             InlineKeyboardButton::make('🌐 هاست‌ها', callback_data: 'host1:list:1'),
             InlineKeyboardButton::make('🧩 پروفایل‌ها', callback_data: 'cfg1:list:1'),

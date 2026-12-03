@@ -11,6 +11,7 @@ use App\Modules\Filtering\Infrastructure\CheckHostRegionalProbe;
 use App\Modules\Filtering\Jobs\ScanRegionalNodeJob;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodeSummary;
 use App\Support\Health\NodeTcpProbe;
 use Carbon\CarbonImmutable;
@@ -678,4 +679,24 @@ it('skips an overlapping regional target without counting a second observation',
     expect(app(ScanRegionalFiltering::class)->scan())->toBe(1)
         ->and(DB::table('filtering_checks')->count())->toBe(1);
     expect(app(ScanRegionalFiltering::class)->scan(FLT03_NODE))->toBe(0);
+});
+
+it('records each regional round against the actual probed address without inheriting Node incidents', function (): void {
+    $registry = app(NetworkIpRegistry::class);
+    $GLOBALS['flt03_failed'] = [1, 2, 3, 4, 5, 6, 7, 8];
+    flt03Scan();
+
+    $oldId = $registry->findId('8.8.8.8');
+    expect($oldId)->not->toBeNull()
+        ->and((int) DB::table('network_ips')->find($oldId)->health_status)->toBe(NetworkIpRegistry::HEALTH_LIKELY);
+
+    $GLOBALS['flt03_endpoint_ip'] = '9.9.9.9';
+    $GLOBALS['flt03_failed'] = [];
+    flt03Scan(10);
+
+    $newId = $registry->findId('9.9.9.9');
+    expect($newId)->not->toBeNull()
+        ->and((int) DB::table('network_ips')->find($newId)->health_status)->toBe(NetworkIpRegistry::HEALTH_CLEAR)
+        ->and((int) DB::table('network_ips')->find($oldId)->health_status)->toBe(NetworkIpRegistry::HEALTH_LIKELY)
+        ->and(DB::table('network_ip_assignments')->count())->toBe(0);
 });

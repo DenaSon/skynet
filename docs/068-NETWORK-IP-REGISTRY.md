@@ -1,6 +1,6 @@
 # Network IP registry — IP-01 → IP-03
 
-**Operator-approved scope (2026-12-03):** provider-independent IP registry, non-blocking duplicate warning, efficient indexed search and automatic capture in existing flows. IP-01 and IP-02 are operator-approved. No separate wizard, Provider adapter or automatic paid action.
+**Operator-approved scope (2026-12-03):** provider-independent IP registry, non-blocking duplicate warning, efficient indexed search and automatic capture in existing flows. IP-01 through IP-03 are operator-approved. No separate wizard, Provider adapter or automatic paid action.
 
 ## IP-01 — local persistence foundation
 
@@ -19,7 +19,11 @@
 - Capture and lookup failures are logged without raw IPs, provider payload or credentials and do not interrupt the existing operation. No new admission checks. No independent delete verification or initial/backfill synchronization: ACK-only delete/edit responses without verified address do not establish changed inventory. Historical/externally changed allocations may therefore be incomplete; the registry is advisory, not ownership truth.
 - Test canonical lookup, shared and reused allocations, preserved history, advisory warning in existing Rich/native UI, one-shot provider call counts and uncertain reconciliation. CI and actual live acceptance are separate.
 
-## Deferred
-- IP-03: root-only list/search/history UI, cursor pagination and reuse existing monitoring evidence. No parallel monitoring or provider dependency.
+## IP-03 — private inventory and existing health observations
+
+- Add one IP registry button under the existing server overview. Root-only private read access is independently authorized in the Application action on each request. Exact IPv4/IPv6 search uses `/iplookup <address>` with a help button; no text-capture draft, cache, wizard, or remote request. `/ipbank` opens the inventory. No manual assignment, deletion or provider operation is exposed.
+- SQL keyset pagination (eight rows plus one lookahead) uses existing primary/history indexes; each list row uses indexed active-association existence, not per-row queries. Initial counts distinguish distinct registered addresses from addresses with recorded active associations. Detail shows first/last observation, latest health timestamp and assignment/release history. All timestamps are UTC. Historical presence and missing association never imply availability.
+- The existing regional scanner records its latest classified TCP round against the exact tested IP after the existing filtering transaction. Unknown is explicit; older or equal timestamps cannot overwrite a newer observation. A single round is not a confirmed filtering incident or a guarantee of current reachability. Existing incident thresholds, scheduler, alerts, probes and provider calls are unchanged. No Node UUID-based transfer of old health to new IPs; probes do not fabricate allocations. Old and unprobed IPs retain their last result or unknown; disabled monitoring does not generate evidence.
+- No migration, dependency, lock, queue, cache, provider adapter or new probe. Registry observation failure is logged and cannot fail the established scan. Existing legacy allocations are not backfilled and external deletions remain outside the verified capture scope. Source tests and CI are separate from live Admin Bot and real monitoring acceptance.
 
 No paid operations, provider writes, automatic purchasing or deletion, provider synchronization, initial inventory backfill, or deployment behavior change in IP-01.
