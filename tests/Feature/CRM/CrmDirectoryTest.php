@@ -1501,6 +1501,7 @@ it('exports bounded trial and Sales Bot evidence without exposing private identi
     $buyer = crm01bUser('member');
     $noEvidence = crm01bUser('member');
     $otherEvidence = crm01bUser('member');
+    $reseller = crm01bUser('reseller');
 
     $telegramId = 998901;
     TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => $telegramId]);
@@ -1524,6 +1525,8 @@ it('exports bounded trial and Sales Bot evidence without exposing private identi
         'created_at' => now()->subDays(2),
         'updated_at' => now(),
     ]);
+
+    expect(app(ReadCrmDirectory::class)->customerExportEvidence($root->id, [$reseller->id]))->toBe([]);
 
     $exporter = app(ExportCrmDirectory::class);
     $filters = crm01bFilters();
