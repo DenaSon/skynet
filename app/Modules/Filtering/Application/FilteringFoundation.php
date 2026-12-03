@@ -254,7 +254,7 @@ final class FilteringFoundation
     }
 
     /**
-     * Only normalized numeric evidence and preapproved cause codes may persist.
+     * Only normalized numeric evidence, a regional endpoint fingerprint and approved cause codes may persist.
      * Reject arbitrary provider payloads, IPs, tokens, URLs and secret fields.
      *
      * @param  array<string, mixed>  $evidence
@@ -262,7 +262,7 @@ final class FilteringFoundation
      */
     private function validatedEvidence(string $module, string $outcome, array $evidence): array
     {
-        if (count($evidence) > count(self::COUNTERS) + 1) {
+        if (count($evidence) > count(self::COUNTERS) + 2) {
             throw new InvalidArgumentException('Filtering evidence is too large.');
         }
         $causes = $evidence['causes'] ?? [];
@@ -284,6 +284,10 @@ final class FilteringFoundation
 
         foreach ($evidence as $key => $value) {
             if ($key === 'causes') {
+                continue;
+            }
+            if ($key === 'endpoint_fingerprint' && $module === 'regional'
+                && is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1) {
                 continue;
             }
             if (! in_array($key, self::COUNTERS, true) || ! is_int($value) || $value < 0) {
