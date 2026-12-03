@@ -8,7 +8,9 @@ use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveReadApi;
 use App\Support\PersianCalendar;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 final readonly class FilteringIncidentNotice
@@ -26,15 +28,11 @@ final readonly class FilteringIncidentNotice
             default => null,
         };
 
-        // Legacy personal intents and changed/unconfigured group IDs must
-        // never leak filtering notices into private Admin Bot conversations.
-        if ($kind === null || (string) $delivery->bot_key !== 'admin'
-            || ! preg_match('/\Aflt:([1-9][0-9]*):'.$kind.':group:(-[1-9][0-9]*)\z/D', (string) $delivery->event_key, $matches)
-            || (int) $matches[2] !== FilteringGroupDestination::chatId()) {
+        $id = FilteringGroupDestination::incidentId($delivery);
+        $chat = FilteringGroupDestination::chatId();
+        if ($kind === null || $id === null || $chat === null) {
             return null;
         }
-
-        $id = (int) $matches[1];
         $row = DB::table('filtering_incidents')->where('id', $id)->first();
         if ($row === null || FilteringFoundation::isAdministrativeClosure($row->affected_modules)
             || ($kind === 'recover' && $row->state !== 'resolved')
@@ -44,7 +42,7 @@ final readonly class FilteringIncidentNotice
         if ($kind !== 'open') {
             // Do not send a recovery/escalation without a previously delivered opening.
             $opening = DB::table('telegram_notification_deliveries')
-                ->where('event_key', FilteringGroupDestination::eventKey($id, 'open', (int) $matches[2]))
+                ->where('event_key', FilteringGroupDestination::eventKey($id, 'open', $chat))
                 ->where('event_type', 'FilteringOpened')->where('state', 'sent')->exists();
             if (! $opening) {
                 return null;
@@ -53,14 +51,22 @@ final readonly class FilteringIncidentNotice
 
         $name = 'نود '.strtoupper(substr((string) $row->node_uuid, 0, 8));
         try {
-            foreach ((new RemnawaveReadApi($this->clients->make()))->nodes() as $node) {
-                if (strtolower($node->uuid) === $row->node_uuid && mb_strlen($node->name) <= 80) {
-                    $name = $node->name;
-                    break;
+            $names = Cache::get(FilteringFoundation::NODE_NAME_CACHE_KEY, []);
+            $cached = is_array($names) ? ($names[$row->node_uuid] ?? null) : null;
+            if (is_string($cached) && $cached !== '' && mb_strlen($cached) <= 80) {
+                $name = $cached;
+            } else {
+                foreach ((new RemnawaveReadApi($this->clients->make()))->nodes() as $node) {
+                    if (strtolower($node->uuid) === $row->node_uuid && mb_strlen($node->name) <= 80) {
+                        $name = $node->name;
+                        break;
+                    }
                 }
             }
-        } catch (Throwable) {
-            // The notification still works when the monitored provider is down.
+        } catch (Throwable $error) {
+            Log::notice('Filtering notification node name unavailable', [
+                'incident_id' => $id, 'exception_type' => class_basename($error),
+            ]);
         }
         $escaped = htmlspecialchars((string) $name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $heading = match ($kind) {
@@ -69,83 +75,132 @@ final readonly class FilteringIncidentNotice
             default => '✅ پایان هشدار اختلال',
         };
 
-        $causes = [];
-        $causeCodes = [];
-        $hasEnabledCause = false;
-        /** @var array<string, mixed> $modules */
-        $modules = json_decode((string) $row->affected_modules, true, 512, JSON_THROW_ON_ERROR);
-        foreach ($modules as $source => $module) {
-            // The group message must not disclose disabled module signals.
-            // A queued opening also fails closed if its only alert source was
-            // disabled after it was created but before Telegram delivery.
-            if (($source === 'node' && ! (config('filtering.node_monitor_enabled', false) === true
-                && config('filtering.node_alerts_enabled', false) === true))
-                || ($source === 'regional' && ! (config('filtering.regional_monitor_enabled', false) === true
-                    && config('filtering.regional_alerts_enabled', false) === true))) {
-                continue;
-            }
-            if (! is_array($module) || ! is_array($module['causes'] ?? null)) {
-                continue;
-            }
-            foreach ($module['causes'] as $cause) {
-                $label = match ($cause) {
-                    'online_zero' => 'کاربران آنلاین صفر',
-                    'traffic_zero' => 'ترافیک صفر',
-                    'online_drop' => 'افت غیرعادی کاربران',
-                    'traffic_drop' => 'افت غیرعادی ترافیک',
-                    'regional_possible' => 'دسترسی نامطمئن از ایران',
-                    'regional_likely' => 'اختلال گسترده دسترسی از ایران',
-                    default => null,
-                };
-                if ($label !== null) {
-                    $causes[$label] = true;
-                    $causeCodes[$cause] = true;
-                    $hasEnabledCause = true;
-                }
-            }
-        }
-
-        if ($kind !== 'recover' && ! $hasEnabledCause) {
+        $eventAt = self::eventTime($row, $delivery);
+        $nodeEvidence = self::evidenceAt((string) $row->node_uuid, 'node', $eventAt, 3);
+        $causeCodes = $kind === 'recover' ? [] : self::eventCauses($row, $eventAt, $nodeEvidence);
+        if ($kind !== 'recover' && $causeCodes === []) {
             return null;
         }
-
-        // Escalation's incident last_observed_at changes on later scans.
-        // The outbox intent's created_at is immutable across delivery retries.
-        $eventTime = match ($kind) {
-            'open' => $row->opened_at,
-            'recover' => $row->resolved_at,
-            default => is_string($delivery->created_at ?? null)
-                ? $delivery->created_at : $row->last_observed_at,
-        };
+        $causes = [];
+        foreach (array_keys($causeCodes) as $cause) {
+            $causes[] = match ($cause) {
+                'online_zero' => 'کاربران آنلاین صفر',
+                'traffic_zero' => 'ترافیک صفر',
+                'online_drop' => 'افت غیرعادی کاربران',
+                'traffic_drop' => 'افت غیرعادی ترافیک',
+                'regional_possible' => 'دسترسی نامطمئن از ایران',
+                'regional_likely' => 'اختلال گسترده دسترسی از ایران',
+            };
+        }
+        $eventTime = $eventAt->toDateTimeString();
         $time = PersianCalendar::utcDateTime((string) $eventTime);
         $localHour = CarbonImmutable::parse((string) $eventTime, 'UTC')->setTimezone('Asia/Tehran')->hour;
         $period = $localHour >= 1 && $localHour < 7
             ? '🌙 هشدار شبانه'
             : '📡 هشدار فعالیت غیرعادی';
 
-        // Use the saved observation from the event time, not a later Node GET.
-        // If the historical observation is missing or stale, report UNKNOWN.
-        $nodeEvidence = $this->nodeEvidenceAt((string) $row->node_uuid, CarbonImmutable::parse((string) $eventTime, 'UTC'));
+        // Use only event-time observations; never substitute later telemetry.
         $metrics = self::activityLines($kind, $causeCodes, $nodeEvidence);
 
         return '<b>'.$heading.' — '.$escaped.'</b>'
             .($kind === 'recover' || $causes === [] ? ''
                 : "\n".$period.' | '.(count($causes) === 1 ? 'نشانه: ' : 'نشانه‌ها: ')
-                    .implode('، ', array_keys($causes)))
+                    .implode('، ', $causes))
             .implode('', array_map(static fn (string $line): string => "\n".$line, $metrics))
             ."\n🕒 ".$time.' (تهران)';
     }
 
-    /** @return array<string, mixed> */
-    private function nodeEvidenceAt(string $uuid, CarbonImmutable $eventAt): array
+    /** Earlier group notices must finish before a dependent notice is sent. */
+    public static function waitsForPredecessor(object $delivery): bool
+    {
+        $id = FilteringGroupDestination::incidentId($delivery);
+        $chat = FilteringGroupDestination::chatId();
+        if ($id === null || $chat === null || $delivery->event_type === 'FilteringOpened') {
+            return false;
+        }
+        $live = ['pending', 'processing', 'sending'];
+        $opening = DB::table('telegram_notification_deliveries')
+            ->where('event_key', FilteringGroupDestination::eventKey($id, 'open', $chat))
+            ->where('event_type', 'FilteringOpened')->value('state');
+        if (in_array($opening, $live, true)) {
+            return true;
+        }
+
+        // A pending escalation is obsolete once the incident resolves. Only
+        // an in-flight escalation can still overtake a recovery.
+        return $delivery->event_type === 'FilteringRecovered' && $opening === 'sent'
+            && DB::table('telegram_notification_deliveries')
+                ->where('event_key', FilteringGroupDestination::eventKey($id, 'escalate', $chat))
+                ->where('event_type', 'FilteringEscalated')
+                ->whereIn('state', ['processing', 'sending'])->exists();
+    }
+
+    /** Severity of the actual event, not of a later incident observation. */
+    public static function eventState(object $incident, object $delivery): ?string
+    {
+        if ($delivery->event_type === 'FilteringRecovered') {
+            return 'resolved';
+        }
+        $at = self::eventTime($incident, $delivery);
+        $node = self::evidenceAt((string) $incident->node_uuid, 'node', $at, 3);
+        $causes = self::eventCauses($incident, $at, $node);
+        if ($causes === []) {
+            return null;
+        }
+
+        return isset($causes['online_zero']) || isset($causes['traffic_zero']) || isset($causes['regional_likely'])
+            ? 'disrupted' : 'suspicious';
+    }
+
+    private static function eventTime(object $incident, object $delivery): CarbonImmutable
+    {
+        $time = $delivery->event_type === 'FilteringRecovered' ? $incident->resolved_at
+            : ($delivery->created_at ?? ($delivery->event_type === 'FilteringOpened'
+                ? $incident->opened_at : $incident->last_observed_at));
+
+        return CarbonImmutable::parse((string) $time, 'UTC');
+    }
+
+    /**
+     * @param  array<string,mixed>  $node
+     * @return array<string,true>
+     */
+    private static function eventCauses(object $incident, CarbonImmutable $at, array $node): array
+    {
+        $causes = [];
+        foreach ([
+            'node' => ['online_zero', 'traffic_zero', 'online_drop', 'traffic_drop'],
+            'regional' => ['regional_possible', 'regional_likely'],
+        ] as $source => $allowed) {
+            if (config('filtering.'.$source.'_monitor_enabled', false) !== true
+                || config('filtering.'.$source.'_alerts_enabled', false) !== true) {
+                continue;
+            }
+            $evidence = $source === 'node' ? $node
+                : self::evidenceAt((string) $incident->node_uuid, 'regional', $at, 12);
+            $codes = $evidence['causes'] ?? null;
+            if (! is_array($codes)) {
+                continue;
+            }
+            foreach ($codes as $code) {
+                if (is_string($code) && in_array($code, $allowed, true)) {
+                    $causes[$code] = true;
+                }
+            }
+        }
+
+        return $causes;
+    }
+
+    /** @return array<string,mixed> */
+    private static function evidenceAt(string $uuid, string $module, CarbonImmutable $eventAt, int $minutes): array
     {
         $check = DB::table('filtering_checks')
-            ->where('node_uuid', $uuid)->where('module', 'node')
+            ->where('node_uuid', $uuid)->where('module', $module)
             ->where('observed_at', '<=', $eventAt->toDateTimeString())
-            ->where('observed_at', '>=', $eventAt->subMinutes(3)->toDateTimeString())
+            ->where('observed_at', '>=', $eventAt->subMinutes($minutes)->toDateTimeString())
             ->orderByDesc('observed_at')->orderByDesc('id')
             ->first(['evidence']);
-
         $data = $check === null ? null : json_decode((string) $check->evidence, true);
 
         return is_array($data) ? $data : [];
