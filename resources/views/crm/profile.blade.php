@@ -2,6 +2,7 @@
     @php
         $titles = ['dashboard' => 'داشبورد', 'analytics' => 'تحلیل و آمار', 'customers' => 'مشتریان مستقیم', 'resellers' => 'نمایندگان', 'contacts' => 'مشتریان نمایندگان'];
         $icons = ['dashboard' => 'o-squares-2x2', 'analytics' => 'o-chart-bar', 'customers' => 'o-users', 'resellers' => 'o-user-group', 'contacts' => 'o-identification'];
+        $dateConfig = ['dateFormat' => 'Y-m-d', 'altInput' => false, 'locale' => 'fa', 'disableMobile' => true];
         $options = static fn (array $items) => collect($items)->map(fn ($name, $id) => ['id' => (string) $id, 'name' => $name])->values()->all();
         $money = static fn ($rials) => \App\Support\PersianCalendar::number(number_format($rials / 10, $rials % 10 === 0 ? 0 : 1)).' تومان';
         $tabs = ['overview' => 'نمای کلی', 'orders' => 'سفارش‌ها', 'payments' => 'تسویه‌ها', 'services' => 'سرویس‌ها'];
@@ -14,7 +15,7 @@
     <div class="mx-auto grid max-w-screen-2xl gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
         @include('crm.navigation')
         <main class="min-w-0 space-y-5">
-            <x-button label="بازگشت به فهرست" icon="o-arrow-right" :link="route($reseller ? 'crm.resellers' : 'crm.customers')" class="btn-ghost btn-sm" />
+            <x-button label="بازگشت به فهرست" icon="o-arrow-right" :link="route($reseller ? 'crm.resellers' : 'crm.customers', $returnToken !== '' ? ['return' => $returnToken] : [])" class="btn-ghost btn-sm" />
             <x-header :title="$reseller ? 'پرونده نماینده' : 'پرونده مشتری'" :subtitle="$data ? $data['account']->name : 'پنل مدیریت مشتریان'" separator />
             @if ($data)
                 <x-card class="border border-base-300">
@@ -41,17 +42,17 @@
                                         <x-select label="{{ $tab === 'payments' ? 'تاریخ تسویه' : 'بازه گزارش' }}" :options="$options(['today' => 'امروز', 'yesterday' => 'دیروز', '7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', 'all' => 'از ابتدا', 'custom' => 'بازه دلخواه'])" wire:model.live="period" />
                                         @if ($period === 'custom')
                                             <div>
-                            <x-datetime label="از تاریخ (میلادی)" wire:model.live="from" />
-                            @if ($from !== '')
-                                <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($from) }}</bdi></p>
-                            @endif
-                        </div>
+                                                <x-datepicker label="از تاریخ (میلادی)" wire:model.live="from" :config="$dateConfig" icon="o-calendar" clearable />
+                                                @if ($from !== '')
+                                                    <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($from) }}</bdi></p>
+                                                @endif
+                                            </div>
                                             <div>
-                            <x-datetime label="تا تاریخ (میلادی)" wire:model.live="until" />
-                            @if ($until !== '')
-                                <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($until) }}</bdi></p>
-                            @endif
-                        </div>
+                                                <x-datepicker label="تا تاریخ (میلادی)" wire:model.live="until" :config="$dateConfig" icon="o-calendar" clearable />
+                                                @if ($until !== '')
+                                                    <p class="mt-1 text-xs text-base-content/70" dir="rtl">شمسی: <bdi dir="ltr">{{ \App\Support\PersianCalendar::date($until) }}</bdi></p>
+                                                @endif
+                                            </div>
                                         @endif
                                         @if (in_array($tab, ['orders', 'contacts']))
                                             <x-input label="جست‌وجو" icon="o-magnifying-glass" wire:model.live.debounce.400ms="search" maxlength="80" clearable />
