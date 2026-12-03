@@ -126,7 +126,8 @@ final class DispatchTelegramNotification implements ShouldQueue
                     'updated_at' => now(),
                 ]);
             Log::warning('Filtering notification rate limited', [
-                'delivery_id' => $this->deliveryId, 'attempts' => (int) $row->attempts, 'terminal' => $terminal,
+                'delivery_id' => $this->deliveryId, 'attempts' => (int) $row->attempts,
+                'retry_after' => $e->retryAfter, 'terminal' => $terminal,
             ]);
         } catch (NotificationUnavailable $e) {
             DB::table('telegram_notification_deliveries')
