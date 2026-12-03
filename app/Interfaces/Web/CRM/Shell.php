@@ -12,6 +12,7 @@ use App\Support\PersianCalendar;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
@@ -152,6 +153,68 @@ final class Shell extends Component
         } elseif ($this->section === 'contacts') {
             $this->sortBy = ['column' => 'order_id', 'direction' => 'desc'];
         }
+        $this->restoreDirectory();
+    }
+
+    public function openProfile(int $id): void
+    {
+        abort_unless(in_array($this->section, ['customers', 'resellers'], true) && $id > 0, 404);
+        $actorId = (int) Auth::guard('web')->id();
+        $route = $this->section === 'resellers' ? 'crm.resellers.show' : 'crm.customers.show';
+        $parameters = ['id' => $id];
+
+        try {
+            $filters = app(ReadCrmDirectory::class)->validateFilters($actorId, $this->section, $this->directoryFilters());
+            $token = Str::random(32);
+            session()->put('crm.directory_return.'.$this->section, [
+                'actorId' => $actorId,
+                'token' => $token,
+                'filters' => $filters,
+                'opportunitiesOpen' => $this->opportunitiesOpen,
+            ]);
+            $parameters['return'] = $token;
+        } catch (ValidationException) {
+            // An incomplete filter must not prevent opening a valid profile.
+        }
+
+        $this->redirectRoute($route, $parameters);
+    }
+
+    private function restoreDirectory(): void
+    {
+        if (! in_array($this->section, ['customers', 'resellers'], true)) {
+            return;
+        }
+        $token = request()->query('return');
+        $saved = session()->get('crm.directory_return.'.$this->section);
+        $actorId = (int) Auth::guard('web')->id();
+        if (! is_string($token) || ! is_array($saved) || ($saved['actorId'] ?? null) !== $actorId
+            || ! is_string($saved['token'] ?? null) || ! hash_equals($saved['token'], $token)
+            || ! is_array($saved['filters'] ?? null)) {
+            return;
+        }
+
+        try {
+            $criteria = app(ReadCrmDirectory::class)->validateFilters($actorId, $this->section, $saved['filters']);
+        } catch (ValidationException) {
+            return;
+        }
+
+        $this->period = (string) $criteria['period'];
+        $this->from = (string) ($criteria['from'] ?? '');
+        $this->until = (string) ($criteria['until'] ?? '');
+        $this->registeredFrom = (string) ($criteria['registeredFrom'] ?? '');
+        $this->registeredUntil = (string) ($criteria['registeredUntil'] ?? '');
+        $this->search = (string) ($criteria['search'] ?? '');
+        $this->status = (string) $criteria['status'];
+        $this->telegram = (string) $criteria['telegram'];
+        $this->purchase = (string) $criteria['purchase'];
+        $this->segment = (string) ($criteria['segment'] ?? 'off');
+        $this->advancedMode = (string) ($criteria['advancedMode'] ?? 'and');
+        $this->advancedConditions = $criteria['advancedConditions'] ?? [];
+        $this->sortBy = ['column' => (string) $criteria['sort'], 'direction' => (string) $criteria['direction']];
+        $this->opportunitiesOpen = $this->section === 'customers' && ($saved['opportunitiesOpen'] ?? false) === true;
+        $this->setPage((int) $criteria['page']);
     }
 
     public function hydrate(AssertCatalogManagementAccess $access): void
