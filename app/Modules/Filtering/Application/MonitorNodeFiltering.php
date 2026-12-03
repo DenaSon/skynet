@@ -11,11 +11,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 use UnexpectedValueException;
 
 /**
- * FLT-02: a single read-only provider GET per minute, with SQL-authoritative
+ * FLT-02: a single read-only provider GET per two-minute scan, with SQL-authoritative
  * two-sample signal decisions. No polling/HTTP in Telegram webhooks.
  */
 final readonly class MonitorNodeFiltering
@@ -25,6 +26,8 @@ final readonly class MonitorNodeFiltering
     private const BASELINE_MINUTES = 30;
 
     private const RECOVERY_SECONDS = 600;
+
+    private const REGIONAL_RECOVERY_WINDOW_SECONDS = 720;
 
     private const MAX_NODES = 100;
 
@@ -71,7 +74,8 @@ final readonly class MonitorNodeFiltering
                 }
                 $seen[strtolower($node->uuid)] = true;
             }
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            Log::warning('Filtering Node inventory unavailable', ['exception_type' => class_basename($error)]);
             // Record the failure in the minute it actually finished, even if
             // the upstream request was slow; do not backdate a stale result.
             $minute = CarbonImmutable::instance(now())->utc()->startOfMinute();
@@ -82,7 +86,9 @@ final readonly class MonitorNodeFiltering
 
         // Reuse the authenticated GET snapshot for optional Admin Bot labels.
         // A cache failure must never prevent metric sampling or incident recording.
+        $previousInventory = null;
         try {
+            $previousInventory = Cache::get(FilteringFoundation::NODE_INVENTORY_CACHE_KEY);
             $names = [];
             foreach ($nodes as $node) {
                 $name = trim($node->name);
@@ -95,8 +101,9 @@ final readonly class MonitorNodeFiltering
             // uses this snapshot to exclude retired Nodes without Provider calls.
             Cache::put(FilteringFoundation::NODE_INVENTORY_CACHE_KEY, array_keys($seen), now()->addDay());
             Cache::put(FilteringFoundation::NODE_NAME_CACHE_KEY, $names, now()->addDay());
-        } catch (Throwable) {
-            // Numeric health observations remain authoritative.
+        } catch (Throwable $error) {
+            $previousInventory = null;
+            Log::warning('Filtering Node inventory cache unavailable', ['exception_type' => class_basename($error)]);
         }
 
         // Collection time is not a guarantee of upstream metric freshness.
@@ -114,7 +121,8 @@ final readonly class MonitorNodeFiltering
             try {
                 $this->observe($node, $minute);
                 $count++;
-            } catch (\InvalidArgumentException) {
+            } catch (\InvalidArgumentException $error) {
+                Log::warning('Filtering Node telemetry invalid', ['node_uuid' => $uuid, 'exception_type' => class_basename($error)]);
                 // Individual malformed telemetry is UNKNOWN; never coerce.
                 $this->store($uuid, 'unknown', $minute);
             }
@@ -122,6 +130,9 @@ final readonly class MonitorNodeFiltering
 
         // Missing/removed Nodes are UNKNOWN. Do not synthesize healthy recovery.
         $this->unknownForKnownNodes($minute, array_keys($seen));
+        if (is_array($previousInventory) && array_is_list($previousInventory) && $seen !== []) {
+            $this->foundation->closeRetiredNodes(array_keys($seen), $previousInventory, $minute);
+        }
 
         return $count;
     }
@@ -175,8 +186,7 @@ final readonly class MonitorNodeFiltering
             $streak = $contiguous && $currentState === $priorState;
 
             if (in_array($cause, $causes, true)) {
-                if ($streak && $currentState === 'positive'
-                    && $this->hasSustainedPositive($history, $signal, $minute)) {
+                if ($streak && $currentState === 'positive') {
                     $causes = array_values(array_diff($causes, [$cause]));
                 }
             } elseif ($baseline && $streak && $currentState === 'zero') {
@@ -184,7 +194,7 @@ final readonly class MonitorNodeFiltering
             }
         }
 
-        $causes = $this->activityDrops($evidence, $history, $previous, $contiguous, $causes, $minute, $nodeIncident);
+        $causes = $this->activityDrops($uuid, $evidence, $history, $previous, $contiguous, $causes, $minute, $nodeIncident);
         sort($causes);
         // Recover exactly the affected signals. An unrelated unavailable
         // counter must not strand an otherwise fully recovered incident.
@@ -261,6 +271,7 @@ final readonly class MonitorNodeFiltering
      * @return list<string>
      */
     private function activityDrops(
+        string $uuid,
         array &$evidence,
         Collection $history,
         array $previous,
@@ -298,11 +309,10 @@ final readonly class MonitorNodeFiltering
         ] as $cause => [$signal, $reference, $currentPct, $previousPct, $threshold]) {
             $active = in_array($cause, $causes, true);
             if ($active) {
-                // A relative traffic decline alone is not evidence that a
-                // connection has failed. Retire previously opened traffic-only
-                // signals after two valid, positive observations, or when a
-                // stronger zero signal is already present. Never use missing
-                // telemetry to claim recovery.
+                // Traffic decline is supporting evidence, not an independent
+                // reason to retain an already recovered online warning. Legacy
+                // traffic-only incidents still require valid positive checks
+                // or a stronger zero signal.
                 if ($cause === 'traffic_drop' && ! in_array('online_drop', $causes, true)) {
                     $stronger = in_array('online_zero', $causes, true)
                         || in_array('traffic_zero', $causes, true);
@@ -310,7 +320,7 @@ final readonly class MonitorNodeFiltering
                         && $onBefore !== null && $onBefore > 0
                         && $rateNow !== null && $rateNow > 0
                         && $rateBefore !== null && $rateBefore > 0;
-                    if ($stronger || $positive) {
+                    if ($onlineActive || $stronger || $positive) {
                         $causes = array_values(array_diff($causes, ['traffic_drop']));
                     } elseif ($reference !== null) {
                         $evidence['traffic_reference'] = $reference;
@@ -320,9 +330,16 @@ final readonly class MonitorNodeFiltering
                 }
 
                 $observed = self::activityValue($evidence, $signal);
-                if ($reference !== null && $observed !== null
-                    && $observed >= (int) ceil($reference * self::RECOVERY_PERCENT_OF_BASELINE / 100)
-                    && $this->hasSustainedRecovery($history, $signal, $minute, $reference)) {
+                $previousObserved = self::activityValue($previous, $signal);
+                $recovered = false;
+                if ($reference !== null && $observed !== null) {
+                    $minimum = (int) ceil($reference * self::RECOVERY_PERCENT_OF_BASELINE / 100);
+                    $recovered = $observed >= $minimum && ($signal === 'online'
+                        ? $contiguous && $previousObserved !== null && $previousObserved >= $minimum
+                        : $this->hasMostlyRecoveredTraffic($history, $minute, $reference));
+                }
+                if ($recovered || ($signal === 'online'
+                    && $this->hasStableActivity($uuid, $evidence, $history, $minute))) {
                     $causes = array_values(array_diff($causes, [$cause]));
                 } elseif ($reference !== null) {
                     $evidence[$signal === 'online' ? 'online_reference' : 'traffic_reference'] = $reference;
@@ -421,32 +438,77 @@ final readonly class MonitorNodeFiltering
         return null; // UNKNOWN must never manufacture a recovered baseline.
     }
 
-    private function hasSustainedRecovery(
-        Collection $history,
-        string $signal,
-        CarbonImmutable $minute,
-        int $reference,
-    ): bool {
-        if ($signal === 'traffic') {
-            return $this->hasMostlyRecoveredTraffic($history, $minute, $reference);
+    /**
+     * End an unconfirmed relative drop at a stable lower activity level only
+     * with six fresh positive samples and independently qualified regional
+     * evidence. This does not prove end-to-end service recovery.
+     *
+     * @param  array<string,mixed>  $evidence
+     */
+    private function hasStableActivity(string $uuid, array $evidence, Collection $history, CarbonImmutable $minute): bool
+    {
+        if (config('filtering.regional_monitor_enabled', false) !== true
+            || self::online($evidence) !== 'positive' || self::traffic($evidence) !== 'positive'
+            || isset($this->foundation->read($uuid)['affected_modules']['regional'])) {
+            return false;
         }
 
         $cursor = $minute;
-        $minimum = (int) ceil($reference * self::RECOVERY_PERCENT_OF_BASELINE / 100);
+        $samples = 1;
         foreach ($history as $check) {
             $observed = CarbonImmutable::parse($check->observed_at);
             $gap = $cursor->timestamp - $observed->timestamp;
-            $value = self::activityValue($this->parseEvidence($check->evidence), $signal);
-            if ($gap <= 0 || $gap > self::WINDOW_SECONDS || $value === null || $value < $minimum) {
+            $fields = $this->parseEvidence($check->evidence);
+            if ($gap <= 0 || $gap > self::WINDOW_SECONDS
+                || self::online($fields) !== 'positive' || self::traffic($fields) !== 'positive') {
                 return false;
             }
-            if ($minute->timestamp - $observed->timestamp >= self::RECOVERY_SECONDS) {
-                return true;
-            }
             $cursor = $observed;
+            if (++$samples === 6) {
+                break;
+            }
+        }
+        if ($samples < 6 || $minute->timestamp - $cursor->timestamp < self::RECOVERY_SECONDS) {
+            return false;
         }
 
-        return false;
+        // Do not immediately close and reopen against the still-active rolling
+        // detection baseline. A fresh relative trigger must remain actionable.
+        $online = $this->medianReference($history, 'online', self::MIN_ONLINE_BASELINE);
+        $traffic = $this->medianReference($history, 'traffic', self::MIN_TRAFFIC_BASELINE);
+        $last = $history->first();
+        foreach ([$evidence, $last === null ? [] : $this->parseEvidence($last->evidence)] as $fields) {
+            $count = self::activityValue($fields, 'online');
+            $rate = self::activityValue($fields, 'traffic');
+            $drop = self::decline($online, $count);
+            $rateDrop = self::decline($traffic, $rate);
+            if ($online !== null && $count !== null && $online - $count >= self::MIN_ONLINE_DROP_USERS
+                && $drop !== null && ($drop >= self::ONLINE_DROP_PERCENT
+                    || ($drop >= self::COMBINED_DROP_PERCENT && $rateDrop !== null && $rateDrop >= self::COMBINED_DROP_PERCENT))) {
+                return false;
+            }
+        }
+
+        $regional = DB::table('filtering_checks')->where('node_uuid', $uuid)->where('module', 'regional')
+            ->where('observed_at', '<=', $minute)->orderByDesc('observed_at')->limit(2)
+            ->get(['observed_at', 'outcome', 'evidence']);
+        if ($regional->count() !== 2) {
+            return false;
+        }
+        $latest = $regional[0];
+        $prior = $regional[1];
+        $latestAt = CarbonImmutable::parse($latest->observed_at);
+        $priorAt = CarbonImmutable::parse($prior->observed_at);
+        $latestEvidence = $this->parseEvidence($latest->evidence);
+        $priorEvidence = $this->parseEvidence($prior->evidence);
+        $fingerprint = $latestEvidence['endpoint_fingerprint'] ?? null;
+
+        return $latest->outcome === 'healthy' && $prior->outcome === 'healthy'
+            && $latestAt->greaterThanOrEqualTo($cursor)
+            && $minute->timestamp - $latestAt->timestamp <= self::REGIONAL_RECOVERY_WINDOW_SECONDS
+            && $latestAt->timestamp - $priorAt->timestamp > 0
+            && $latestAt->timestamp - $priorAt->timestamp <= self::REGIONAL_RECOVERY_WINDOW_SECONDS
+            && is_string($fingerprint) && $fingerprint === ($priorEvidence['endpoint_fingerprint'] ?? null);
     }
 
     /**
@@ -482,33 +544,6 @@ final readonly class MonitorNodeFiltering
                     && $minute->timestamp - $observed->timestamp >= self::RECOVERY_SECONDS;
             }
 
-            $cursor = $observed;
-        }
-
-        return false;
-    }
-
-    /**
-     * Recover an affected signal only after ten uninterrupted minutes of
-     * valid positive samples. An unknown/zero sample or stale gap resets the
-     * sequence; existing 30-minute bounded history is sufficient.
-     */
-    private function hasSustainedPositive(
-        Collection $history,
-        string $signal,
-        CarbonImmutable $minute,
-    ): bool {
-        $cursor = $minute;
-        foreach ($history as $check) {
-            $observed = CarbonImmutable::parse($check->observed_at);
-            $gap = $cursor->timestamp - $observed->timestamp;
-            if ($gap <= 0 || $gap > self::WINDOW_SECONDS
-                || self::$signal($this->parseEvidence($check->evidence)) !== 'positive') {
-                return false;
-            }
-            if ($minute->timestamp - $observed->timestamp >= self::RECOVERY_SECONDS) {
-                return true;
-            }
             $cursor = $observed;
         }
 
