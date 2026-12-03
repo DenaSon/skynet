@@ -1,0 +1,242 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
+use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    config()->set('super_admin.telegram_ids', ['996501', '996502']);
+    config()->set('services.arianet_cloud.read_token', 'fip02-fixture');
+    config()->set('services.arianet_cloud.floating_operations_enabled', true);
+    config()->set('services.arianet_cloud.writes_enabled', false);
+    config()->set('services.arianet_cloud.purchase_enabled', false);
+    config()->set('services.arianet_cloud.operations_enabled', false);
+    Http::preventStrayRequests();
+});
+
+function fip02Root(int $telegramId = 996501): User
+{
+    $root = User::factory()->create();
+    $root->syncRoles(['super-admin']);
+    TelegramAccount::query()->create(['user_id' => $root->id, 'telegram_user_id' => $telegramId]);
+
+    return $root;
+}
+
+function fip02Fake(): void
+{
+    $name = 'existing-fip';
+    $assigned = null;
+    $deleted = false;
+    $operation = 'create';
+    Http::fake(static function (Request $request) use (&$name, &$assigned, &$deleted, &$operation) {
+        $base = 'https://api.ariaservice.net/cloud/v1';
+        $url = $request->url();
+        if ($request->method() !== 'GET') {
+            if (config('fip02_fixture.uncertain') === true) {
+                return Http::response([], 503);
+            }
+            if (config('fip02_fixture.rejected') === true) {
+                return Http::response(['code' => 'plan_sold_out'], 422);
+            }
+            if ($url === $base.'/floating-ips' && $request->method() === 'POST') {
+                $name = $request['name'];
+                $operation = 'create';
+
+                return Http::response(['data' => ['id' => 81, 'name' => $name, 'type' => 'ipv4',
+                    'datacenter' => 'ovh', 'server_id' => null], 'action_id' => 901], 201);
+            }
+            if ($url === $base.'/floating-ips/81/actions/assign' && $request->method() === 'POST') {
+                $assigned = $request['server_id'];
+                $operation = 'assign';
+
+                return Http::response(['action_id' => 901], 202);
+            }
+            if ($url === $base.'/floating-ips/81/actions/unassign' && $request->method() === 'POST') {
+                $assigned = null;
+                $operation = 'unassign';
+
+                return Http::response(['action_id' => 901], 202);
+            }
+            if ($url === $base.'/floating-ips/81' && $request->method() === 'DELETE') {
+                $deleted = true;
+                $operation = 'delete';
+
+                return Http::response(['action_id' => 901], 202);
+            }
+
+            throw new RuntimeException('Unexpected fixture mutation.');
+        }
+        if ($url === $base.'/datacenters') {
+            return Http::response(['data' => [['code' => 'ovh', 'name' => 'OVH', 'features' => ['floating_ips']]]]);
+        }
+        if ($url === $base.'/pricing') {
+            return Http::response(['data' => [['sku' => 'floating_ipv4', 'datacenter' => 'ovh',
+                'currency' => 'IRR', 'unit' => 'hour', 'is_active' => true,
+                'hourly_price' => config('fip02_fixture.hourly', 137.5), 'monthly_price' => 100375]]]);
+        }
+        if ($url === $base.'/limits') {
+            return Http::response(['data' => [['datacenter' => 'ovh', 'limits' => [
+                ['resource' => 'floating_ips', 'used' => config('fip02_fixture.used', 1), 'limit' => 5],
+            ]]]]);
+        }
+        if ($url === $base.'/floating-ips/81') {
+            return $deleted ? Http::response(['code' => 'not_found'], 404) : Http::response(['data' => [
+                'id' => 81, 'datacenter' => 'ovh', 'type' => 'ipv4', 'name' => $name,
+                'ip' => '8.8.8.8', 'server_id' => $assigned, 'protection_delete' => config('fip02_fixture.protected', false),
+            ]]);
+        }
+        if ($url === $base.'/floating-ips/81/actions') {
+            return Http::response(['data' => config('fip02_fixture.running', false) ? [['status' => 'running']] : []]);
+        }
+        if ($url === $base.'/servers/90' || $url === $base.'/servers/91' || $url === $base.'/servers/92') {
+            $id = (int) basename($url);
+
+            return Http::response(['data' => ['id' => $id, 'name' => 'Fixture-'.$id, 'status' => 'running',
+                'datacenter' => $id === 92 ? 'other' : 'ovh', 'ipv4' => '9.9.9.9', 'locked' => false]]);
+        }
+        if ($url === $base.'/actions/901') {
+            return Http::response(['data' => ['id' => 901, 'command' => $operation,
+                'status' => config('fip02_fixture.result', 'success'),
+                'resource' => ['type' => 'floating_ip', 'id' => config('fip02_fixture.resource', 81)]]]);
+        }
+        if (str_starts_with($url, $base.'/actions?')) {
+            return Http::response(['data' => []]);
+        }
+
+        return Http::response([], 404);
+    });
+}
+
+function fip02Mutations(): int
+{
+    return collect(Http::recorded())->filter(static fn (array $pair): bool => $pair[0]->method() !== 'GET')->count();
+}
+
+it('purchases one unattached IPv4 only after a fresh paid confirmation and verifies the exact receipt', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $other = fip02Root(996502);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->preparePurchase($actor->id, 'ovh');
+    expect($intent['snapshot']['hourly'])->toBe(137.5)
+        ->and($intent['snapshot']['name'])->not->toContain($intent['token'])
+        ->and(fip02Mutations())->toBe(0);
+    expect(fn () => $ops->confirm($other->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted')
+        ->and(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
+    config()->set('services.arianet_cloud.floating_operations_enabled', false);
+    $ops->reconcile($other->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
+        ->and(DB::table('arianet_cloud_floating_operations')->value('active_key'))->toBeNull()
+        ->and(DB::table('network_ips')->count())->toBe(0)
+        ->and(fip02Mutations())->toBe(1);
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'POST' && $r->url() === 'https://api.ariaservice.net/cloud/v1/floating-ips'
+        && $r['type'] === 'ipv4' && $r['datacenter'] === 'ovh' && ! isset($r['server_id']));
+});
+
+it('assigns, transfers directly, unassigns and deletes only after independently verified resource outcomes', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    expect(fn () => $ops->prepareOperation($actor->id, 81, 'assign', 92))->toThrow(RuntimeException::class);
+    foreach ([['assign', 90], ['assign', 91], ['unassign', null], ['delete', null]] as [$operation, $target]) {
+        $intent = $ops->prepareOperation($actor->id, 81, $operation, $target);
+        $ops->confirm($actor->id, $intent['id'], $intent['token']);
+        expect($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted');
+        $ops->reconcile($actor->id, $intent['id']);
+        expect($ops->status($actor->id, $intent['id'])['status'])->toBe('completed');
+        if ($operation === 'assign') {
+            expect(fn () => $ops->prepareOperation($actor->id, 81, 'delete'))->toThrow(RuntimeException::class);
+        }
+    }
+    expect(fip02Mutations())->toBe(4)
+        ->and(DB::table('network_ips')->count())->toBe(0);
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'POST' && str_ends_with($r->url(), '/floating-ips/81/actions/assign') && $r['server_id'] === 91);
+    Http::assertSent(static fn (Request $r): bool => $r->method() === 'DELETE' && str_ends_with($r->url(), '/floating-ips/81'));
+});
+
+it('expires changed prices and stale assignment previews without a write', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->preparePurchase($actor->id, 'ovh');
+    config()->set('fip02_fixture.hourly', 150);
+    expect(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('expired');
+    $delete = $ops->prepareOperation($actor->id, 81, 'delete');
+    config()->set('fip02_fixture.protected', true);
+    expect(fn () => $ops->confirm($actor->id, $delete['id'], $delete['token']))->toThrow(RuntimeException::class)
+        ->and(fip02Mutations())->toBe(0);
+});
+
+it('never resends uncertain purchases, permits explicit quiet review and distinguishes provider rejection', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    config()->set('fip02_fixture.uncertain', true);
+    $intent = $ops->preparePurchase($actor->id, 'ovh');
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('uncertain')
+        ->and(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->reviewUnknown($actor->id, $intent['id']))->toThrow(RuntimeException::class);
+    $ops->reconcile($actor->id, $intent['id']);
+    expect(fip02Mutations())->toBe(1);
+    $this->travel(11)->minutes();
+    $ops->reviewUnknown($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('reviewed');
+    config()->set('fip02_fixture.uncertain', false);
+    config()->set('fip02_fixture.rejected', true);
+    $next = $ops->preparePurchase($actor->id, 'ovh');
+    $ops->confirm($actor->id, $next['id'], $next['token']);
+    expect($ops->status($actor->id, $next['id'])['status'])->toBe('failed')
+        ->and(fip02Mutations())->toBe(2);
+});
+
+it('rejects unauthorized and disabled writes, exhausted quota and protected or busy resources', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $member = User::factory()->create();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    expect(fn () => $ops->preparePurchase($member->id, 'ovh'))->toThrow(AuthorizationException::class);
+    config()->set('services.arianet_cloud.floating_operations_enabled', false);
+    expect(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class)
+        ->and(fn () => app(ArianetCloudWriteClient::class)->floatingAction(81, 'assign', 90))->toThrow(RuntimeException::class);
+    Http::assertNothingSent();
+    config()->set('services.arianet_cloud.floating_operations_enabled', true);
+    config()->set('fip02_fixture.used', 5);
+    expect(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class);
+    config()->set('fip02_fixture.running', true);
+    expect(fn () => $ops->prepareOperation($actor->id, 81, 'assign', 90))->toThrow(RuntimeException::class)
+        ->and(fip02Mutations())->toBe(0);
+});
+
+it('retains accepted state on mismatched action or nonterminal result and supports cancelling a preview', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $cancel = $ops->prepareOperation($actor->id, 81, 'assign', 90);
+    $ops->cancel($actor->id, $cancel['id'], $cancel['token']);
+    expect(fn () => $ops->confirm($actor->id, $cancel['id'], $cancel['token']))->toThrow(RuntimeException::class);
+    $intent = $ops->prepareOperation($actor->id, 81, 'assign', 90);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    config()->set('fip02_fixture.resource', 82);
+    expect(fn () => $ops->reconcile($actor->id, $intent['id']))->toThrow(RuntimeException::class)
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted');
+    config()->set('fip02_fixture.resource', 81);
+    config()->set('fip02_fixture.result', 'running');
+    $ops->reconcile($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted')
+        ->and(fip02Mutations())->toBe(1);
+});

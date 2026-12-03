@@ -117,9 +117,14 @@ final class ArianetCloudReadClient
     }
 
     /** @return array<string,mixed> */
-    public function runningFloatingActions(): array
+    public function runningFloatingActions(?int $id = null): array
     {
-        return $this->read('/actions', ['resource_type' => 'floating_ip', 'status' => 'running', 'limit' => 100]);
+        $query = ['resource_type' => 'floating_ip', 'status' => 'running', 'limit' => 100];
+        if ($id !== null) {
+            $query['resource_id'] = $this->positiveId($id);
+        }
+
+        return $this->read('/actions', $query);
     }
 
     /** @return array<string, mixed> */

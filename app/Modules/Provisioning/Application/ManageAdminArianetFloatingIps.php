@@ -73,7 +73,9 @@ final readonly class ManageAdminArianetFloatingIps
         foreach ($rows as $row) {
             if (is_array($row) && is_int($row['id'] ?? null) && $row['id'] > 0
                 && ($row['datacenter'] ?? null) === $ip['datacenter'] && $row['id'] !== $ip['serverId']
-                && self::publicIpv4($row['ipv4'] ?? null)) {
+                && self::publicIpv4($row['ipv4'] ?? null)
+                && in_array($row['status'] ?? null, ['running', 'off', 'stopped', 'powered_off', 'poweredoff'], true)
+                && ($row['locked'] ?? false) === false) {
                 $items[] = ['id' => $row['id'], 'name' => self::label($row['name'] ?? null), 'ipv4' => $row['ipv4']];
             }
         }
@@ -121,6 +123,10 @@ final readonly class ManageAdminArianetFloatingIps
                 ? $this->inventory->floatingPurchaseQuote($actor, $snapshot['datacenter']) + ['name' => $snapshot['name']]
                 : $this->operationSnapshot((int) $row->floating_id, $row->operation, $snapshot['target'] ?? null);
             // MySQL JSON normalizes object key order.
+            if ($row->floating_id !== null && DB::table(self::TABLE)->where('floating_id', $row->floating_id)
+                ->where('id', '<>', $id)->whereNotNull('active_key')->exists()) {
+                throw new RuntimeException('A previous Floating IP operation requires review.');
+            }
             ksort($snapshot);
             ksort($fresh);
             if ($snapshot !== $fresh) {
@@ -170,7 +176,7 @@ final readonly class ManageAdminArianetFloatingIps
     public function history(int $actor, int $before = 0): array
     {
         $this->access->handle($actor);
-        $query = DB::table(self::TABLE)->where('actor_user_id', $actor);
+        $query = DB::table(self::TABLE);
         if ($before > 0) {
             $query->where('id', '<', $before);
         }
@@ -183,13 +189,13 @@ final readonly class ManageAdminArianetFloatingIps
     {
         $this->access->handle($actor);
 
-        return $this->projection($this->owned($actor, $id));
+        return $this->projection($this->journalRow($id));
     }
 
     public function reconcile(int $actor, int $id): void
     {
         $this->access->handle($actor);
-        $row = $this->owned($actor, $id);
+        $row = $this->journalRow($id);
         if ($row->status === 'prepared' && now()->greaterThanOrEqualTo($row->expires_at)) {
             $this->transition($id, 'prepared', 'expired', true);
 
@@ -201,7 +207,7 @@ final readonly class ManageAdminArianetFloatingIps
         $action = $this->verifiedAction($row);
         if (($action['status'] ?? null) === 'error') {
             $this->transition($id, 'accepted', 'failed', true);
-            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], new RuntimeException('Floating IP action reported failure.'));
+            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], new RuntimeException('Cloud action reported failure.'));
 
             return;
         }
@@ -230,7 +236,7 @@ final readonly class ManageAdminArianetFloatingIps
     public function reviewUnknown(int $actor, int $id): void
     {
         $this->access->handle($actor);
-        $row = $this->owned($actor, $id);
+        $row = $this->journalRow($id);
         if (! in_array($row->status, ['reserved', 'uncertain', 'accepted'], true)
             || now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(10))) {
             throw new RuntimeException('Floating IP operation is not ready for review.');
@@ -238,7 +244,7 @@ final readonly class ManageAdminArianetFloatingIps
         if ($row->action_id !== null && ! in_array($this->verifiedAction($row)['status'] ?? null, ['success', 'error'], true)) {
             throw new RuntimeException('Floating IP action is not terminal.');
         }
-        $actions = $this->read->runningFloatingActions()['data'] ?? null;
+        $actions = $this->read->runningFloatingActions($row->floating_id === null ? null : (int) $row->floating_id)['data'] ?? null;
         if (! is_array($actions) || $actions !== []) {
             throw new RuntimeException('Floating IP actions are still active or unknown.');
         }
@@ -334,9 +340,9 @@ final readonly class ManageAdminArianetFloatingIps
         }
     }
 
-    private function owned(int $actor, int $id): object
+    private function journalRow(int $id): object
     {
-        $row = DB::table(self::TABLE)->where('actor_user_id', $actor)->where('id', $id)->first();
+        $row = DB::table(self::TABLE)->where('id', $id)->first();
         if ($row === null) {
             throw new RuntimeException('Floating IP operation does not exist.');
         }
@@ -346,8 +352,8 @@ final readonly class ManageAdminArianetFloatingIps
 
     private function prepared(int $actor, int $id, string $token): object
     {
-        $row = $this->owned($actor, $id);
-        if ($row->status !== 'prepared' || preg_match('/\A[a-f0-9]{24}\z/D', $token) !== 1
+        $row = $this->journalRow($id);
+        if ((int) $row->actor_user_id !== $actor || $row->status !== 'prepared' || preg_match('/\A[a-f0-9]{24}\z/D', $token) !== 1
             || ! hash_equals($row->token_hash, hash('sha256', $token))) {
             throw new RuntimeException('Floating IP confirmation is invalid or consumed.');
         }
