@@ -93,7 +93,7 @@ final readonly class AdminNetworkIpUi
 
         // Nutgram matches with multiline anchors. Only a command at the
         // start of the actual message may perform this local write.
-        if (preg_match('/\A\/ipadd(?:@[a-zA-Z0-9_]+)? /', $bot->message()?->text ?? '') !== 1) {
+        if (preg_match('/\A\/ipadd(?:@[a-zA-Z0-9_]+)? /', $bot->message()->text ?? '') !== 1) {
             return;
         }
 

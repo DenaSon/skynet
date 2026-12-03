@@ -24,9 +24,11 @@ function mb03Registrations(string $path): array
 
         public function middleware(mixed $handler): void {}
 
-        public function onCommand(string $pattern, mixed $handler): void
+        public function onCommand(string $pattern, mixed $handler): Handler
         {
             $this->routes[] = 'command:'.$pattern;
+
+            return new Handler($handler, '/'.$pattern);
         }
 
         public function onCallbackQueryData(string $pattern, mixed $handler): Handler
