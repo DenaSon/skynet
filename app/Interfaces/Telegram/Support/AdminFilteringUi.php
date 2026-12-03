@@ -237,7 +237,7 @@ final readonly class AdminFilteringUi
             $rows[] = ['وضعیت نود', 'دیگر در پنل موجود نیست'];
         }
         if ($incident['resolved_at'] !== null) {
-            $rows[] = ['رفع اختلال', self::time($incident['resolved_at'])];
+            $rows[] = [$incident['state'] === 'administrative' ? 'پایان پایش' : 'پایان هشدار', self::time($incident['resolved_at'])];
         }
         if ($incident['causes'] !== []) {
             $rows[] = ['نشانه‌ها', self::causes($incident['causes'])];
@@ -477,7 +477,8 @@ final readonly class AdminFilteringUi
             'healthy', 'clear' => 'سالم',
             'suspicious', 'possible' => 'نیازمند بررسی',
             'disrupted', 'likely' => 'اختلال ثبت‌شده',
-            'resolved' => 'رفع‌شده',
+            'resolved' => 'پایان هشدار',
+            'administrative' => 'خاتمه پایش (حذف نود)',
             default => 'نامشخص',
         };
     }
