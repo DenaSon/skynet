@@ -32,6 +32,7 @@ final readonly class RegisterManualNetworkIps
             'impaired' => NetworkIpRegistry::HEALTH_LIKELY,
             default => throw new InvalidArgumentException('Invalid manual IP status.'),
         };
+
         return $this->registry->registerManual($this->addresses($addresses), $health);
     }
 
