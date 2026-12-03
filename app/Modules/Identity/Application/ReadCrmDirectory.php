@@ -287,8 +287,13 @@ final readonly class ReadCrmDirectory
         $this->access->handle($actorId);
         try {
             return app(ReadCrmResellerPerformance::class)->handle($actorId, $includePreviousRank);
-        } catch (AuthorizationException|QueryException) {
-            Log::warning('CRM reseller performance unavailable');
+        } catch (AuthorizationException) {
+            return null;
+        } catch (QueryException $exception) {
+            Log::warning('CRM reseller performance unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
 
             return null;
         }
@@ -342,13 +347,23 @@ final readonly class ReadCrmDirectory
         $wallets = null;
         try {
             $cash = $this->cashReceipts->incomingTotalsBetween($actorId, $from, $until);
-        } catch (AuthorizationException|QueryException) {
-            // Unknown is not a recorded zero.
+        } catch (AuthorizationException) {
+            // A denied financial read remains unknown, not zero.
+        } catch (QueryException $exception) {
+            Log::warning('CRM dashboard cash source unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
         }
         try {
             $wallets = $this->wallets->handle($actorId);
-        } catch (AuthorizationException|QueryException) {
-            // Preserve the rest of the dashboard if this financial read fails.
+        } catch (AuthorizationException) {
+            // Preserve the rest of the dashboard when financial access is denied.
+        } catch (QueryException $exception) {
+            Log::warning('CRM dashboard wallet summary unavailable', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
         }
 
         return [
