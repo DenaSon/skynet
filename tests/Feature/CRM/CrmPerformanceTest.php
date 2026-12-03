@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use App\Modules\Identity\Application\ExportCrmDirectory;
+use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Identity\Application\ReadCrmDirectory;
+use App\Modules\Identity\Application\ReadCrmProfile;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
@@ -239,6 +242,14 @@ it('measures CRM query counts, p95 and EXPLAIN plans on disposable MySQL fixture
 
     $directory = app(ReadCrmDirectory::class);
     $exporter = app(ExportCrmDirectory::class);
+    $analytics = app(ReadCrmAnalytics::class);
+    $profile = app(ReadCrmProfile::class);
+    config()->set('cache.stores.redis', ['driver' => 'array', 'serialize' => false]);
+    config()->set('services.remnawave.url', 'https://rw-crm.example.test');
+    config()->set('services.remnawave.token', 'fixture-token');
+    Cache::forgetDriver('redis');
+    Cache::store('redis')->flush();
+    Http::fake(['https://rw-crm.example.test/api/users*' => Http::response(['response' => ['users' => [], 'total' => 0]])]);
     $baseFilters = [
         'period' => 'all',
         'search' => '',
@@ -277,6 +288,23 @@ it('measures CRM query counts, p95 and EXPLAIN plans on disposable MySQL fixture
             'direction' => 'asc',
         ]),
         'customers_export_near_cap' => static fn () => $exporter->handle($root->id, 'customers', $baseFilters, 'json'),
+        'dashboard' => static fn () => $directory->handle($root->id, 'dashboard', $baseFilters),
+        'analytics_30d' => static fn () => $analytics->handle($root->id, ['period' => '30', 'channel' => 'all']),
+        'reseller_profile_overview' => static fn () => $profile->handle($root->id, $resellerIds[0], true, [
+            'tab' => 'overview',
+            'period' => '30',
+            'from' => null,
+            'until' => null,
+            'status' => 'all',
+            'search' => '',
+            'phone' => 'all',
+            'purchase' => 'all',
+            'groupContacts' => false,
+            'sort' => 'order_id',
+            'direction' => 'desc',
+            'page' => 1,
+        ]),
+        'customers_opportunities_cached' => static fn () => $directory->handle($root->id, 'customers', $baseFilters, showOpportunities: true),
     ];
 
     $capturing = false;
@@ -356,10 +384,11 @@ it('measures CRM query counts, p95 and EXPLAIN plans on disposable MySQL fixture
     }
 
     fwrite(STDERR, 'CRM_PERF_BASELINE='.json_encode($reports, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR).PHP_EOL);
-    expect($reports)->toHaveCount(6);
+    expect($reports)->toHaveCount(10);
     foreach ($reports as $report) {
         expect($report['average_select_queries'])->toBeGreaterThan(0)
             ->and($report['p95_ms'])->toBeGreaterThan(0);
     }
-    Http::assertNothingSent();
+    Http::assertSentCount(1);
+    Http::assertSent(static fn ($request): bool => $request->method() === 'GET');
 });
