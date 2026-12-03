@@ -120,6 +120,11 @@ final readonly class ReadCrmDirectory
         if ($userIds === []) {
             return [];
         }
+        $userIds = $this->accounts(false)->whereIn('users.id', $userIds)->pluck('users.id')
+            ->map(static fn (mixed $id): int => (int) $id)->all();
+        if ($userIds === []) {
+            return [];
+        }
 
         $trials = DB::table('trial_claims')->whereIn('user_id', $userIds)
             ->get(['user_id', 'state', 'activated_at', 'ended_at', 'end_reason'])->keyBy('user_id');
