@@ -554,6 +554,7 @@ it('shows verified floating IP details with escaped name and actual account rate
             && ! str_contains(ari2Html($r), '<tag>')
             && str_contains(ari2Html($r), '۱۳.۷۵ تومان')
             && str_contains(ari2Html($r), '۱۰٬۰۳۷.۵ تومان')
+            && str_contains(json_encode(ari2Payload($r)['reply_markup'], JSON_THROW_ON_ERROR), '"copy_text":{"text":"8.8.8.8"}')
             && ari2Has($r, 'ari2:view:'.ARI2_SERVER_ID.':1')
             && ari2Has($r, 'fip:list:1'), index: 1);
     Http::assertSentCount(2);
@@ -600,4 +601,47 @@ it('does not interpret missing assignment as free or accept a mismatched floatin
     expect(fn () => $cloud->floatingIp($root->id, 80))->toThrow(RuntimeException::class)
         ->and(fn () => $cloud->floatingIp($root->id, 80))->toThrow(RuntimeException::class);
     Http::assertSentCount(2);
+});
+
+it('renders an empty floating IP inventory and preserves price navigation without extra requests', function (): void {
+    ari2Root();
+    Http::fake(['https://api.ariaservice.net/cloud/v1/floating-ips?page=1&per_page=8' => Http::response([
+        'data' => [], 'meta' => ['pagination' => ['page' => 1, 'last_page' => 0, 'total' => 0]],
+    ])]);
+    ari2Bot()->hearCallbackQueryData('fip:list:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), 'آی‌پی شناوری یافت نشد')
+            && ari2Has($r, 'fip:catalog:1'), index: 1);
+    Http::assertSentCount(1);
+    ari2OnlyReads();
+});
+
+it('keeps floating IP pages bounded and retains previous and next navigation', function (): void {
+    ari2Root();
+    Http::fake(['https://api.ariaservice.net/cloud/v1/floating-ips?page=2&per_page=8' => Http::response([
+        'data' => [['id' => 80, 'datacenter' => 'ovh', 'type' => 'ipv6',
+            'ip' => '2001:db8::1', 'server_id' => null]],
+        'meta' => ['pagination' => ['page' => 2, 'last_page' => 3, 'total' => 17]],
+    ])]);
+    ari2Bot()->hearCallbackQueryData('fip:list:2')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '2001:db8::1')
+            && ari2Has($r, 'fip:list:1') && ari2Has($r, 'fip:list:3')
+            && ari2Has($r, 'fip:view:80:2'), index: 1);
+    Http::assertSentCount(1);
+    ari2OnlyReads();
+});
+
+it('keeps verified floating IP details available if the account price request fails', function (): void {
+    ari2Root();
+    Http::fake([
+        'https://api.ariaservice.net/cloud/v1/floating-ips/80' => Http::response(['data' => [
+            'id' => 80, 'name' => 'vip', 'datacenter' => 'ovh', 'type' => 'ipv4',
+            'ip' => '8.8.8.8', 'server_id' => null, 'status' => 'active',
+        ]]),
+        'https://api.ariaservice.net/cloud/v1/pricing' => Http::response(['error' => 'private-provider-detail'], 503),
+    ]);
+    ari2Bot()->hearCallbackQueryData('fip:view:80:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '8.8.8.8')
+            && str_contains(ari2Html($r), 'نامشخص') && ! str_contains(ari2Html($r), 'private-provider-detail'), index: 1);
+    Http::assertSentCount(2);
+    ari2OnlyReads();
 });

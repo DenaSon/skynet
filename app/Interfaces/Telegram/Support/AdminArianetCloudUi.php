@@ -202,6 +202,9 @@ final readonly class AdminArianetCloudUi
             return;
         }
         $buttons = InlineKeyboardMarkup::make();
+        if ($ip['ip'] !== null) {
+            $buttons->addRow(TelegramUi::copy($ip['ip'], '📋 کپی آی‌پی'));
+        }
         if ($ip['serverId'] !== null) {
             $buttons->addRow(InlineKeyboardButton::make('🖥 مشاهده سرور مرتبط',
                 callback_data: 'ari2:view:'.$ip['serverId'].':1'));
