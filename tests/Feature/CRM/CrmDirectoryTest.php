@@ -874,6 +874,75 @@ it('aggregates bounded analytics with independent cash, distinct buyers, histori
     Http::assertNothingSent();
 });
 
+it('measures recorded conversion cohorts and repeat purchases with explicit cutoffs and empty denominators', function (): void {
+    $root = crm01bUser('super-admin');
+    $registeredAt = now()->subDays(2);
+    $converted = crm01bUser('member', ['created_at' => $registeredAt]);
+    $preTrialBuyer = crm01bUser('member', ['created_at' => $registeredAt]);
+    $unconverted = crm01bUser('member', ['created_at' => $registeredAt]);
+    $futureBuyer = crm01bUser('member', ['created_at' => $registeredAt]);
+    $oldBuyer = crm01bUser('member', ['created_at' => now()->subDays(30)]);
+    $reseller = crm01bUser('reseller', ['created_at' => $registeredAt]);
+    $at = static fn (string $value): Carbon => Carbon::parse($value, 'Asia/Tehran')->utc();
+
+    foreach ([[$converted, '2026-11-25 13:00:00'], [$preTrialBuyer, '2026-11-26 12:00:00'], [$unconverted, '2026-11-26 12:00:00'], [$futureBuyer, '2026-11-26 12:00:00'], [$oldBuyer, '2026-11-26 12:00:00'], [$reseller, '2026-11-26 12:00:00']] as [$user, $activation]) {
+        DB::table('trial_claims')->insert([
+            'user_id' => $user->id,
+            'telegram_user_id' => 990000 + $user->id,
+            'phone_fingerprint' => hash('sha256', 'crm-f11-'.$user->id),
+            'state' => 'ended',
+            'activated_at' => $at($activation),
+            'ended_at' => $at($activation)->addHours(2),
+            'end_reason' => 'time',
+            'created_at' => $at($activation),
+            'updated_at' => $at($activation),
+        ]);
+    }
+
+    $this->travelTo($at('2026-11-20 12:00:00'));
+    crm01bOrder($oldBuyer, 'direct', 900_000);
+    $this->travelTo($at('2026-11-26 12:00:00'));
+    crm01bOrder($converted, 'direct', 100_000);
+    crm01bOrder($preTrialBuyer, 'direct', 200_000);
+    $this->travelTo($at('2026-11-27 11:00:00'));
+    crm01bOrder($converted, 'direct', 300_000);
+    crm01bOrder($reseller, 'reseller', 400_000);
+    crm01bOrder($unconverted, 'direct', 800_000, 'refunded');
+    crm01bOrder($unconverted, 'direct', 700_000, 'pending_payment', false);
+    $this->travelTo($at('2026-11-27 13:00:00'));
+    crm01bOrder($futureBuyer, 'direct', 500_000);
+    $this->travelTo($at('2026-11-27 12:00:00'));
+
+    $reader = app(ReadCrmAnalytics::class);
+    $all = $reader->handle($root->id, ['period' => '7', 'channel' => 'all']);
+    expect($all['conversion'])->toBe([
+        'registered' => 4,
+        'registeredConverted' => 2,
+        'registrationPercent' => 50.0,
+        'trialEligible' => 3,
+        'trialConverted' => 1,
+        'trialPercent' => 100 / 3,
+        'averageFirstPurchaseHours' => 24.0,
+    ])
+        ->and($all['averageOrderRials'])->toBe(250_000)
+        ->and($all['repeatBuyers'])->toBe(1)
+        ->and($all['repeatBuyerPercent'])->toBe(100 / 3);
+
+    $selected = $reader->handle($root->id, ['period' => '7', 'channel' => 'reseller', 'reseller' => $reseller->id]);
+    expect($selected['conversion'])->toBe($all['conversion'])
+        ->and($selected['averageOrderRials'])->toBe(400_000)
+        ->and($selected['repeatBuyers'])->toBe(0)
+        ->and($selected['repeatBuyerPercent'])->toBe(0.0);
+
+    $empty = $reader->handle($root->id, ['period' => 'custom', 'from' => '2026-11-01', 'until' => '2026-11-02', 'channel' => 'direct']);
+    expect($empty['conversion']['registrationPercent'])->toBeNull()
+        ->and($empty['conversion']['trialPercent'])->toBeNull()
+        ->and($empty['conversion']['averageFirstPurchaseHours'])->toBeNull()
+        ->and($empty['averageOrderRials'])->toBeNull()
+        ->and($empty['repeatBuyerPercent'])->toBeNull();
+    Http::assertNothingSent();
+});
+
 it('renders analytics and resets filters through Livewire while rechecking host and root access', function (): void {
     $root = crm01bUser('super-admin');
     $member = crm01bUser('member');
@@ -886,6 +955,7 @@ it('renders analytics and resets filters through Livewire while rechecking host 
     $this->actingAs($member, 'web')->get($url)->assertForbidden();
     $html = $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root))->get($url)->assertOk()
         ->assertSee('تحلیل و آمار')->assertSee('خریداران یکتای کل بازه')
+        ->assertSee('تبدیل ثبت‌نام به اولین خرید')->assertSee('تبدیل تست به اولین خرید')->assertSee('نرخ خرید مجدد در بازه')
         ->assertSee('analytics-financial', false)->assertSee('analytics-products', false)
         ->getContent() ?: '';
     expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
