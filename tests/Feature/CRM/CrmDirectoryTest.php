@@ -1496,6 +1496,82 @@ it('exports all matching customer rows with canonical values and safe encodings 
     Http::assertNothingSent();
 });
 
+it('exports bounded trial and Sales Bot evidence without exposing private identifiers or payloads', function (): void {
+    $root = crm01bUser('super-admin');
+    $buyer = crm01bUser('member');
+    $noEvidence = crm01bUser('member');
+    $otherEvidence = crm01bUser('member');
+
+    $telegramId = 998901;
+    TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => $telegramId]);
+    DB::table('telegram_bot_contacts')->insert([
+        'user_id' => $buyer->id,
+        'bot_key' => 'sales',
+        'chat_id' => $telegramId,
+        'delivery_status' => 'reachable',
+        'last_seen_at' => now()->subHours(2),
+        'created_at' => now()->subDays(3),
+        'updated_at' => now(),
+    ]);
+    DB::table('trial_claims')->insert([
+        'user_id' => $buyer->id,
+        'telegram_user_id' => $telegramId,
+        'phone_fingerprint' => hash('sha256', 'crm-f09-trial-evidence'),
+        'state' => 'ended',
+        'activated_at' => now()->subDays(2),
+        'ended_at' => now()->subDay(),
+        'end_reason' => 'traffic',
+        'created_at' => now()->subDays(2),
+        'updated_at' => now(),
+    ]);
+
+    $exporter = app(ExportCrmDirectory::class);
+    $filters = crm01bFilters();
+    $beforeEvidence = json_decode($exporter->handle($root->id, 'customers', $filters, 'json')['content'], true, flags: JSON_THROW_ON_ERROR);
+    $beforeRows = collect($beforeEvidence['rows'])->keyBy('id');
+    expect($beforeRows[$buyer->id]['interaction_count'])->toBeNull()
+        ->and($beforeRows[$buyer->id]['interaction_evidence_since_utc'])->toBeNull();
+
+    foreach ([[$otherEvidence, 9920000, 3], [$buyer, 9920001, 2], [$buyer, 9920002, 1]] as [$user, $updateId, $days]) {
+        DB::table('sales_bot_interactions')->insert([
+            'user_id' => $user->id,
+            'update_id' => $updateId,
+            'kind' => 'callback',
+            'recorded_at' => now()->subDays($days),
+        ]);
+    }
+
+    $json = $exporter->handle($root->id, 'customers', $filters, 'json')['content'];
+    $payload = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    $rows = collect($payload['rows'])->keyBy('id');
+
+    expect($rows[$buyer->id])->toMatchArray([
+        'trial_state' => 'ended',
+        'trial_end_reason' => 'traffic',
+        'sales_bot_status' => 'reachable',
+        'interaction_count' => 2,
+    ])
+        ->and($rows[$buyer->id]['trial_activated_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['trial_ended_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['sales_bot_last_seen_at_utc'])->not->toBeNull()
+        ->and($rows[$buyer->id]['interaction_first_recorded_at_utc'])->toBe($rows[$buyer->id]['interaction_last_recorded_at_utc'] === null ? null : $rows[$buyer->id]['interaction_first_recorded_at_utc'])
+        ->and($rows[$buyer->id]['interaction_evidence_since_utc'])->toBe($rows[$otherEvidence->id]['interaction_first_recorded_at_utc'])
+        ->and($rows[$noEvidence->id])->toMatchArray([
+            'trial_state' => 'none',
+            'trial_end_reason' => null,
+            'sales_bot_status' => 'unknown',
+            'interaction_count' => 0,
+        ])
+        ->and($rows[$noEvidence->id]['interaction_first_recorded_at_utc'])->toBeNull()
+        ->and($rows[$noEvidence->id]['interaction_evidence_since_utc'])->toBe($rows[$buyer->id]['interaction_evidence_since_utc'])
+        ->and(array_keys($rows[$buyer->id]))->toContain('trial_activated_at_utc', 'sales_bot_status', 'interaction_count')
+        ->and($json)->not->toContain((string) $telegramId, '9920000', '9920001', '9920002', 'chat_id', 'update_id', 'phone_fingerprint');
+
+    $csv = $exporter->handle($root->id, 'customers', $filters, 'csv')['content'];
+    expect($csv)->toContain('trial_state', 'sales_bot_status', 'interaction_count');
+    Http::assertNothingSent();
+});
+
 it('exports reseller and grouped contact reports without raw downstream contact identifiers', function (): void {
     $root = crm01bUser('super-admin');
     $reseller = crm01bUser('reseller');
