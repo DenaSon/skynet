@@ -71,8 +71,11 @@ final class Analytics extends Component
             ]);
         } catch (ValidationException) {
             return view('crm.analytics', ['data' => null, 'readFailed' => false]);
-        } catch (QueryException) {
-            Log::warning('CRM analytics read failed');
+        } catch (QueryException $exception) {
+            Log::warning('CRM analytics read failed', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
 
             return view('crm.analytics', ['data' => null, 'readFailed' => true]);
         }
