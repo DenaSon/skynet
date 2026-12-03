@@ -565,6 +565,7 @@ final readonly class AdminArianetPurchaseUi
         }
         $buttons->addRow(InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: 'ari8:ready:'.$id.':'.$page));
         $buttons->addRow(InlineKeyboardButton::make('◀️ وضعیت سفارش', callback_data: 'ari8:purchase:status:'.$id));
+        $message .= NetworkIpWarning::suffix($cloud['ipv4']);
         $this->render($bot, $simple."\n\n".$message, $buttons,
             '<h2>☁️ آمادگی سرور جدید</h2><table bordered striped compact>'.$rows.'</table>'
             .'<p>'.TelegramUi::escape($message).'</p>');

@@ -8,6 +8,7 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveNodesApi;
 use App\Support\CriticalOperationLog;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -79,9 +80,7 @@ final readonly class ManageAdminNodeOperations
                 if ($mode === 'edit') {
                     $response = $api->update($actual['uuid'], $changes);
                     $this->assertIdentity($response, $actual['uuid']);
-                    if (($response['address'] ?? null) === $changes['address']) {
-                        app(NetworkIpRegistry::class)->capturePrimary('node_management', $actual['uuid'], $changes['address']);
-                    }
+                    $this->captureEditedAddress($api, $actual['uuid'], $changes['address'], $response);
                 } elseif ($mode === 'enable') {
                     $response = $api->enable($actual['uuid']);
                     $this->assertIdentity($response, $actual['uuid']);
@@ -94,6 +93,7 @@ final readonly class ManageAdminNodeOperations
                     $api->resetTraffic($actual['uuid']);
                 } else {
                     $api->delete($actual['uuid']);
+                    $this->releaseDeletedNode($api, $actual['uuid']);
                 }
             } catch (Throwable $exception) {
                 CriticalOperationLog::failure('node_operation', $mode, [], $exception, $actual['uuid']);
@@ -104,6 +104,40 @@ final readonly class ManageAdminNodeOperations
             // be confirmed by subsequent panel reads, not this audit entry.
             Log::info('node02.operator_request_accepted', ['actor_id' => $actorId, 'mode' => $mode]);
         });
+    }
+
+    /** @param array<string,mixed> $response */
+    private function captureEditedAddress(RemnawaveNodesApi $api, string $uuid, string $address, array $response): void
+    {
+        try {
+            if (($response['address'] ?? null) !== $address) {
+                $response = $api->one($uuid);
+                $this->assertIdentity($response, $uuid);
+            }
+            if (($response['address'] ?? null) === $address) {
+                app(NetworkIpRegistry::class)->capturePrimary(NetworkIpRegistry::NODE_RESOURCE, $uuid, $address);
+            } else {
+                Log::warning('network_ip_registry.edit_unverified');
+            }
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.edit_unverified', ['exception_type' => $exception::class]);
+        }
+    }
+
+    private function releaseDeletedNode(RemnawaveNodesApi $api, string $uuid): void
+    {
+        try {
+            $api->one($uuid);
+            Log::warning('network_ip_registry.delete_unverified');
+        } catch (RequestException $exception) {
+            if ($exception->response->status() === 404) {
+                app(NetworkIpRegistry::class)->releaseNode($uuid);
+            } else {
+                Log::warning('network_ip_registry.delete_unverified', ['exception_type' => $exception::class]);
+            }
+        } catch (Throwable $exception) {
+            Log::warning('network_ip_registry.delete_unverified', ['exception_type' => $exception::class]);
+        }
     }
 
     private function authorizeWrite(int $actorId): void

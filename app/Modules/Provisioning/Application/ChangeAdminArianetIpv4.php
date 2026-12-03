@@ -305,14 +305,11 @@ final readonly class ChangeAdminArianetIpv4
                         'verifiedActionId' => (int) $freshRow->action_id,
                         'verifiedIp' => $newIp,
                     ], JSON_THROW_ON_ERROR);
-                $updated = DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
+                DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
                     'status' => $standalone ? 'completed' : 'awaiting_coordination',
                     'active_server_id' => $standalone ? null : $serverId,
                     'new_ipv4' => $newIp, 'coordination_state' => $coordinationState, 'updated_at' => now(),
                 ]);
-                if ($updated === 1) {
-                    app(NetworkIpRegistry::class)->capturePrimary('server_primary', 'arianet:'.$serverId, $newIp, $freshRow->old_ipv4);
-                }
             } elseif (in_array($action['status'] ?? null, ['error', 'failed'], true)) {
                 DB::table(self::TABLE)->where('id', $freshRow->id)->where('status', 'accepted')->update([
                     'status' => 'needs_review', 'updated_at' => now(),
@@ -365,7 +362,7 @@ final readonly class ChangeAdminArianetIpv4
             $coordinate = $changed && ! self::isStandalone($row->coordination_state);
             // A linked changed IP must retain the coordination lock. A reviewed
             // unchanged or standalone IP is terminal, but not proof of success.
-            $updated = DB::table(self::TABLE)->where('id', $row->id)->where('active_server_id', $serverId)->update([
+            DB::table(self::TABLE)->where('id', $row->id)->where('active_server_id', $serverId)->update([
                 'status' => $coordinate ? 'awaiting_coordination' : 'reviewed',
                 'active_server_id' => $coordinate ? $serverId : null,
                 'new_ipv4' => $changed ? $current['currentIp'] : null,
@@ -376,9 +373,6 @@ final readonly class ChangeAdminArianetIpv4
                     ? null : $row->coordination_state,
                 'updated_at' => now(),
             ]);
-            if ($updated === 1) {
-                app(NetworkIpRegistry::class)->capturePrimary('server_primary', 'arianet:'.$serverId, $current['currentIp'], $row->old_ipv4);
-            }
         });
     }
 

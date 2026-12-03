@@ -139,11 +139,12 @@ it('provides an advisory exact lookup without creating rows or reserving an addr
     expect(NetworkIpWarning::forAddress('192.0.2.1'))->toBe('')
         ->and(NetworkIpWarning::forAddress('node.example.test'))->toBe('');
     $registry->register('192.0.2.1');
-    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toContain('قبلاً در بانک آی‌پی ثبت شده است')
+    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toBe('')
         ->and(DB::table('network_ips')->count())->toBe(1)
         ->and(DB::table('network_ip_assignments')->count())->toBe(0);
     $registry->capturePrimary('node_management', 'node-a', '192.0.2.1');
     expect(DB::table('network_ip_assignments')->where('active', 1)->count())->toBe(1);
+    expect(NetworkIpWarning::forAddress('::ffff:c000:201'))->toContain('قبلاً در بانک آی‌پی ثبت شده است', now()->format('Y-m-d H:i:s'), 'دفعات تخصیص: 1');
 });
 
 it('logs a failed capture without propagating it into the existing operation', function (): void {

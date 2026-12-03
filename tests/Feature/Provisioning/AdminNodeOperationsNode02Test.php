@@ -5,10 +5,12 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminNodeOperations;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -254,4 +256,44 @@ it('invalidates abandoned create and bulk drafts when a single-node edit begins'
         ->and(Cache::get('node03:draft:'.$root->id))->toBeNull()
         ->and(Cache::get('node02:draft:'.$root->id)['stage'])->toBe('edit');
     expect(node02Mutations())->toBe(0);
+});
+
+it('records a verified address edit and releases only after confirmed deletion', function (): void {
+    $root = node02Root();
+    config()->set('services.remnawave.writes_enabled', true);
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NODE02_UUID, '8.8.8.8');
+    $address = '8.8.8.8';
+    $deleted = false;
+    Http::fake(static function (Request $request) use (&$address, &$deleted) {
+        if ($request->method() === 'PATCH') {
+            $address = $request['address'];
+
+            return Http::response(['response' => ['uuid' => NODE02_UUID]]);
+        }
+        if ($request->method() === 'DELETE') {
+            $deleted = true;
+
+            return Http::response('', 204);
+        }
+        if ($deleted) {
+            return Http::response([], 404);
+        }
+
+        return Http::response(['response' => [
+            'uuid' => NODE02_UUID, 'name' => 'Germany', 'address' => $address,
+            'isConnected' => true, 'isDisabled' => true,
+        ]]);
+    });
+    $operations = app(ManageAdminNodeOperations::class);
+    $operations->perform($root->id, 'edit', node02Snapshot(disabled: true), [
+        'name' => 'Germany', 'address' => '9.9.9.9',
+    ]);
+    expect($registry->nodeHistory('8.8.8.8')['releasedAt'])->not->toBeNull()
+        ->and($registry->nodeHistory('9.9.9.9')['releasedAt'])->toBeNull();
+
+    $operations->perform($root->id, 'delete', node02Snapshot(disabled: true));
+    expect($registry->nodeHistory('9.9.9.9')['releasedAt'])->not->toBeNull()
+        ->and(DB::table('network_ips')->count())->toBe(2)
+        ->and(node02Mutations())->toBe(2);
 });

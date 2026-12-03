@@ -388,7 +388,8 @@ it('runs the complete Node and DNS sequence in a single queue execution after Cl
         ->and($changes->status($actor, ARI8_SERVER)['status'])->toBe('completed');
     $registry = app(NetworkIpRegistry::class);
     expect($registry->findId(ARI8_OLD))->not->toBeNull()
-        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId(ARI8_NEW))->where('active', 1)->count())->toBe(2);
+        ->and(DB::table('network_ip_assignments')->where('network_ip_id', $registry->findId(ARI8_NEW))->where('active', 1)->count())->toBe(1)
+        ->and(DB::table('network_ip_assignments')->where('resource_type', 'server_primary')->count())->toBe(0);
 });
 
 it('ignores Node name, connection flags, profile, inbound and Host display metadata changes', function (): void {
