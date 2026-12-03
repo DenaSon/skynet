@@ -1201,7 +1201,8 @@ it('keeps terminal orders and approved receipt inconsistencies out of checkout',
     $data = uxr02Plan();
     $buyer = User::factory()->create();
     if ($reseller) {
-        $buyer->assignRole('reseller');
+        Role::findOrCreate('reseller', 'web');
+        $buyer->syncRoles(['reseller']);
     }
     $bot = uxr02Bot(973397, $buyer);
     wal03Credit($buyer, $data['root'], 1_500_000, 'SALESFINAL01');
