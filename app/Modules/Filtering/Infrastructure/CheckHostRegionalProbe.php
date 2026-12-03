@@ -39,7 +39,7 @@ final class CheckHostRegionalProbe
         $response = $this->get('/nodes/hosts');
         $nodes = $response['nodes'] ?? null;
         if (! is_array($nodes) || count($nodes) > 600) {
-            throw new RuntimeException('Invalid Check-Host discovery.');
+            $this->invalidResponse('discovery', 'invalid_inventory');
         }
         $list = [];
         foreach ($nodes as $name => $row) {
@@ -71,6 +71,8 @@ final class CheckHostRegionalProbe
             }
         }
         if ($selected === []) {
+            Log::notice('Filtering Check-Host coverage insufficient', ['reason' => 'city_asn_diversity']);
+
             return [];
         }
 
@@ -86,7 +88,13 @@ final class CheckHostRegionalProbe
             $usedAsns[$node['asn']] = true;
         }
 
-        return count($selected) === self::MAX_IR_NODES ? $selected : [];
+        if (count($selected) !== self::MAX_IR_NODES) {
+            Log::notice('Filtering Check-Host coverage insufficient', ['reason' => 'asn_count']);
+
+            return [];
+        }
+
+        return $selected;
     }
 
     /**
@@ -121,12 +129,12 @@ final class CheckHostRegionalProbe
         $id = $started['request_id'] ?? null;
         if (($started['ok'] ?? null) !== 1 || ! is_string($id)
             || ! preg_match('/\A[a-zA-Z0-9_-]{1,80}\z/D', $id)) {
-            throw new RuntimeException('Check-Host rejected the TCP check.');
+            $this->invalidResponse('start', 'invalid_request_id');
         }
         $accepted = $started['nodes'] ?? null;
         if (! is_array($accepted) || count($accepted) !== count($nodes)
             || array_diff(array_column($nodes, 'name'), array_keys($accepted)) !== []) {
-            throw new RuntimeException('Check-Host node selection changed.');
+            $this->invalidResponse('start', 'selection_changed');
         }
 
         // Follow NVLBot's bounded deadline, not a fixed three-result snapshot window.
@@ -164,7 +172,7 @@ final class CheckHostRegionalProbe
             $resultHttpTotalMs += $resultHttpMs;
             $resultHttpMaxMs = max($resultHttpMaxMs, $resultHttpMs);
             if (isset($latest['error'])) {
-                throw new RuntimeException('Check-Host result unavailable.');
+                $this->invalidResponse('result', 'provider_result_error');
             }
 
             $completedNow = 0;
@@ -264,13 +272,17 @@ final class CheckHostRegionalProbe
                 && is_finite((float) $entry['time']) && $entry['time'] >= 0) {
                 return true;
             }
-            if (is_string($entry['error'] ?? null) && trim($entry['error']) !== '') {
-                $failure = true;
+            // A mismatched address cannot establish failure for this endpoint.
+            if (array_key_exists('address', $entry) && $entry['address'] !== $expectedIp) {
+                continue;
             }
-            // Only unambiguous TCP connection errors in alternate provider message fields.
-            $message = $entry['message'] ?? null;
-            if (is_string($message) && preg_match('/timeout|timed? out|refused|unreachable|no route to host|connection reset|reset by peer|could not connect/i', $message) === 1) {
-                $failure = true;
+            // Only recognized TCP connection verdicts count as failures. Internal
+            // service errors, rate limits and ambiguous timeout descriptions stay unknown.
+            foreach (['error', 'message'] as $field) {
+                $message = $entry[$field] ?? null;
+                if (is_string($message) && preg_match('/\A(?:timeout|connection timed? out|connection timeout|connection refused|network is unreachable|host is unreachable|no route to host|connection reset(?: by peer)?|could not connect)[.!]?\z/iD', trim($message)) === 1) {
+                    $failure = true;
+                }
             }
         }
 
@@ -290,10 +302,12 @@ final class CheckHostRegionalProbe
     private function get(string $path, float $timeoutSeconds = 6.0): array
     {
         $status = null;
+        $reason = 'transport_or_cache';
         $requestStartedAt = hrtime(true);
         try {
             // Keep the existing provider-wide 429 cooldown across Node targets.
             if (Cache::get('filtering:regional:checkhost:cooldown') === true) {
+                $reason = 'cooldown';
                 throw new RuntimeException('Check-Host provider is cooling down.');
             }
             $response = Http::acceptJson()->timeout($timeoutSeconds)
@@ -303,20 +317,29 @@ final class CheckHostRegionalProbe
                 ->get(self::ORIGIN.$path);
             $status = $response->status();
             if ($status === 429) {
+                $reason = 'rate_limit';
                 Cache::put('filtering:regional:checkhost:cooldown', true, now()->addMinutes(15));
                 throw new RuntimeException('Check-Host provider rate limit.');
             }
-            if (! $response->successful() || $response->redirect()
-                || strlen($response->body()) > self::MAX_RESPONSE_BYTES) {
-                throw new RuntimeException('Check-Host request failed or response too large.');
+            if (! $response->successful() || $response->redirect()) {
+                $reason = 'http_status';
+                throw new RuntimeException('Check-Host request failed.');
+            }
+            if (strlen($response->body()) > self::MAX_RESPONSE_BYTES) {
+                $reason = 'response_too_large';
+                throw new RuntimeException('Check-Host response too large.');
             }
             $json = $response->json();
             if (! is_array($json)) {
+                $reason = 'invalid_json';
                 throw new RuntimeException('Check-Host returned invalid JSON.');
             }
 
             return $json;
         } catch (Throwable $error) {
+            if ($reason === 'cooldown') {
+                throw $error;
+            }
             $cause = $error;
             while ($cause->getPrevious() !== null) {
                 $cause = $cause->getPrevious();
@@ -329,6 +352,7 @@ final class CheckHostRegionalProbe
             Log::warning('Filtering Check-Host request unavailable', [
                 'phase' => str_starts_with($path, '/nodes/hosts') ? 'discovery'
                     : (str_starts_with($path, '/check-tcp?') ? 'start' : 'result'),
+                'reason' => $reason,
                 'http_status' => $status,
                 'exception_type' => class_basename($cause),
                 'curl_code' => $curlCode,
@@ -337,6 +361,13 @@ final class CheckHostRegionalProbe
 
             throw new RuntimeException('Check-Host request unavailable.', 0, $error);
         }
+    }
+
+    private function invalidResponse(string $phase, string $reason): never
+    {
+        Log::warning('Filtering Check-Host response invalid', ['phase' => $phase, 'reason' => $reason]);
+
+        throw new RuntimeException('Check-Host response invalid.');
     }
 
     private static function validNodeName(string $name): bool
