@@ -51,7 +51,7 @@ final readonly class TelegramNotificationSender
         $userId = (int) $delivery->recipient_user_id;
         $bot = (string) $delivery->bot_key;
 
-        if (in_array($delivery->event_type, ['FilteringOpened', 'FilteringEscalated', 'FilteringRecovered'], true)) {
+        if (in_array($delivery->event_type, FilteringGroupDestination::EVENTS, true)) {
             if ($bot !== 'admin' || ! (
                 (config('filtering.node_monitor_enabled', false) === true && config('filtering.node_alerts_enabled', false) === true)
                 || (config('filtering.regional_monitor_enabled', false) === true && config('filtering.regional_alerts_enabled', false) === true)
@@ -74,7 +74,7 @@ final readonly class TelegramNotificationSender
             if ($message === null) {
                 throw new NotificationUnavailable('obsolete_filtering_notice');
             }
-            $this->text('admin', $groupChat, $message, null, 'HTML', false);
+            $this->text('admin', $groupChat, $message, null, 'HTML', false, filtering: true);
 
             return null;
         }
@@ -845,7 +845,7 @@ final readonly class TelegramNotificationSender
         $this->check($response, 'admin');
     }
 
-    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true): void
+    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false): void
     {
         $fields = ['chat_id' => $chat, 'text' => $text];
         if ($protectContent) {
@@ -861,6 +861,26 @@ final readonly class TelegramNotificationSender
             $fields['reply_markup'] = $keyboard;
         }
         $result = Http::timeout(10)->asForm()->post($this->api($this->token($bot), 'sendMessage'), $fields);
+
+        if ($filtering) {
+            // A well-formed 429 is an explicit rejection. A lost response or
+            // server error is ambiguous and must not automatically replay.
+            if ($result->status() === 429 && $result->json('ok') === false) {
+                $delay = $result->json('parameters.retry_after');
+                throw new FilteringNotificationRateLimited(is_int($delay) && $delay > 0 ? $delay : 60);
+            }
+            if ($result->status() === 403 && $result->json('ok') === false) {
+                throw new NotificationUnavailable('source_unavailable');
+            }
+            if (in_array($result->status(), [400, 401, 404], true) && $result->json('ok') === false) {
+                throw new NotificationUnavailable('filtering_group_rejected');
+            }
+            if (! $result->successful() || $result->json('ok') !== true) {
+                throw new NotificationUnavailable('filtering_delivery_uncertain');
+            }
+
+            return;
+        }
 
         // A group 403 must not mark an unrelated private Admin contact blocked.
         $this->check($result, $bot, $chat > 0 ? $chat : null);
