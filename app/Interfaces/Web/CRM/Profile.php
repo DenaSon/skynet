@@ -104,8 +104,11 @@ final class Profile extends Component
             ]);
         } catch (ValidationException) {
             $error = 'فیلتر یا بازه زمانی معتبر نیست.';
-        } catch (QueryException) {
-            Log::warning('CRM profile read failed');
+        } catch (QueryException $exception) {
+            Log::warning('CRM profile read failed', [
+                'exception_class' => $exception::class,
+                'sql_state' => $exception->errorInfo[0] ?? null,
+            ]);
             $error = 'دریافت اطلاعات ممکن نشد؛ دوباره تلاش کنید.';
         }
 
