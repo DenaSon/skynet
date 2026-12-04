@@ -93,7 +93,7 @@ final readonly class ManageCloudflareDns
      * Read the old TTL immediately before cutover. Unknown TTL is not a
      * reason to block the address change, but cannot authorize retirement.
      *
-     * @param list<array<string,mixed>> $entries
+     * @param  list<array<string,mixed>>  $entries
      */
     public function retirementDelay(int $actorId, array $entries, string $oldIp): int
     {

@@ -630,7 +630,7 @@ final readonly class ManageSmartFloatingIpRotation
 
     /** Existing per-IP regional observation; no additional probe or lock.
      *
-     * @param array<string,mixed> $state
+     * @param  array<string,mixed>  $state
      */
     public static function regionalClear(array $state): bool
     {
