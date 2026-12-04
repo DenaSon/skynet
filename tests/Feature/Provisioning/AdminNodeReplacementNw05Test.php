@@ -299,6 +299,11 @@ function nw05ReplacementApi(
         if ($method === 'GET' && $url === $rw.'nodes/'.NW05_NODE) {
             return Http::response(['response' => $shared->node], 200);
         }
+        if ($method === 'GET' && $url === $rw.'nodes/'.NW05_OTHER_NODE) {
+            $peer = collect($shared->nodes)->firstWhere('uuid', NW05_OTHER_NODE);
+
+            return is_array($peer) ? Http::response(['response' => $peer]) : Http::response([], 404);
+        }
         if ($method === 'GET' && $url === $rw.'config-profiles') {
             return Http::response(['response' => [
                 'configProfiles' => [['uuid' => NW05_PROFILE, 'name' => 'Main']],
@@ -371,6 +376,15 @@ function nw05ReplacementApi(
         }
         if ($method === 'GET' && str_ends_with($url, '/dns_records/'.NW05_RECORD_XHTTP)) {
             return Http::response(['success' => true, 'result' => $shared->records[NW05_RECORD_XHTTP]], 200);
+        }
+        if (isset($shared->records[NW05_RECORD_PEER]) && str_ends_with($url, '/dns_records/'.NW05_RECORD_PEER)) {
+            if ($method === 'PATCH') {
+                $shared->records[NW05_RECORD_PEER]['content'] = $request['content'];
+                $shared->records[NW05_RECORD_PEER]['proxied'] = $request['proxied'];
+            }
+            if (in_array($method, ['GET', 'PATCH'], true)) {
+                return Http::response(['success' => true, 'result' => $shared->records[NW05_RECORD_PEER]]);
+            }
         }
         if ($method === 'PATCH' && str_ends_with($url, '/dns_records/'.NW05_RECORD_NODE)) {
             if ($failDnsWrite) {
@@ -2177,3 +2191,103 @@ it('FIP-05C retires only the approved old floating resource after TTL and a real
         expect(fn () => app(ManageAdminArianetFloatingIps::class)->prepareOperation($actor, 81, 'delete'))->toThrow(RuntimeException::class);
     }
 })->with(['success', 'no_health', 'other_dns', 'uncertain_delete']);
+
+it('rotates a shared ingress once and preserves separate management endpoints', function (bool $sharedManagement): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $remote = nw05ReplacementApi(cloud: fip05bCloud());
+    $peer = $remote->node;
+    $peer['uuid'] = NW05_OTHER_NODE;
+    $peer['name'] = 'Amsterdam';
+    $peer['address'] = $sharedManagement ? 'nl01.coreflare.ir' : '130.94.2.7';
+    $remote->nodes[] = $peer;
+    $remote->hosts[1]['nodes'] = [NW05_OTHER_NODE];
+    if ($sharedManagement) {
+        $remote->records[NW05_RECORD_PEER] = [...$remote->records[NW05_RECORD_XHTTP],
+            'id' => NW05_RECORD_PEER, 'name' => 'nl01.coreflare.ir', 'proxied' => false];
+        $remote->hosts[1]['address'] = 'nl01.coreflare.ir';
+        unset($remote->records[NW05_RECORD_XHTTP]);
+    }
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
+    foreach (['configure', 'inspect'] as $mode) {
+        $guest->shouldReceive('run')->once()->with(NW05_OLD_IP, '208.67.220.220', 85, NW05_OLD_IP.' ssh-ed25519 fixture', 'SHA256:fixture', $mode)
+            ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    }
+    $guest->shouldReceive('assertTcpReady')->once()->withArgs(static function (string $ip, array $ports): bool {
+        sort($ports);
+
+        return $ip === '208.67.220.220' && $ports === [443, 2222, 8443];
+    });
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    if ($sharedManagement) {
+        DB::table('arianet_cloud_node_links')->insert([
+            'cloud_server_id' => 90, 'node_uuid' => NW05_OTHER_NODE,
+            'created_by' => $actor, 'updated_by' => $actor,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NW05_NODE, NW05_OLD_IP);
+    $registry->capturePrimary('node_management', NW05_OTHER_NODE, $sharedManagement ? NW05_OLD_IP : '130.94.2.7');
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $intent = $rotation->prepare($actor, NW05_NODE);
+    expect(array_column($intent['snapshot']['plan']['dnsRecords'], 'hostname'))->toBe($sharedManagement
+        ? ['fr.coreflare.ir', 'nl01.coreflare.ir'] : ['fr.coreflare.ir', 'xhttp.coreflare.ir'])
+        ->and(nw05MutationCount())->toBe(0);
+    $rotation->confirm($actor, $intent['id'], $intent['token']);
+    expect($rotation->recent($actor, NW05_OTHER_NODE))->toBe($intent['id'])
+        ->and(fn () => SmartFloatingIpRotationGuard::assertFree(nodeUuid: NW05_OTHER_NODE))->toThrow(RuntimeException::class);
+    for ($i = 0; $i < 10; $i++) {
+        if ($rotation->advance($actor, $intent['id'])) {
+            break;
+        }
+    }
+
+    expect($rotation->status($actor, $intent['id'])['status'])->toBe('switched')
+        ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe('208.67.220.220')
+        ->and($remote->records[$sharedManagement ? NW05_RECORD_PEER : NW05_RECORD_XHTTP]['content'])->toBe('208.67.220.220')
+        ->and($remote->records[$sharedManagement ? NW05_RECORD_PEER : NW05_RECORD_XHTTP]['proxied'])->toBe(! $sharedManagement)
+        ->and($remote->nodes[1]['address'])->toBe($peer['address'])
+        ->and($remote->node['address'])->toBe($sharedManagement ? 'fr.coreflare.ir' : '208.67.220.220')
+        ->and($registry->hasActiveNode('208.67.220.220', NW05_NODE))->toBeTrue()
+        ->and($registry->hasActiveNode('208.67.220.220', NW05_OTHER_NODE))->toBe($sharedManagement)
+        ->and(nw05MutationCount())->toBe($sharedManagement ? 4 : 5);
+    if (! $sharedManagement) {
+        expect($registry->hasActiveNode('130.94.2.7', NW05_OTHER_NODE))->toBeTrue();
+    }
+    SmartFloatingIpRotationGuard::assertFree(serverId: 90);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'DELETE');
+})->with([true, false]);
+
+it('rejects shared management peers in the ordinary single Node replacement path', function (): void {
+    $ready = nw05ReplacementReady();
+    $remote = nw05ReplacementApi(sharedNodeManagementHostname: true);
+    expect(fn () => app(ReplaceAdminNode::class)->preview($ready['actor']->id, $ready['id']))->toThrow(RuntimeException::class)
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('does not buy an address if the approved shared ingress changed before confirmation', function (): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $remote = nw05ReplacementApi(cloud: fip05bCloud());
+    $peer = $remote->node;
+    $peer['uuid'] = NW05_OTHER_NODE;
+    $peer['name'] = 'Amsterdam';
+    $peer['address'] = '130.94.2.7';
+    $remote->nodes[] = $peer;
+    $remote->hosts[1]['nodes'] = [NW05_OTHER_NODE];
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $intent = $rotation->prepare($actor, NW05_NODE);
+    $remote->hosts[1]['nodes'] = [NW05_NODE];
+    expect(fn () => $rotation->confirm($actor, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and(nw05MutationCount())->toBe(0);
+    Queue::assertNothingPushed();
+});

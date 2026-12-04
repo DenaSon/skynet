@@ -72,18 +72,18 @@ final readonly class ReplaceAdminNode
      * @param  array<string,mixed>  $target
      * @return array<string,mixed>
      */
-    public function previewTarget(int $actorId, array $target, string $newIp): array
+    public function previewTarget(int $actorId, array $target, string $newIp, bool $shared = false): array
     {
-        return $this->previewAddressTargets($actorId, $target, $newIp);
+        return $this->previewAddressTargets($actorId, $target, $newIp, $shared);
     }
 
     /** Audit the exact source before a new paid address exists.
      *
      * @return array<string,mixed>
      */
-    public function previewSource(int $actorId, string $uuid): array
+    public function previewSource(int $actorId, string $uuid, bool $shared = false): array
     {
-        $plan = $this->previewAddressTargets($actorId, ['uuid' => $uuid], null);
+        $plan = $this->previewAddressTargets($actorId, ['uuid' => $uuid], null, $shared);
         unset($plan['hostInventory']);
 
         return $plan;
@@ -92,7 +92,7 @@ final readonly class ReplaceAdminNode
     /** @param array<string,mixed> $target
      * @return array<string,mixed>
      */
-    private function previewAddressTargets(int $actorId, array $target, ?string $newIp): array
+    private function previewAddressTargets(int $actorId, array $target, ?string $newIp, bool $shared = false): array
     {
         $current = $this->nodes->replacementSnapshot($actorId, $target['uuid']);
         if ($current['port'] !== 2222) {
@@ -121,12 +121,35 @@ final readonly class ReplaceAdminNode
         $peerManagementAddresses = [];
         $peerManagementIps = [];
         $peerManagementDnsAddresses = [];
+        $peerDnsCache = [];
+        $group = [$current['uuid'] => $current];
+        $groupDns = $nodeDns === null ? [] : [strtolower($current['address']) => $nodeDns];
         foreach ($nodeAddresses as $peerNode) {
             if ($peerNode['uuid'] === $current['uuid']) {
                 continue;
             }
 
             $peerAddress = strtolower($peerNode['address']);
+            if ($shared) {
+                $resolved = filter_var($peerAddress, FILTER_VALIDATE_IP) === false
+                    ? $this->dns->replacementRecord($actorId, $peerAddress) : null;
+                if ($resolved !== null) {
+                    $peerDnsCache[$peerAddress] = $resolved;
+                }
+                if (($resolved['record']['content'] ?? $peerAddress) === $oldIp) {
+                    $member = $this->nodes->replacementSnapshot($actorId, $peerNode['uuid']);
+                    if ($member['address'] !== $peerNode['address'] || $member['port'] !== 2222
+                        || $member['disabled'] || ($resolved !== null && $resolved['record']['proxied'] !== false)) {
+                        throw new RuntimeException('Shared Node management endpoint is unverified or disabled.');
+                    }
+                    $group[$member['uuid']] = $member;
+                    if ($resolved !== null) {
+                        $groupDns[$peerAddress] = $resolved;
+                    }
+
+                    continue;
+                }
+            }
             $peerManagementAddresses[$peerAddress] = true;
 
             if (filter_var($peerNode['address'], FILTER_VALIDATE_IP) !== false) {
@@ -140,7 +163,7 @@ final readonly class ReplaceAdminNode
 
         foreach ($peerManagementDnsAddresses as $peerAddress) {
             try {
-                $peerDns = $this->dns->replacementRecord($actorId, $peerAddress);
+                $peerDns = $peerDnsCache[strtolower($peerAddress)] ?? $this->dns->replacementRecord($actorId, $peerAddress);
             } catch (Throwable $exception) {
                 throw new RuntimeException(
                     'A peer Node management hostname cannot be verified; manual review required.',
@@ -159,6 +182,16 @@ final readonly class ReplaceAdminNode
             throw new RuntimeException('The replacement IP is already assigned to another Node; choose an unused public IP.');
         }
 
+        ksort($group, SORT_STRING);
+        $groupIds = array_keys($group);
+        $inventoryIds = array_column($nodeAddresses, 'uuid');
+        $ingressNodes = [];
+        // Keep distinct management hostnames for grouped cutover. At most one
+        // literal management address can be transferred without creating a
+        // duplicate literal endpoint in Remnawave.
+        if (count($group) > 10 || count(array_filter($group, static fn (array $member): bool => filter_var($member['address'], FILTER_VALIDATE_IP) !== false)) > 1) {
+            throw new RuntimeException('Shared Node management addresses are ambiguous.');
+        }
         $hostInventory = $this->hosts->replacementInventory($actorId);
         /** @var list<array<string,mixed>> $assignedHosts */
         $assignedHosts = [];
@@ -166,7 +199,38 @@ final readonly class ReplaceAdminNode
         $inferredDns = [];
 
         foreach ($hostInventory as $host) {
-            if (in_array($current['uuid'], $host['nodes'], true)) {
+            $related = array_intersect($groupIds, $host['nodes']) !== [];
+            $outside = array_values(array_diff($host['nodes'], $groupIds));
+            if ($shared && $outside !== []) {
+                // A Host of another Node can already route client traffic to
+                // this server. Move only that verified ingress, never its
+                // unrelated management endpoint or other service addresses.
+                $address = strtolower($host['address']);
+                $resolved = null;
+                if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+                    try {
+                        $resolved = $groupDns[$address] ?? $peerDnsCache[$address] ?? $this->dns->replacementRecord($actorId, $address);
+                    } catch (Throwable) {
+                        // An unidentified managed reference is rejected by the
+                        // existing complete old-IP DNS audit.
+                    }
+                }
+                if (($resolved['record']['content'] ?? $address) === $oldIp) {
+                    if (array_diff($outside, $inventoryIds) !== []) {
+                        throw new RuntimeException('Shared ingress Host membership is unverified.');
+                    }
+                    foreach ($outside as $uuid) {
+                        $ingressNodes[$uuid] = true;
+                    }
+                    if ($resolved !== null) {
+                        $inferredDns[$address] = $resolved;
+                    }
+                    $assignedHosts[] = [...$host, 'association' => 'shared_ingress'];
+
+                    continue;
+                }
+            }
+            if ($related) {
                 $assignedHosts[] = [...$host, 'association' => 'node_membership'];
 
                 continue;
@@ -182,8 +246,21 @@ final readonly class ReplaceAdminNode
                 continue;
             }
 
-            $profileMatches = $host['profileUuid'] === $current['profileUuid'];
-            $inboundMatches = in_array($host['inboundUuid'], $current['inboundUuids'], true);
+            $profileMatches = false;
+            $inboundMatches = false;
+            foreach ($group as $member) {
+                if ($host['profileUuid'] === $member['profileUuid']) {
+                    $profileMatches = true;
+                    if (in_array($host['inboundUuid'], $member['inboundUuids'], true)) {
+                        $inboundMatches = true;
+                        break;
+                    }
+                }
+            }
+            // Preserve the single-Node legacy rule for incomplete membership.
+            if (count($group) === 1) {
+                $inboundMatches = in_array($host['inboundUuid'], $current['inboundUuids'], true);
+            }
             $profileConflicts = is_string($host['profileUuid']) && ! $profileMatches;
             $inboundConflicts = is_string($host['inboundUuid']) && ! $inboundMatches;
 
@@ -237,7 +314,7 @@ final readonly class ReplaceAdminNode
         $hostnames = [];
         $directHosts = [];
         foreach ($assignedHosts as $host) {
-            if ($host['nodes'] !== [] && $host['nodes'] !== [$current['uuid']]) {
+            if ($host['association'] !== 'shared_ingress' && array_diff($host['nodes'], $groupIds) !== []) {
                 throw new RuntimeException('A Host is shared with another Node. Resolve shared Host membership before replacement.');
             }
             if (filter_var($host['address'], FILTER_VALIDATE_IP) !== false) {
@@ -251,8 +328,8 @@ final readonly class ReplaceAdminNode
             $hostnames[strtolower($host['address'])] = true;
         }
 
-        if ($nodeDns !== null) {
-            $hostnames[strtolower($current['address'])] = true;
+        foreach (array_keys($groupDns) as $hostname) {
+            $hostnames[$hostname] = true;
         }
 
         if (count($hostnames) > 10 || count($directHosts) > 10) {
@@ -264,7 +341,7 @@ final readonly class ReplaceAdminNode
         $targetHostIds = array_fill_keys(array_column($assignedHosts, 'uuid'), true);
         $targetHostnames = array_fill_keys(array_map('strtolower', array_keys($hostnames)), true);
         foreach ($nodeAddresses as $peerNode) {
-            if ($peerNode['uuid'] === $current['uuid']) {
+            if (in_array($peerNode['uuid'], $groupIds, true)) {
                 continue;
             }
 
@@ -285,9 +362,7 @@ final readonly class ReplaceAdminNode
         $names = array_keys($hostnames);
         sort($names, SORT_STRING);
         foreach ($names as $hostname) {
-            $resolved = $hostname === strtolower($current['address']) && $nodeDns !== null
-                ? $nodeDns
-                : ($inferredDns[$hostname] ?? $this->dns->replacementRecord($actorId, $hostname));
+            $resolved = $groupDns[$hostname] ?? $inferredDns[$hostname] ?? $this->dns->replacementRecord($actorId, $hostname);
             $record = $resolved['record'];
             if ($record['content'] !== $oldIp) {
                 throw new RuntimeException('A Node/Host DNS record does not point to the current server IP.');
@@ -324,6 +399,13 @@ final readonly class ReplaceAdminNode
             'association' => $host['association'],
         ], $directHosts);
 
+        $ingressOnly = [];
+        ksort($ingressNodes, SORT_STRING);
+        foreach (array_keys($ingressNodes) as $uuid) {
+            $member = $this->nodes->replacementSnapshot($actorId, $uuid);
+            $ingressOnly[] = array_intersect_key($member, array_flip(['uuid', 'name', 'address', 'port', 'profileUuid', 'inboundUuids', 'disabled']));
+        }
+
         return [
             'node' => $current,
             'oldIp' => $oldIp,
@@ -335,6 +417,8 @@ final readonly class ReplaceAdminNode
             'hosts' => $hostRows,
             'hostInventory' => $hostInventory,
             'directHosts' => $directHostRows,
+            ...(count($group) > 1 ? ['nodes' => array_values($group)] : []),
+            ...($ingressOnly !== [] ? ['ingressNodes' => $ingressOnly] : []),
         ];
     }
 
@@ -449,12 +533,23 @@ final readonly class ReplaceAdminNode
             }
 
             $stage = 'node_address';
-            $target = $state['node']['uuid'];
             $state['nodeAddressStage'] = 'uncertain';
             $this->save($identifier, $state);
-            $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp'], addressOnly: true, rotationId: $rotationId);
+            foreach ($state['nodeTargets'] as $index => $member) {
+                $target = $member['uuid'];
+                $state['nodeTargets'][$index]['stage'] = 'uncertain';
+                $this->save($identifier, $state);
+                if ($member['targetAddress'] !== $member['address']) {
+                    $this->nodes->updateReplacementAddress($actorId, $member, $member['targetAddress'], addressOnly: true, rotationId: $rotationId);
+                }
+                if (count($state['nodeTargets']) > 1 && ! $this->verifiedNodeTarget($actorId, $member, $state['newIp'])) {
+                    throw new RuntimeException('Shared Node endpoint is not verified.');
+                }
+                app(NetworkIpRegistry::class)->capturePrimary('node_management', $member['uuid'], $state['newIp'], $state['oldIp']);
+                $state['nodeTargets'][$index]['stage'] = 'verified';
+                $this->save($identifier, $state);
+            }
             $state['nodeAddressStage'] = 'verified';
-            app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
             $state['stage'] = 'completed';
         } catch (Throwable $exception) {
             $state['stage'] = 'partial';
@@ -480,6 +575,12 @@ final readonly class ReplaceAdminNode
             'nodeAddressMode' => $current['nodeAddressMode'],
             'nodeAddressTarget' => $current['nodeAddressTarget'],
             'nodeAddressStage' => 'ready',
+            'nodeTargets' => array_map(static fn (array $member): array => [
+                ...$member,
+                'targetAddress' => isset($current['nodes']) && filter_var($member['address'], FILTER_VALIDATE_IP) === false
+                    ? $member['address'] : $current['newIp'],
+                'stage' => 'ready',
+            ], $current['nodes'] ?? [$current['node']]),
             'dnsRecords' => array_map(static fn (array $record): array => [...$record, 'stage' => 'ready'], $current['dnsRecords']),
             'directHosts' => array_map(static fn (array $host): array => [...$host, 'stage' => 'ready'], $current['directHosts']),
             'stage' => 'applying',
@@ -512,6 +613,7 @@ final readonly class ReplaceAdminNode
     {
         return [
             'node' => self::targetFields($preview['node'] ?? [], ['uuid', 'address']),
+            'nodes' => array_map(static fn (array $member): array => self::targetFields($member, ['uuid', 'address']), $preview['nodes'] ?? []),
             'oldIp' => $preview['oldIp'] ?? null,
             'newIp' => $preview['newIp'] ?? null,
             'nodeAddressTarget' => $preview['nodeAddressTarget'] ?? null,
@@ -602,6 +704,9 @@ final readonly class ReplaceAdminNode
             'nodeName' => $node['name'],
             'nodeAddress' => $node['address'],
             'nodeAddressStage' => $state['nodeAddressStage'],
+            ...(count($state['nodeTargets'] ?? []) > 1 ? ['nodes' => array_map(static fn (array $member): array => [
+                'uuid' => $member['uuid'], 'name' => $member['name'], 'stage' => $member['stage'],
+            ], $state['nodeTargets'])] : []),
             'dnsRecords' => array_map(static fn (array $item): array => [
                 'hostname' => $item['hostname'],
                 'stage' => $item['stage'],
@@ -779,21 +884,34 @@ final readonly class ReplaceAdminNode
             }
             $state['directHosts'][$index]['stage'] = $verified ? 'verified' : 'unverified';
         }
-        try {
-            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-            $state['nodeAddressStage'] = $node['address'] === $state['newIp'] ? 'verified' : 'unverified';
-            if ($state['nodeAddressStage'] === 'verified') {
-                app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
+        $state['nodeTargets'] ??= [[...$state['node'], 'targetAddress' => $state['newIp'], 'stage' => 'ready']];
+        foreach ($state['nodeTargets'] as $index => $member) {
+            try {
+                $verified = $this->verifiedNodeTarget($actorId, $member, $state['newIp']);
+                if ($verified) {
+                    app(NetworkIpRegistry::class)->capturePrimary('node_management', $member['uuid'], $state['newIp'], $state['oldIp']);
+                }
+            } catch (Throwable) {
+                $verified = false;
             }
-        } catch (Throwable) {
-            $state['nodeAddressStage'] = 'unverified';
+            $state['nodeTargets'][$index]['stage'] = $verified ? 'verified' : 'unverified';
         }
+        $state['nodeAddressStage'] = collect($state['nodeTargets'])->contains(static fn (array $member): bool => $member['stage'] !== 'verified')
+            ? 'unverified' : 'verified';
         $state['stage'] = $state['nodeAddressStage'] === 'verified'
             && ! collect($state['dnsRecords'])->contains(static fn (array $item): bool => $item['stage'] !== 'verified')
             && ! collect($state['directHosts'])->contains(static fn (array $item): bool => $item['stage'] !== 'verified')
             ? 'completed' : 'partial';
         $this->save($identifier, $state);
         $this->closeCompleted($actorId, $identifier, $state);
+    }
+
+    /** @param array<string,mixed> $member */
+    private function verifiedNodeTarget(int $actorId, array $member, string $newIp): bool
+    {
+        $node = $this->currentIpv4($actorId, $member['uuid']);
+
+        return $node['address'] === $member['targetAddress'] && $node['ip'] === $newIp;
     }
 
     /** @param array<string,mixed> $state */

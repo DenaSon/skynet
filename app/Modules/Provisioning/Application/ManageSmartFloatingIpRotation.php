@@ -211,7 +211,10 @@ final readonly class ManageSmartFloatingIpRotation
     {
         $this->access->handle($actor);
         $row = DB::table(self::TABLE)->where('operation', self::OPERATION)->where('actor_user_id', $actor)
-            ->where('snapshot->uuid', strtolower($uuid))->whereNotIn('status', ['prepared', 'expired', 'cancelled'])
+            ->where(function ($query) use ($uuid): void {
+                $query->where('snapshot->uuid', strtolower($uuid))->orWhereJsonContains('snapshot->nodeUuids', strtolower($uuid))
+                    ->orWhereJsonContains('snapshot->ingressNodeUuids', strtolower($uuid));
+            })->whereNotIn('status', ['prepared', 'expired', 'cancelled'])
             ->latest('id')->value('id');
 
         return $row === null ? null : (int) $row;
@@ -511,18 +514,20 @@ final readonly class ManageSmartFloatingIpRotation
         if ($from === 'review') {
             $result = $this->replacement->reconcileReadyAddress($actor, $child['snapshot']['cutoverId'], $child['snapshot']['cutover']);
         }
-        if (($result['stage'] ?? null) !== 'completed' || ($result['nodeAddressStage'] ?? null) !== 'verified'
-            || $this->replacement->currentIpv4($actor, $state['uuid'])['ip'] !== $state['newIp']) {
+        if (($result['stage'] ?? null) !== 'completed' || ($result['nodeAddressStage'] ?? null) !== 'verified') {
             throw new RuntimeException('Smart rotation cutover is not verified.');
         }
         // NW-05 captures the allocation. Verify it independently because the
         // existing registry capture deliberately does not propagate DB failures.
         $registry = app(NetworkIpRegistry::class);
-        $registry->capturePrimary(NetworkIpRegistry::NODE_RESOURCE, $state['uuid'], $state['newIp'], $state['currentIp']);
-        $history = $registry->nodeHistory($state['newIp']);
-        if (($history['resource'] ?? null) !== $state['uuid'] || ($history['assignedAt'] ?? null) === null
-            || $history['releasedAt'] !== null) {
-            throw new RuntimeException('Verified Node allocation was not recorded in the IP bank.');
+        foreach ($state['nodeUuids'] ?? [$state['uuid']] as $uuid) {
+            if ($this->replacement->currentIpv4($actor, $uuid)['ip'] !== $state['newIp']) {
+                throw new RuntimeException('Smart rotation Node endpoint is not verified.');
+            }
+            $registry->capturePrimary(NetworkIpRegistry::NODE_RESOURCE, $uuid, $state['newIp'], $state['currentIp']);
+            if (! $registry->hasActiveNode($state['newIp'], $uuid)) {
+                throw new RuntimeException('Verified Node allocation was not recorded in the IP bank.');
+            }
         }
         $state['cutoverResult'] = $result;
         $state['bankRecorded'] = true;
@@ -587,9 +592,13 @@ final readonly class ManageSmartFloatingIpRotation
         }
 
         $nodes = app(ManageAdminNodes::class);
-        $node = $nodes->replacementSnapshot($actor, $state['uuid']);
-        if ($node['address'] !== $state['newIp'] || ! $node['connected'] || $node['disabled']) {
-            throw new RuntimeException('New Node connection is not verified.');
+        $ports = [];
+        foreach ($state['nodeUuids'] ?? [$state['uuid']] as $uuid) {
+            $node = $nodes->replacementSnapshot($actor, $uuid);
+            if ($this->replacement->currentIpv4($actor, $uuid)['ip'] !== $state['newIp'] || ! $node['connected'] || $node['disabled']) {
+                throw new RuntimeException('New Node connection is not verified.');
+            }
+            $ports[] = $node['port'];
         }
         foreach ($nodes->replacementAddresses($actor) as $peer) {
             if ($peer['address'] === $old['ip']) {
@@ -619,7 +628,6 @@ final readonly class ManageSmartFloatingIpRotation
             if (array_intersect_key($source, $keys) != array_intersect_key($old, $keys)) {
                 throw new RuntimeException('Old Floating IPv4 configuration changed.');
             }
-            $ports = [$node['port']];
             foreach ($state['plan']['hosts'] as $host) {
                 if ($host['disabled'] !== true) {
                     $ports[] = $host['port'];
@@ -638,10 +646,15 @@ final readonly class ManageSmartFloatingIpRotation
         if (! isset($state['newIp'], $state['switchedAt'])) {
             return false;
         }
-        $history = app(NetworkIpRegistry::class)->nodeHistory($state['newIp']);
+        $registry = app(NetworkIpRegistry::class);
+        $history = $registry->nodeHistory($state['newIp']);
+        foreach ($state['nodeUuids'] ?? [$state['uuid']] as $uuid) {
+            if (! $registry->hasActiveNode($state['newIp'], $uuid)) {
+                return false;
+            }
+        }
 
-        return ($history['resource'] ?? null) === $state['uuid']
-            && ($history['releasedAt'] ?? null) === null
+        return ($history['releasedAt'] ?? null) === null
             && ($history['health'] ?? null) === NetworkIpRegistry::HEALTH_CLEAR
             && is_string($history['checkedAt'] ?? null)
             && CarbonImmutable::parse($history['checkedAt'])->timestamp >= $state['switchedAt']
@@ -665,7 +678,8 @@ final readonly class ManageSmartFloatingIpRotation
     /** @return array<string,mixed> */
     private function source(int $actor, string $uuid, ?int $rotationId = null): array
     {
-        $match = $this->floating->activationCandidates($actor, $uuid);
+        $plan = $this->replacement->previewSource($actor, $uuid, shared: true);
+        $match = $this->floating->activationCandidates($actor, $uuid, array_column($plan['nodes'] ?? [], 'uuid'));
         $server = $this->cloud->server($match['serverId'])['data'] ?? null;
         if (! is_array($server) || ($server['id'] ?? null) !== $match['serverId']
             || ($server['ipv4'] ?? null) !== $match['primaryIp']
@@ -695,11 +709,14 @@ final readonly class ManageSmartFloatingIpRotation
             ManageAdminArianetOperations::assertNoHostOperation($ip, $rotationId);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
-        $plan = $this->replacement->previewSource($actor, $uuid);
         if ($plan['oldIp'] !== $match['currentIp'] || $plan['node']['disabled'] === true) {
             throw new RuntimeException('Smart rotation Node identity changed or is disabled.');
         }
-        $plan['node'] = array_intersect_key($plan['node'], array_flip(['uuid', 'name', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids']));
+        $keys = array_flip(['uuid', 'name', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids']);
+        $plan['node'] = array_intersect_key($plan['node'], $keys);
+        if (isset($plan['nodes'])) {
+            $plan['nodes'] = array_map(static fn (array $node): array => array_intersect_key($node, $keys), $plan['nodes']);
+        }
         if ($plan['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true) {
             throw new RuntimeException('Cloudflare writes are disabled.');
         }
@@ -710,6 +727,8 @@ final readonly class ManageSmartFloatingIpRotation
             'uuid' => $match['uuid'], 'serverId' => $match['serverId'], 'sourceId' => $match['sourceId'],
             'primaryIp' => $match['primaryIp'], 'currentIp' => $match['currentIp'],
             'datacenter' => $server['datacenter'], 'plan' => $plan,
+            ...(isset($plan['nodes']) ? ['nodeUuids' => array_column($plan['nodes'], 'uuid')] : []),
+            ...(isset($plan['ingressNodes']) ? ['ingressNodeUuids' => array_column($plan['ingressNodes'], 'uuid')] : []),
         ];
     }
 
@@ -749,7 +768,10 @@ final readonly class ManageSmartFloatingIpRotation
             'record' => array_intersect_key($entry['record'], array_flip(['id', 'name', 'type', 'content', 'proxied'])),
         ], $plan['dnsRecords']);
 
-        return ['oldIp' => $plan['oldIp'], 'node' => $node, 'hosts' => $hosts, 'records' => $records];
+        return ['oldIp' => $plan['oldIp'], 'node' => $node,
+            'nodes' => array_map(static fn (array $member): array => array_intersect_key($member, array_flip(['uuid', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids'])), $plan['nodes'] ?? []),
+            'ingressNodes' => array_map(static fn (array $member): array => array_intersect_key($member, array_flip(['uuid', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids'])), $plan['ingressNodes'] ?? []),
+            'hosts' => $hosts, 'records' => $records];
     }
 
     private function guard(int $actor): void

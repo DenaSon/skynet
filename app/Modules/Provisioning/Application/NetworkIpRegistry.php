@@ -229,6 +229,16 @@ final class NetworkIpRegistry
         return $history;
     }
 
+    /** Check the exact active assignment, including addresses shared by Nodes. */
+    public function hasActiveNode(string $address, string $uuid): bool
+    {
+        $id = $this->findId($address);
+
+        return $id !== null && DB::table('network_ip_assignments')->useWritePdo()->where('network_ip_id', $id)
+            ->where('resource_type', self::NODE_RESOURCE)->where('resource_id', $this->binaryLiteral($uuid))
+            ->where('active', 1)->whereNull('released_at')->exists();
+    }
+
     /** Release the recorded Node associations only after verified deletion. */
     public function releaseNode(string $uuid): void
     {

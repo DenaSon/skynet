@@ -692,3 +692,7 @@ Private trusted Super Admin: Network → Nodes → selected Node → «⚡ تع�
 ## Smart rotation retirement
 
 The preview names the old-IP retention or retirement policy. After a successful switch, the status screen displays the DNS-cache wait and the existing regional reachability result. With both ready, the private root operator can record a successful test of the updated subscription and confirm no external dependency remains. The same saved operation then performs the three cleanup stages. No reservation while waiting for the test. Show completed deletion only after provider verification; preserve the distinction between incomplete cleanup, unknown result and verified address change. No extra purchase or repeat write.
+
+## Smart IPv4 rotation — shared ingress
+
+The private Admin preview and progress show all affected Nodes, distinguishing shared management endpoints from Hosts-only service scope on Nodes with separate management addresses. One purchase and one confirmation covers the exact approved DNS/Host/Node targets. Preserve distinct management hostnames and existing proxy flags. Start from the Node whose current management IPv4 belongs to the source Cloud server. For retirement, test all affected services before recording real client acceptance. No new navigation or callback family.

@@ -41,7 +41,8 @@ final readonly class AdminArianetFloatingIpUi
             $preview = $this->rotation->prepare($actor, $uuid);
             $state = $preview['snapshot'];
             $fields = [
-                'نود' => $state['plan']['node']['name'],
+                'نودهای مشمول' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')),
+                ...(! empty($state['plan']['ingressNodes']) ? ['نودهای مشمول فقط از سمت هاست' => implode('، ', array_column($state['plan']['ingressNodes'], 'name'))] : []),
                 'دیتاسنتر' => strtoupper($state['datacenter']),
                 'آی‌پی ورودی فعلی' => $state['currentIp'],
                 'آی‌پی اصلی (بدون تغییر)' => $state['primaryIp'],
@@ -131,6 +132,8 @@ final readonly class AdminArianetFloatingIpUi
             'وضعیت' => $labels[$status] ?? 'نامشخص',
             'آی‌پی قبلی' => $state['currentIp'],
             'آی‌پی جدید' => $state['newIp'] ?? 'هنوز مشخص نیست',
+            'نودهای مشمول' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')),
+            ...(! empty($state['plan']['ingressNodes']) ? ['نودهای مشمول فقط از سمت هاست' => implode('، ', array_column($state['plan']['ingressNodes'], 'name'))] : []),
         ];
         if (isset($state['duplicate'])) {
             $detail = $state['duplicate'];
@@ -159,7 +162,7 @@ final readonly class AdminArianetFloatingIpUi
         $note = match ($status) {
             'duplicate' => 'آی‌پی خریداری‌شده تخصیص داده نشد. برای حذف یا بررسی آن از بخش آی‌پی‌های شناور اقدام کنید. خرید مجدد خودکار انجام نشده است.',
             'switched' => isset($state['retireAfter'])
-                ? 'تعویض تأیید شد. پس از پایان مهلت کش، با اشتراک به‌روزشده اتصال واقعی را تست کنید. اگر وابستگی دیگری به آی‌پی قبلی ندارید، نتیجه موفق را ثبت کنید تا پاک‌سازی ادامه یابد.'
+                ? 'تعویض تأیید شد. پس از پایان مهلت کش، اتصال واقعی همه سرویس‌های مشمول را با اشتراک به‌روزشده تست کنید. اگر وابستگی دیگری به آی‌پی قبلی ندارید، نتیجه موفق را ثبت کنید تا پاک‌سازی ادامه یابد.'
                 : 'تعویض و ثبت بانک تأیید شد. آی‌پی قبلی برای حفظ امنیت حذف نمی‌شود.',
             'completed' => 'حذف آی‌پی شناور قبلی از آریاسرویس تأیید شد. آی‌پی اصلی و تاریخچه بانک حفظ شده‌اند.',
             'retained' => 'تعویض موفق است اما شرایط پاک‌سازی تأیید نشد. مرحله آخر را بررسی کنید؛ هزینه آی‌پی حذف‌نشده ممکن است ادامه داشته باشد.',
