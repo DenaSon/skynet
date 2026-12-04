@@ -160,7 +160,7 @@ it('shows the Cloud entry within existing root server overview without changing 
     Http::assertNothingSent();
 });
 
-it('polishes only the root server navigation with blue Cloud entry immediately after green setup', function (): void {
+it('keeps green setup first and blue Cloud beside Nodes in the Network menu', function (): void {
     ari2Root();
     config()->set('services.remnawave.url', null);
     config()->set('services.remnawave.node_ssh_setup_enabled', true);
@@ -173,7 +173,10 @@ it('polishes only the root server navigation with blue Cloud entry immediately a
             $setup = array_search('nw1:begin', $callbacks, true);
             $cloud = array_search('ari2:list:1', $callbacks, true);
 
-            return $setup !== false && $cloud === $setup + 1
+            return $setup === 0 && $cloud === 2
+                && ($rows[0][0]['callback_data'] ?? null) === 'nw1:begin'
+                && ($rows[1][0]['callback_data'] ?? null) === 'node1:list:1'
+                && ($rows[1][1]['callback_data'] ?? null) === 'ari2:list:1'
                 && ($buttons[$setup]['style'] ?? null) === 'success'
                 && ($buttons[$cloud]['style'] ?? null) === 'primary'
                 && ari2Has($r, 'servers:refresh')
@@ -192,8 +195,9 @@ it('shows the blue Cloud shortcut even when the separate SSH installer is disabl
             $rows = ari2Payload($r)['reply_markup']['inline_keyboard'] ?? [];
             $buttons = array_merge(...$rows);
 
-            return ($buttons[0]['callback_data'] ?? null) === 'ari2:list:1'
-                && ($buttons[0]['style'] ?? null) === 'primary'
+            return ($rows[0][0]['callback_data'] ?? null) === 'node1:list:1'
+                && ($rows[0][1]['callback_data'] ?? null) === 'ari2:list:1'
+                && ($buttons[1]['style'] ?? null) === 'primary'
                 && ! ari2Has($r, 'nw1:begin');
         }, index: 1);
     Http::assertNothingSent();
