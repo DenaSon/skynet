@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\ManageAdminNodes;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
+use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
@@ -151,6 +152,17 @@ final readonly class AdminNodesUi
                 && config('services.remnawave.node_ssh_install_enabled') === true) {
                 $keyboard->addRow(InlineKeyboardButton::make('🔁 جایگزینی سرور', callback_data: 'nw5:begin:'.$node['uuid'], style: ButtonStyle::SUCCESS));
             }
+        }
+        $rotation = app(ManageSmartFloatingIpRotation::class);
+        $recent = $rotation->recent($root, $node['uuid']);
+        $pending = false;
+        if ($recent !== null) {
+            $state = $rotation->status($root, $recent)['status'];
+            $pending = ! in_array($state, ['switched', 'duplicate', 'reviewed'], true);
+            $keyboard->addRow(InlineKeyboardButton::make('📋 وضعیت تعویض هوشمند', callback_data: 'f5:status:'.$recent));
+        }
+        if (! $pending && ! $node['disabled'] && ManageSmartFloatingIpRotation::enabled()) {
+            $keyboard->addRow(InlineKeyboardButton::make('⚡ تعویض هوشمند آی‌پی', callback_data: 'f5:begin:'.$node['uuid'], style: ButtonStyle::SUCCESS));
         }
         $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'node1:view:'.$node['uuid']));
         $keyboard->addRow(InlineKeyboardButton::make('◀️ فهرست نودها', callback_data: 'node1:list:1'));

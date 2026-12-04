@@ -191,6 +191,7 @@ final readonly class ManageAdminArianetCloudLinks
     {
         Cache::lock('arianet:cloud-node-links:mutation', 60)->block(2, function () use ($actorId, $serverId, $mode, $preview): void {
             $this->access->handle($actorId);
+            SmartFloatingIpRotationGuard::assertFree(serverId: $serverId);
             if (Schema::hasTable('arianet_cloud_ipv4_changes')
                 && DB::table('arianet_cloud_ipv4_changes')->where('active_server_id', $serverId)
                     ->where('status', '!=', 'prepared')->exists()) {

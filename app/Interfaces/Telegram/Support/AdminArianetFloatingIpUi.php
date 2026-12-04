@@ -7,6 +7,7 @@ namespace App\Interfaces\Telegram\Support;
 use App\Modules\Filtering\Application\StandbyIpv4Observation;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
+use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -27,7 +28,146 @@ final readonly class AdminArianetFloatingIpUi
         private ResolveTelegramActor $actors,
         private MenuRenderer $menus,
         private ManageAdminArianetFloatingIps $operations,
+        private ManageSmartFloatingIpRotation $rotation,
     ) {}
+
+    public function rotationPreview(Nutgram $bot, string $uuid): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $preview = $this->rotation->prepare($actor, $uuid);
+            $state = $preview['snapshot'];
+            $fields = [
+                'نود' => $state['plan']['node']['name'],
+                'دیتاسنتر' => strtoupper($state['datacenter']),
+                'آی‌پی ورودی فعلی' => $state['currentIp'],
+                'آی‌پی اصلی (بدون تغییر)' => $state['primaryIp'],
+                'هزینه ساعتی آی‌پی جدید' => number_format($state['quote']['hourly'], 2).' ریال',
+                'هزینه ماهانه' => number_format($state['quote']['monthly'], 2).' ریال',
+                'اثر انگشت سرور' => $state['fingerprint'],
+                'دامنه‌های مشمول' => implode('، ', array_column($state['plan']['dnsRecords'], 'hostname')) ?: 'ندارد',
+                'هاست‌های مستقیم' => (string) count($state['plan']['directHosts']),
+            ];
+            $keyboard = InlineKeyboardMarkup::make()
+                ->addRow(InlineKeyboardButton::make('⚡ تأیید خرید و تعویض', callback_data: 'f5:confirm:'.$preview['id'].':'.$preview['token'], style: ButtonStyle::SUCCESS))
+                ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'f5:cancel:'.$preview['id'].':'.$preview['token']));
+            $this->render($bot, '⚡ تعویض هوشمند آی‌پی', $fields, $keyboard,
+                'اثر انگشت را با کنسول و روش افزودن /32 را با راهنمای سرور تطبیق دهید. یک آی‌پی خریداری می‌شود؛ اگر تکراری باشد عملیات متوقف می‌شود. آی‌پی اصلی، مسیر خروجی و آی‌پی قدیمی حذف یا تغییر نمی‌کنند. هر دو آی‌پی شناور تا حذف دستی هزینه دارند. اتصال کاربران را پس از پایان بررسی کنید.');
+        } catch (Throwable $exception) {
+            $this->rotationFailure($bot, $exception);
+        }
+    }
+
+    public function rotationConfirm(Nutgram $bot, string $rawId, string $token, bool $cancel = false): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $id = self::number($rawId);
+            if ($cancel) {
+                $this->rotation->cancel($actor, $id, $token);
+            } else {
+                $this->rotation->confirm($actor, $id, $token);
+            }
+            $this->showRotation($bot, $actor, $id);
+        } catch (Throwable $exception) {
+            $this->rotationFailure($bot, $exception);
+        }
+    }
+
+    public function rotationStatus(Nutgram $bot, string $rawId, string $mode = 'status'): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $id = self::number($rawId);
+            if ($mode === 'resume') {
+                $this->rotation->resume($actor, $id);
+            } elseif ($mode === 'inspect') {
+                $this->rotation->inspect($actor, $id);
+            } elseif ($mode === 'close') {
+                $this->rotation->closeReview($actor, $id);
+            }
+            $this->showRotation($bot, $actor, $id);
+        } catch (Throwable $exception) {
+            $this->rotationFailure($bot, $exception);
+        }
+    }
+
+    private function showRotation(Nutgram $bot, int $actor, int $id): void
+    {
+        $row = $this->rotation->status($actor, $id);
+        $state = $row['snapshot'];
+        $status = $row['status'];
+        $labels = [
+            'prepared' => 'در انتظار تأیید', 'queued' => 'در صف',
+            'purchasing' => 'در انتظار نتیجه خرید', 'purchased' => 'خرید تأیید شد',
+            'assigning' => 'در انتظار تخصیص', 'assigned' => 'تخصیص تأیید شد',
+            'configuring' => 'آماده‌سازی شبکه سرور', 'ready' => 'آی‌پی جدید آماده است',
+            'activating' => 'تغییر آدرس نود و دامنه‌ها', 'switched' => 'تعویض آدرس تأیید شد',
+            'duplicate' => 'آی‌پی تکراری؛ متوقف شد', 'review' => 'نیازمند بررسی',
+            'reviewed' => 'بررسی بسته شد', 'cancelled' => 'لغو شد', 'expired' => 'منقضی شد',
+        ];
+        $fields = [
+            'وضعیت' => $labels[$status] ?? 'نامشخص',
+            'آی‌پی قبلی' => $state['currentIp'],
+            'آی‌پی جدید' => $state['newIp'] ?? 'هنوز مشخص نیست',
+        ];
+        if (isset($state['duplicate'])) {
+            $detail = $state['duplicate'];
+            $fields['وضعیت بانک آی‌پی'] = match ($detail['ip']['health']) {
+                1 => 'سالم', 2 => 'مشکوک', 3 => 'احتمال فیلترینگ', default => 'نامشخص',
+            };
+            $fields['آخرین بررسی'] = $detail['ip']['checkedAt'] ?? 'نامشخص';
+            $fields['آخرین تخصیص'] = $detail['items'][0]['assignedAt'] ?? 'ثبت نشده';
+            if ($detail['ip']['manualAddedAt'] !== null) {
+                $fields['ثبت دستی'] = $detail['ip']['manualAddedAt'];
+            }
+        }
+        if (($state['bankRecorded'] ?? false) === true) {
+            $fields['بانک آی‌پی'] = 'ثبت شد';
+        }
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('🔄 مشاهده وضعیت', callback_data: 'f5:status:'.$id));
+        $note = match ($status) {
+            'duplicate' => 'آی‌پی خریداری‌شده تخصیص داده نشد. برای حذف یا بررسی آن از بخش آی‌پی‌های شناور اقدام کنید. خرید مجدد خودکار انجام نشده است.',
+            'switched' => 'تغییر آدرس و ثبت بانک تأیید شد؛ این نتیجه جایگزین تست اتصال واقعی کاربران نیست. آی‌پی قبلی حفظ شده و حذف نشده است.',
+            'review' => 'عملیات متوقف شده است. ابتدا نتیجه را بررسی کنید؛ هیچ درخواست نامشخصی خودکار تکرار نمی‌شود. آی‌پی قبلی حفظ شده است.',
+            'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. آی‌پی‌های خریداری‌شده و قبلی حفظ شده‌اند.',
+            default => 'وضعیت از سوابق ثبت‌شده خوانده می‌شود. می‌توانید از این صفحه خارج شوید.',
+        };
+        if (in_array($status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating'], true)
+            && ManageSmartFloatingIpRotation::enabled()) {
+            $keyboard->addRow(InlineKeyboardButton::make('ادامه عملیات متوقف‌شده', callback_data: 'f5:resume:'.$id));
+        }
+        if ($status === 'review') {
+            $keyboard->addRow(InlineKeyboardButton::make('بررسی نتیجه بدون تغییر', callback_data: 'f5:inspect:'.$id));
+            $keyboard->addRow(InlineKeyboardButton::make('پایان بررسی، حفظ آی‌پی‌ها', callback_data: 'f5:close:'.$id));
+        }
+        if (isset($state['childId'])) {
+            $keyboard->addRow(InlineKeyboardButton::make('جزئیات آخرین مرحله', callback_data: 'fip2:status:'.$state['childId']));
+        }
+        if ($status === 'duplicate' && isset($state['newFloatingId'])) {
+            $keyboard->addRow(InlineKeyboardButton::make('مشاهده آی‌پی خریداری‌شده', callback_data: 'fip:view:'.$state['newFloatingId'].':1'));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$state['uuid']));
+        $this->render($bot, '⚡ وضعیت تعویض هوشمند', $fields, $keyboard, $note);
+    }
+
+    private function rotationFailure(Nutgram $bot, Throwable $exception): void
+    {
+        Log::warning('arianet.smart_rotation.unavailable', ['exception_type' => $exception::class]);
+        $this->render($bot, 'تعویض هوشمند قابل انجام یا بررسی نیست', [], InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ فهرست نودها', callback_data: 'node1:list:1')),
+            'وضعیت سرور، هزینه، سهمیه، دامنه‌ها و عملیات قبلی را بررسی کنید. اگر نتیجه نامشخص است خرید جدید انجام ندهید.');
+    }
 
     public function purchase(Nutgram $bot, string $dc): void
     {

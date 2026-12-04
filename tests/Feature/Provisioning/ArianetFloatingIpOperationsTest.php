@@ -26,6 +26,7 @@ beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['996501', '996502']);
     config()->set('services.arianet_cloud.read_token', 'fip02-fixture');
     config()->set('services.arianet_cloud.floating_operations_enabled', true);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
     config()->set('services.arianet_cloud.writes_enabled', false);
     config()->set('services.arianet_cloud.purchase_enabled', false);
     config()->set('services.arianet_cloud.operations_enabled', false);

@@ -212,7 +212,7 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareActivation(int $actor, string $uuid, int $id): array
+    public function prepareActivation(int $actor, string $uuid, int $id, ?int $rotationId = null): array
     {
         $candidates = $this->activationCandidates($actor, $uuid);
         $selected = collect($candidates['items'])->firstWhere('id', $id);
@@ -257,6 +257,11 @@ final readonly class ManageAdminArianetFloatingIps
         $snapshot = $target + ['destinationPrimary' => $primary, 'sourceId' => $candidates['sourceId'], 'knownHost' => $saved['knownHost'],
             'fingerprint' => $saved['fingerprint'], 'cutoverId' => bin2hex(random_bytes(16)), 'cutover' => $plan];
 
+        if ($rotationId !== null) {
+            $snapshot['rotationId'] = $rotationId;
+        }
+        SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $resourceId, except: $rotationId);
+
         return $this->prepare($actor, 'activate', $resourceId, 'ip:'.$resourceId, bin2hex(random_bytes(12)), $snapshot);
     }
 
@@ -266,13 +271,17 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareGuest(int $actor, int $id, string $operation, ?string $expectedFingerprint = null): array
+    public function prepareGuest(int $actor, int $id, string $operation, ?string $expectedFingerprint = null, ?int $rotationId = null): array
     {
         $this->access->handle($actor);
         if (! self::guestEnabled() || ! self::isGuest($operation)) {
             throw new RuntimeException('Floating IPv4 guest operations are disabled or invalid.');
         }
         $snapshot = $this->guestSnapshot($id);
+        SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $id, except: $rotationId);
+        if ($rotationId !== null) {
+            $snapshot['rotationId'] = $rotationId;
+        }
         $host = $this->guest->host($snapshot['targetIp']);
         if ($expectedFingerprint !== null && ! hash_equals($expectedFingerprint, $host['fingerprint'])) {
             throw new RuntimeException('Approved primary SSH identity changed.');
@@ -283,21 +292,29 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function preparePurchase(int $actor, string $datacenter): array
+    public function preparePurchase(int $actor, string $datacenter, ?int $rotationId = null): array
     {
         $this->guard($actor);
         $token = bin2hex(random_bytes(12));
         $quote = $this->inventory->floatingPurchaseQuote($actor, $datacenter);
 
-        return $this->prepare($actor, 'create', null, 'buy:'.$datacenter, $token,
-            $quote + ['name' => 'denagate-fip-'.bin2hex(random_bytes(12))]);
+        $snapshot = $quote + ['name' => 'denagate-fip-'.bin2hex(random_bytes(12))];
+        if ($rotationId !== null) {
+            $snapshot['rotationId'] = $rotationId;
+        }
+
+        return $this->prepare($actor, 'create', null, 'buy:'.$datacenter, $token, $snapshot);
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareOperation(int $actor, int $id, string $operation, ?int $target = null, bool $strictBank = false): array
+    public function prepareOperation(int $actor, int $id, string $operation, ?int $target = null, bool $strictBank = false, ?int $rotationId = null): array
     {
         $this->guard($actor);
         $snapshot = $this->operationSnapshot($id, $operation, $target);
+        $this->assertRotationAvailable($snapshot, $rotationId);
+        if ($rotationId !== null) {
+            $snapshot['rotationId'] = $rotationId;
+        }
         if ($strictBank) {
             if ($operation !== 'assign' || $snapshot['serverId'] !== null) {
                 throw new RuntimeException('Smart rotation requires an unassigned Floating IPv4.');
@@ -370,6 +387,8 @@ final readonly class ManageAdminArianetFloatingIps
     {
         $this->access->handle($actor);
         $row = $this->prepared($actor, $id, $token);
+        $snapshot = self::decode($row->snapshot);
+        $rotationId = $this->assertRotationChild($actor, $id, $row->operation, $snapshot);
         if ($row->operation === 'activate') {
             $this->confirmActivation($actor, $id, $row);
 
@@ -381,11 +400,36 @@ final readonly class ManageAdminArianetFloatingIps
             return;
         }
         $this->guard($actor);
-        $snapshot = self::decode($row->snapshot);
+        $servers = array_values(array_unique(array_filter([$snapshot['serverId'] ?? null, $snapshot['target'] ?? null], 'is_int')));
+        sort($servers, SORT_NUMERIC);
+        $this->withServerLocks($servers, fn () => $this->confirmCloud($actor, $id, $row, $snapshot, $rotationId));
+    }
+
+    /** @param list<int> $servers */
+    private function withServerLocks(array $servers, \Closure $action): void
+    {
+        if ($servers === []) {
+            $action();
+
+            return;
+        }
+        $server = array_shift($servers);
+        Cache::lock('arianet:ipv4:'.$server, 300)->block(2, fn () => $this->withServerLocks($servers, $action));
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function confirmCloud(int $actor, int $id, object $row, array $snapshot, ?int $rotationId): void
+    {
         try {
             $fresh = $row->operation === 'create'
                 ? $this->inventory->floatingPurchaseQuote($actor, $snapshot['datacenter']) + ['name' => $snapshot['name']]
                 : $this->operationSnapshot((int) $row->floating_id, $row->operation, $snapshot['target'] ?? null);
+            if ($row->operation !== 'create') {
+                $this->assertRotationAvailable($fresh, $rotationId);
+            }
+            if ($rotationId !== null) {
+                $fresh['rotationId'] = $rotationId;
+            }
             if (($snapshot['strictBank'] ?? false) === true) {
                 if ($row->operation !== 'assign' || $fresh['serverId'] !== null) {
                     throw new RuntimeException('Smart rotation assignment changed.');
@@ -446,6 +490,8 @@ final readonly class ManageAdminArianetFloatingIps
         $snapshot = self::decode($row->snapshot);
         Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $snapshot): void {
             $this->access->handle($actor);
+            $rotationId = $snapshot['rotationId'] ?? null;
+            SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id'], except: $rotationId);
             if (DB::table(self::TABLE)->where('operation', 'activate')->where('id', '!=', $id)
                 ->whereIn('status', ['reserved', 'uncertain'])->where('snapshot->serverId', $snapshot['serverId'])->exists()) {
                 throw new RuntimeException('A previous Floating IPv4 activation requires review.');
@@ -458,7 +504,7 @@ final readonly class ManageAdminArianetFloatingIps
 
             try {
                 $result = $this->replacement->applyReadyAddress($actor, $snapshot['cutoverId'], $snapshot['cutover'],
-                    fn (): array => $this->activationPreflight($actor, $snapshot));
+                    fn (): array => $this->activationPreflight($actor, $snapshot), rotationId: $rotationId);
                 $this->recordActivation($id, 'reserved', $snapshot, $result);
             } catch (NodeReplacementPreflightFailed $exception) {
                 $this->transition($id, 'reserved', 'expired', true);
@@ -506,9 +552,9 @@ final readonly class ManageAdminArianetFloatingIps
             }
         }
         $this->links->assertCompatible($actor, $snapshot['serverId'], $snapshot['cutover']['node']['uuid']);
-        ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
+        ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $snapshot['rotationId'] ?? null);
         foreach (array_unique([$snapshot['targetIp'], $old, $snapshot['ip']]) as $ip) {
-            ManageAdminArianetOperations::assertNoHostOperation($ip);
+            ManageAdminArianetOperations::assertNoHostOperation($ip, $snapshot['rotationId'] ?? null);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
         $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip']);
@@ -529,6 +575,16 @@ final readonly class ManageAdminArianetFloatingIps
             if ($guest['state'] !== 'managed' || $guest['reachability'] !== 'verified') {
                 throw new RuntimeException('Floating IPv4 guest address or SSH identity is unverified.');
             }
+        }
+        if (isset($snapshot['rotationId'])) {
+            $parent = DB::table(self::TABLE)->where('id', $snapshot['rotationId'])->where('operation', 'rotation')->first();
+            if ($parent === null || $parent->status !== 'activating') {
+                throw new RuntimeException('Smart rotation approval is unavailable.');
+            }
+            $approved = self::decode($parent->snapshot);
+            ManageSmartFloatingIpRotation::assertApprovedCutover($approved, $plan);
+            $this->assertNewBankAddress($actor, $snapshot['ip']);
+            app(ManageCloudflareDns::class)->assertOnlyIpReferences($actor, $old, array_map(static fn (array $entry): string => $entry['record']['id'], $plan['dnsRecords']));
         }
         $ports = [$plan['node']['port']];
         foreach ($plan['hosts'] as $host) {
@@ -605,8 +661,10 @@ final readonly class ManageAdminArianetFloatingIps
         Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 120)->block(2, function () use ($actor, $id, $row, $snapshot): void {
             try {
                 $this->assertGuestTarget($snapshot);
-                ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
-                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp']);
+                $rotationId = $snapshot['rotationId'] ?? null;
+                SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id'], except: $rotationId);
+                ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $rotationId);
+                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], $rotationId);
                 ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
             } catch (Throwable $exception) {
                 $this->transition($id, 'prepared', 'expired', true);
@@ -879,6 +937,38 @@ final readonly class ManageAdminArianetFloatingIps
     private static function label(mixed $value): string
     {
         return is_string($value) ? mb_substr(trim((string) preg_replace('/[\p{Cc}\p{Cf}]+/u', ' ', $value)), 0, 64) : '';
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assertRotationAvailable(array $snapshot, ?int $rotationId): void
+    {
+        SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id'], address: $snapshot['ip'], except: $rotationId);
+        if ($snapshot['target'] !== null) {
+            SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['target'], except: $rotationId);
+        }
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assertRotationChild(int $actor, int $id, string $operation, array $snapshot): ?int
+    {
+        $rotationId = $snapshot['rotationId'] ?? null;
+        if ($rotationId === null) {
+            return null;
+        }
+        $parent = DB::table(self::TABLE)->where('id', $rotationId)->where('operation', 'rotation')
+            ->where('actor_user_id', $actor)->whereNotNull('active_key')->first();
+        $stage = match ($operation) {
+            'create' => 'purchasing',
+            'assign' => 'assigning',
+            'configure' => 'configuring',
+            'activate' => 'activating',
+            default => '',
+        };
+        if ($parent === null || $parent->status !== $stage || (self::decode($parent->snapshot)['childId'] ?? null) !== $id) {
+            throw new RuntimeException('Smart rotation child approval is invalid.');
+        }
+
+        return $rotationId;
     }
 
     private function assertNewBankAddress(int $actor, string $ip): void
