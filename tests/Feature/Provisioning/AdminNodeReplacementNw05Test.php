@@ -13,6 +13,9 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
+use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
+use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
+use App\Modules\Provisioning\Jobs\ContinueSmartFloatingIpRotationJob;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
@@ -346,6 +349,12 @@ function nw05ReplacementApi(
         }
         if ($method === 'GET' && str_contains($url, '/dns_records?')) {
             parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            if (isset($query['content.exact']) || isset($query['content_exact'])) {
+                $ip = $query['content.exact'] ?? $query['content_exact'];
+                $matches = array_values(array_filter($shared->records, static fn (array $record): bool => $record['content'] === $ip));
+
+                return Http::response(['success' => true, 'result' => $matches, 'result_info' => ['total_count' => count($matches)]]);
+            }
             $hostname = $query['name'] ?? null;
             $record = collect($shared->records)->firstWhere('name', $hostname);
 
@@ -1931,3 +1940,131 @@ it('FIP-04B rotates spare regional probe capacity over exact ready addresses wit
     $this->travel(61)->minutes();
     expect(StandbyIpv4Observation::latest(90, NW05_NODE, NW05_NEW_IP))->toBeNull();
 });
+
+/** Fake the one paid purchase and assignment, retaining the existing server inventory. */
+function fip05bCloud(): Closure
+{
+    $resource = null;
+    $action = 'create';
+
+    return static function (Request $request) use (&$resource, &$action) {
+        $path = (string) parse_url($request->url(), PHP_URL_PATH);
+        $method = $request->method();
+        if ($path === '/cloud/v1/floating-ips' && $method === 'POST') {
+            if ($resource !== null) {
+                throw new RuntimeException('Unexpected duplicate purchase.');
+            }
+            $resource = ['id' => 85, 'name' => $request['name'], 'type' => 'ipv4',
+                'datacenter' => 'ovh', 'ip' => '208.67.220.220', 'server_id' => null,
+                'status' => 'active', 'protection_delete' => false];
+
+            return Http::response(['data' => $resource, 'action_id' => 905], 201);
+        }
+        if ($path === '/cloud/v1/floating-ips/85/actions/assign' && $method === 'POST' && $resource !== null) {
+            $resource['server_id'] = $request['server_id'];
+            $action = 'assign';
+
+            return Http::response(['action_id' => 906], 202);
+        }
+        if ($path === '/cloud/v1/actions/905' || $path === '/cloud/v1/actions/906') {
+            return Http::response(['data' => ['id' => (int) basename($path), 'command' => $action,
+                'status' => 'success', 'resource' => ['type' => 'floating_ip', 'id' => 85]]]);
+        }
+        if ($path === '/cloud/v1/floating-ips/85' && $resource !== null) {
+            return Http::response(['data' => $resource]);
+        }
+        if ($path === '/cloud/v1/floating-ips') {
+            $rows = $resource === null ? [] : [$resource];
+
+            return Http::response(['data' => $rows, 'meta' => ['pagination' => ['page' => 1, 'last_page' => 1, 'total' => count($rows)]]]);
+        }
+        if ($path === '/cloud/v1/datacenters') {
+            return Http::response(['data' => [['code' => 'ovh', 'name' => 'OVH', 'features' => ['floating_ips']]]]);
+        }
+        if ($path === '/cloud/v1/pricing') {
+            return Http::response(['data' => [['sku' => 'floating_ipv4', 'datacenter' => 'ovh',
+                'currency' => 'IRR', 'unit' => 'hour', 'is_active' => true,
+                'hourly_price' => 137.5, 'monthly_price' => 100375]]]);
+        }
+        if ($path === '/cloud/v1/limits') {
+            return Http::response(['data' => [['datacenter' => 'ovh', 'limits' => [
+                ['resource' => 'floating_ips', 'used' => 1, 'limit' => 5],
+            ]]]]);
+        }
+
+        return fip04aCloud($request);
+    };
+}
+
+it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or retains the old allocation on an uncertain DNS write', function (bool $failDnsWrite): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $remote = nw05ReplacementApi(failDnsWrite: $failDnsWrite, cloud: fip05bCloud());
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
+    foreach (['configure', 'inspect'] as $mode) {
+        $guest->shouldReceive('run')->once()->with(NW05_OLD_IP, '208.67.220.220', 85, NW05_OLD_IP.' ssh-ed25519 fixture', 'SHA256:fixture', $mode)
+            ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    }
+    $guest->shouldReceive('assertTcpReady')->once()->withArgs(static function (string $ip, array $ports): bool {
+        sort($ports);
+
+        return $ip === '208.67.220.220' && $ports === [443, 2222, 8443];
+    });
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NW05_NODE, NW05_OLD_IP);
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $intent = $rotation->prepare($actor, NW05_NODE);
+    expect(array_column($intent['snapshot']['plan']['dnsRecords'], 'hostname'))->toBe(['fr.coreflare.ir', 'xhttp.coreflare.ir'])
+        ->and(nw05MutationCount())->toBe(0);
+    $rotation->confirm($actor, $intent['id'], $intent['token']);
+    Queue::assertPushed(ContinueSmartFloatingIpRotationJob::class);
+    expect(nw05MutationCount())->toBe(0)
+        ->and(fn () => $rotation->confirm($actor, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and(fn () => SmartFloatingIpRotationGuard::assertFree(serverId: 90))->toThrow(RuntimeException::class)
+        ->and(fn () => SmartFloatingIpRotationGuard::assertFree(address: 'xhttp.coreflare.ir'))->toThrow(RuntimeException::class);
+    SmartFloatingIpRotationGuard::assertFree(serverId: 91);
+
+    expect($rotation->advance($actor, $intent['id']))->toBeFalse();
+    expect(fn () => SmartFloatingIpRotationGuard::assertFree(floatingId: 85))->toThrow(RuntimeException::class)
+        ->and($registry->nodeHistory('208.67.220.220'))->toBeNull();
+    for ($i = 0; $i < 9; $i++) {
+        if ($rotation->advance($actor, $intent['id'])) {
+            break;
+        }
+    }
+
+    $status = $rotation->status($actor, $intent['id']);
+    if ($failDnsWrite) {
+        expect($status['status'])->toBe('review')
+            ->and($remote->node['address'])->toBe('fr.coreflare.ir')
+            ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe(NW05_OLD_IP)
+            ->and($registry->nodeHistory('208.67.220.220'))->toBeNull()
+            ->and($registry->nodeHistory(NW05_OLD_IP)['releasedAt'])->toBeNull()
+            ->and(nw05MutationCount())->toBe(3);
+        $rotation->inspect($actor, $intent['id']);
+        $rotation->advance($actor, $intent['id']);
+        expect($rotation->status($actor, $intent['id'])['status'])->toBe('review')
+            ->and(nw05MutationCount())->toBe(3)
+            ->and(fn () => SmartFloatingIpRotationGuard::assertFree(serverId: 90))->toThrow(RuntimeException::class);
+
+        return;
+    }
+    expect($status['status'])->toBe('switched')
+        ->and($status['snapshot']['bankRecorded'])->toBeTrue()
+        ->and($remote->node['address'])->toBe('208.67.220.220')
+        ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe('208.67.220.220')
+        ->and($remote->records[NW05_RECORD_XHTTP]['content'])->toBe('208.67.220.220')
+        ->and($remote->records[NW05_RECORD_NODE]['proxied'])->toBeFalse()
+        ->and($remote->records[NW05_RECORD_XHTTP]['proxied'])->toBeTrue()
+        ->and($registry->nodeHistory('208.67.220.220')['resource'])->toBe(NW05_NODE)
+        ->and($registry->nodeHistory(NW05_OLD_IP)['releasedAt'])->not->toBeNull()
+        ->and(nw05MutationCount())->toBe(5);
+    $rotation->advance($actor, $intent['id']);
+    expect(nw05MutationCount())->toBe(5);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'DELETE' || str_ends_with($request->url(), '/actions/unassign'));
+    SmartFloatingIpRotationGuard::assertFree(serverId: 90);
+})->with([false, true]);

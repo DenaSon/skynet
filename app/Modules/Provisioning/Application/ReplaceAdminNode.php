@@ -357,9 +357,9 @@ final readonly class ReplaceAdminNode
      * @param  Closure():array<string,mixed>  $readyPreview
      * @return array<string,mixed>
      */
-    public function applyReadyAddress(int $actorId, string $identifier, array $expected, Closure $readyPreview): array
+    public function applyReadyAddress(int $actorId, string $identifier, array $expected, Closure $readyPreview, ?int $rotationId = null): array
     {
-        $this->applyTransfer($actorId, $identifier, $expected, $readyPreview);
+        $this->applyTransfer($actorId, $identifier, $expected, $readyPreview, $rotationId);
 
         return $this->progress($actorId, $identifier);
     }
@@ -368,11 +368,11 @@ final readonly class ReplaceAdminNode
      * @param  array<string,mixed>  $expected
      * @param  (Closure():array<string,mixed>)|null  $readyPreview
      */
-    private function applyTransfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview = null): void
+    private function applyTransfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview = null, ?int $rotationId = null): void
     {
         $this->access->handle($actorId);
         $this->key($identifier);
-        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview): void {
+        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview, $rotationId): void {
             if (Cache::has($this->key($identifier))) {
                 throw new RuntimeException('Replacement already started; reconcile its status instead of applying again.');
             }
@@ -386,9 +386,9 @@ final readonly class ReplaceAdminNode
 
             $ips = [$oldIp, $newIp];
             sort($ips, SORT_STRING);
-            Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, function () use ($ips, $actorId, $identifier, $expected, $readyPreview): void {
-                Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview): void {
-                    $this->transfer($actorId, $identifier, $expected, $readyPreview);
+            Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, function () use ($ips, $actorId, $identifier, $expected, $readyPreview, $rotationId): void {
+                Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview, $rotationId): void {
+                    $this->transfer($actorId, $identifier, $expected, $readyPreview, $rotationId);
                 });
             });
         });
@@ -398,10 +398,12 @@ final readonly class ReplaceAdminNode
      * @param  array<string,mixed>  $expected
      * @param  (Closure():array<string,mixed>)|null  $readyPreview
      */
-    private function transfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview): void
+    private function transfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview, ?int $rotationId): void
     {
         try {
             $current = $readyPreview === null ? $this->preview($actorId, $identifier) : $readyPreview();
+            SmartFloatingIpRotationGuard::assertFree(address: $current['oldIp'], nodeUuid: $current['node']['uuid'], except: $rotationId);
+            SmartFloatingIpRotationGuard::assertFree(address: $current['newIp'], except: $rotationId);
             if (config('services.remnawave.writes_enabled') !== true
                 || ($current['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true)) {
                 throw new RuntimeException('Required provider write gates are disabled.');
@@ -430,7 +432,7 @@ final readonly class ReplaceAdminNode
                 $this->dns->changeA(
                     $actorId, $entry['zoneId'], $entry['zone'], $entry['record'],
                     $state['newIp'], $entry['record']['proxied'],
-                    requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false,
+                    requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false, rotationId: $rotationId,
                 );
                 $state['dnsRecords'][$index]['stage'] = 'verified';
                 $this->save($identifier, $state);
@@ -441,7 +443,7 @@ final readonly class ReplaceAdminNode
                 $target = $host['uuid'];
                 $state['directHosts'][$index]['stage'] = 'uncertain';
                 $this->save($identifier, $state);
-                $this->hosts->updateReplacementAddress($actorId, $host, $state['newIp'], addressOnly: true);
+                $this->hosts->updateReplacementAddress($actorId, $host, $state['newIp'], addressOnly: true, rotationId: $rotationId);
                 $state['directHosts'][$index]['stage'] = 'verified';
                 $this->save($identifier, $state);
             }
@@ -450,7 +452,7 @@ final readonly class ReplaceAdminNode
             $target = $state['node']['uuid'];
             $state['nodeAddressStage'] = 'uncertain';
             $this->save($identifier, $state);
-            $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp'], addressOnly: true);
+            $this->nodes->updateReplacementAddress($actorId, $state['node'], $state['newIp'], addressOnly: true, rotationId: $rotationId);
             $state['nodeAddressStage'] = 'verified';
             app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
             $state['stage'] = 'completed';

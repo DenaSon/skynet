@@ -202,6 +202,8 @@ final readonly class ManageCloudflareDns
                     return 'existing';
                 }
 
+                SmartFloatingIpRotationGuard::assertFree(address: $hostname);
+                SmartFloatingIpRotationGuard::assertFree(address: $ip);
                 $beforeCreate();
                 try {
                     $this->api->createA($zoneId, $hostname, $ip);
@@ -297,6 +299,7 @@ final readonly class ManageCloudflareDns
         bool $requireUniqueHostname = false,
         bool $compareTargetOnly = false,
         bool $reportFailure = true,
+        ?int $rotationId = null,
     ): void {
         $this->access->handle($actorId);
         if (config('services.cloudflare.dns_writes_enabled') !== true) {
@@ -310,8 +313,11 @@ final readonly class ManageCloudflareDns
         $this->validate($zoneId, $zone, $hostname, $ip);
 
         Cache::lock('cloudflare:dns:'.hash('sha256', $zoneId.':'.$hostname), 90)
-            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly, $reportFailure): void {
+            ->block(2, function () use ($actorId, $zoneId, $zone, $recordId, $expected, $ip, $proxied, $beforeChange, $requireUniqueHostname, $compareTargetOnly, $reportFailure, $rotationId): void {
+                SmartFloatingIpRotationGuard::assertFree(address: $expected['name'], except: $rotationId);
+                SmartFloatingIpRotationGuard::assertFree(address: $ip, except: $rotationId);
                 $current = $this->one($actorId, $zoneId, $zone, $recordId);
+                SmartFloatingIpRotationGuard::assertFree(address: $current['content'], except: $rotationId);
                 $fields = array_flip(['id', 'name', 'type', 'content', 'proxied']);
                 $changed = $compareTargetOnly
                     ? array_intersect_key($current, $fields) !== array_intersect_key($expected, $fields)

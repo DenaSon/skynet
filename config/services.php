@@ -44,6 +44,7 @@ return [
         'maintenance_enabled' => (bool) env('ARIANET_CLOUD_MAINTENANCE_ENABLED', false),
         'floating_operations_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_OPERATIONS_ENABLED', true),
         'floating_guest_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_GUEST_ENABLED', true),
+        'smart_rotation_enabled' => (bool) env('ARIANET_CLOUD_SMART_ROTATION_ENABLED', false),
         'timeout' => (int) env('ARIANET_CLOUD_TIMEOUT', 10),
     ],
 

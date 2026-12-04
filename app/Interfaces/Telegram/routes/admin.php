@@ -915,6 +915,27 @@ $bot->onCallbackQueryData('fip2:close:{id}', function (Nutgram $bot, string $id)
 $bot->onCallbackQueryData('fip3:guest:{id}:{operation}', function (Nutgram $bot, string $id, string $operation): void {
     app(AdminArianetFloatingIpUi::class)->guest($bot, $id, $operation);
 });
+$bot->onCallbackQueryData('f5:begin:{uuid}', function (Nutgram $bot, string $uuid): void {
+    app(AdminArianetFloatingIpUi::class)->rotationPreview($bot, $uuid);
+});
+$bot->onCallbackQueryData('f5:confirm:{id}:{token}', function (Nutgram $bot, string $id, string $token): void {
+    app(AdminArianetFloatingIpUi::class)->rotationConfirm($bot, $id, $token);
+});
+$bot->onCallbackQueryData('f5:cancel:{id}:{token}', function (Nutgram $bot, string $id, string $token): void {
+    app(AdminArianetFloatingIpUi::class)->rotationConfirm($bot, $id, $token, true);
+});
+$bot->onCallbackQueryData('f5:status:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id);
+});
+$bot->onCallbackQueryData('f5:resume:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'resume');
+});
+$bot->onCallbackQueryData('f5:inspect:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'inspect');
+});
+$bot->onCallbackQueryData('f5:close:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'close');
+});
 $bot->onCallbackQueryData('f4:list:{uuid}:{page}', function (Nutgram $bot, string $uuid, string $page): void {
     app(AdminArianetFloatingIpUi::class)->activationCandidates($bot, $uuid, $page);
 });

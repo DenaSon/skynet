@@ -12,6 +12,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use RuntimeException;
+use Throwable;
 
 final class ContinueSmartFloatingIpRotationJob implements ShouldBeUnique, ShouldQueue
 {
@@ -41,6 +42,11 @@ final class ContinueSmartFloatingIpRotationJob implements ShouldBeUnique, Should
         if ($this->attempts() >= $this->tries) {
             throw new RuntimeException('Smart rotation polling budget exhausted; inspect saved operation.');
         }
-        $this->release(5);
+        $this->release(10);
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        app(ManageSmartFloatingIpRotation::class)->workerFailed($this->actorId, $this->operationId);
     }
 }

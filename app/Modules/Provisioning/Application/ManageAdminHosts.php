@@ -150,7 +150,7 @@ final readonly class ManageAdminHosts
      *
      * @param  array<string,mixed>  $expected
      */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false): void
+    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false, ?int $rotationId = null): void
     {
         $this->authorizeWrite($actorId);
         $uuid = self::uuid($expected['uuid'] ?? '');
@@ -164,7 +164,8 @@ final readonly class ManageAdminHosts
             throw ValidationException::withMessages(['host' => 'Invalid Host port.']);
         }
 
-        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address, $addressOnly): void {
+        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address, $addressOnly, $rotationId): void {
+            SmartFloatingIpRotationGuard::assertFree(hostUuid: $uuid, address: $address, except: $rotationId);
             $current = $this->one($actorId, $uuid);
             $identity = array_intersect_key($expected, array_flip([
                 'uuid', 'remark', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuid',
@@ -330,6 +331,7 @@ final readonly class ManageAdminHosts
         return Cache::lock('hosts:mutation', 60)->block(1, function () use (
             $actorId, $remark, $address, $port, $profileUuid, $inboundUuid
         ): string {
+            SmartFloatingIpRotationGuard::assertFree(address: $address);
             $profiles = $this->nodes->profiles($actorId);
             if (! in_array($profileUuid, array_column($profiles, 'uuid'), true)) {
                 throw ValidationException::withMessages(['host' => 'Profile no longer exists.']);
@@ -395,6 +397,7 @@ final readonly class ManageAdminHosts
         }
 
         Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $mode, $expected, $fields): void {
+            SmartFloatingIpRotationGuard::assertFree(hostUuid: $uuid, address: $fields['address'] ?? null);
             $current = $this->one($actorId, $uuid);
             if ($expected !== $current) {
                 throw ValidationException::withMessages(['host' => 'Host changed since confirmation.']);
@@ -457,6 +460,7 @@ final readonly class ManageAdminHosts
             $current = $this->all($actorId);
             $indexed = array_column($current, null, 'uuid');
             foreach ($expected as $host) {
+                SmartFloatingIpRotationGuard::assertFree(hostUuid: $host['uuid']);
                 if (($indexed[$host['uuid']] ?? null) !== $host || $host['disabled'] !== ($mode === 'enable')) {
                     throw ValidationException::withMessages(['host' => 'One of the selected Hosts changed.']);
                 }
