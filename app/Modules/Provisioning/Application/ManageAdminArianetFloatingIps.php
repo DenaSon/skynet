@@ -66,6 +66,7 @@ final readonly class ManageAdminArianetFloatingIps
             throw new RuntimeException('Floating IPv4 activation is disabled.');
         }
         $node = $this->replacement->currentIpv4($actor, $uuid);
+
         return $this->matchReadyAddresses($node['uuid'], $node['ip'], $this->inventory->floatingSwitchInventory($actor));
     }
 
