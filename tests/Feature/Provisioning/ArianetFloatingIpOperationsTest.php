@@ -410,3 +410,32 @@ it('FIP-05A records a purchased duplicate and its bank evidence without assignin
         ->and(fn () => $ops->status($actor->id, $id))->toThrow(RuntimeException::class)
         ->and(array_column($ops->history($actor->id), 'id'))->not->toContain($id);
 });
+
+it('FIP-05A does not replay a prepared or uncertain purchase checkpoint after interruption', function (bool $dispatch): void {
+    fip02Fake();
+    $actor = fip02Root();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $purchase = $ops->preparePurchase($actor->id, 'ovh');
+    if ($dispatch) {
+        config()->set('fip02_fixture.uncertain', true);
+        $ops->confirm($actor->id, $purchase['id'], $purchase['token']);
+    }
+    $id = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
+        'actor_user_id' => $actor->id,
+        'active_key' => 'rotation:90',
+        'operation' => 'rotation',
+        'token_hash' => hash('sha256', 'interrupted-parent-fixture'),
+        'snapshot' => json_encode(['childId' => $purchase['id']], JSON_THROW_ON_ERROR),
+        'status' => 'purchasing',
+        'expires_at' => now()->addMinutes(10),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    expect($rotation->advance($actor->id, $id))->toBeTrue()
+        ->and($rotation->advance($actor->id, $id))->toBeTrue()
+        ->and($rotation->status($actor->id, $id)['status'])->toBe('review')
+        ->and(fip02Mutations())->toBe($dispatch ? 1 : 0);
+})->with([false, true]);

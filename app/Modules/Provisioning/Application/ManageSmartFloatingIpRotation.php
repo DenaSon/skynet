@@ -83,7 +83,30 @@ final readonly class ManageSmartFloatingIpRotation
             throw new RuntimeException('Smart rotation confirmation expired or consumed.');
         }
 
+        $this->resume($actor, $id);
+    }
+
+    /** Resume only the same durable intent, never create another purchase. */
+    public function resume(int $actor, int $id): void
+    {
+        $this->guard($actor);
+        $row = $this->row($actor, $id);
+        if (! in_array($row->status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring'], true)) {
+            throw new RuntimeException('Smart rotation is not resumable.');
+        }
+
         ContinueSmartFloatingIpRotationJob::dispatch($actor, $id);
+    }
+
+    public function cancel(int $actor, int $id, string $token): void
+    {
+        $this->access->handle($actor);
+        $row = $this->row($actor, $id);
+        if (! hash_equals($row->token_hash, hash('sha256', $token))
+            || DB::table(self::TABLE)->where('id', $id)->where('status', 'prepared')
+                ->update(['status' => 'cancelled', 'active_key' => null, 'updated_at' => now()]) !== 1) {
+            throw new RuntimeException('Only an unconfirmed rotation can be cancelled.');
+        }
     }
 
     /** @return array{status:string,snapshot:array<string,mixed>} */
@@ -131,23 +154,53 @@ final readonly class ManageSmartFloatingIpRotation
                     if ($this->duplicate($actor, $id, $stage, $state)) {
                         return true;
                     }
-                    $this->startChild($actor, $id, $stage, 'assigning', $state,
-                        fn (): array => $this->floating->prepareOperation($actor, $state['newFloatingId'], 'assign', $state['serverId'], strictBank: true));
+                    $this->startChild($actor, $id, $stage, 'assigning', $state, function () use ($actor, $state): array {
+                        $child = $this->floating->prepareOperation($actor, $state['newFloatingId'], 'assign', $state['serverId'], strictBank: true);
+                        $this->assertChildTarget($state, $child['snapshot'], 'target');
+
+                        return $child;
+                    });
                 } else {
-                    $this->startChild($actor, $id, $stage, 'configuring', $state,
-                        fn (): array => $this->floating->prepareGuest($actor, $state['newFloatingId'], 'configure', $state['fingerprint']));
+                    $this->startChild($actor, $id, $stage, 'configuring', $state, function () use ($actor, $state): array {
+                        $child = $this->floating->prepareGuest($actor, $state['newFloatingId'], 'configure', $state['fingerprint']);
+                        $this->assertChildTarget($state, $child['snapshot'], 'serverId');
+
+                        return $child;
+                    });
                 }
 
                 return false;
             } catch (Throwable $exception) {
                 // In particular, do not replay a provider call after an unknown outcome.
                 $current = $this->row($actor, $id);
-                $this->save($id, $current->status, 'review', self::decode($current->snapshot));
+                $currentState = self::decode($current->snapshot);
+                // A duplicate may be entered in the bank after the initial check
+                // but before assignment confirmation. Never classify a dispatched
+                // or uncertain assignment as a harmless unassigned duplicate.
+                if (in_array($current->status, ['purchased', 'assigning'], true)
+                    && ($current->status === 'purchased'
+                        || $this->floating->status($actor, $currentState['childId'])['status'] === 'expired')
+                    && $this->duplicate($actor, $id, $current->status, $currentState)) {
+                    return true;
+                }
+                $this->save($id, $current->status, 'review', $currentState);
                 CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id], $exception);
 
                 return true;
             }
         });
+    }
+
+    /** @param array<string,mixed> $state
+     * @param array<string,mixed> $target
+     */
+    private function assertChildTarget(array $state, array $target, string $serverKey): void
+    {
+        if ($target['id'] !== $state['newFloatingId'] || $target['ip'] !== $state['newIp']
+            || $target['datacenter'] !== $state['datacenter'] || $target[$serverKey] !== $state['serverId']
+            || $target['targetIp'] !== $state['primaryIp']) {
+            throw new RuntimeException('Smart rotation target assignment changed.');
+        }
     }
 
     /** @param array<string,mixed> $state
