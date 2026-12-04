@@ -51,8 +51,8 @@ final readonly class AdminProviderOverviewUi
 
         $message = match ($overview->state) {
             'available' => $this->details($overview),
-            'error' => "🖥️ وضعیت سرورها\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.",
-            default => "🖥️ وضعیت سرورها\n\nاطلاعات سرورها هنوز آماده نمایش نیست.",
+            'error' => "🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.",
+            default => "🌐 مدیریت شبکه\n\nاطلاعات سرورها هنوز آماده نمایش نیست.",
         };
 
         $keyboard = InlineKeyboardMarkup::make();
@@ -62,12 +62,13 @@ final readonly class AdminProviderOverviewUi
                 '🛠️ افزودن سرور', callback_data: 'nw1:begin', style: ButtonStyle::SUCCESS,
             ));
         }
-        $keyboard->addRow(InlineKeyboardButton::make(
-            '☁️ سرورهای ابری', callback_data: 'ari2:list:1', style: ButtonStyle::PRIMARY,
-        ));
         $keyboard->addRow(
-            InlineKeyboardButton::make('📊 مانیتورینگ', callback_data: 'metrics:refresh'),
+            InlineKeyboardButton::make('🖥️ نودها', callback_data: 'node1:list:1'),
+            InlineKeyboardButton::make('☁️ سرورهای ابری', callback_data: 'ari2:list:1', style: ButtonStyle::PRIMARY),
+        );
+        $keyboard->addRow(
             InlineKeyboardButton::make('🌐 بانک آی‌پی', callback_data: 'ipbank:list:0'),
+            InlineKeyboardButton::make('📊 مانیتورینگ', callback_data: 'metrics:refresh'),
         );
         $keyboard->addRow(
             InlineKeyboardButton::make('🌐 هاست‌ها', callback_data: 'host1:list:1'),
@@ -76,8 +77,9 @@ final readonly class AdminProviderOverviewUi
 
         $keyboard->addRow(
             InlineKeyboardButton::make('🌐 مدیریت DNS', callback_data: 'cf2:zones'),
-            InlineKeyboardButton::make('👥 کاربران پنل', callback_data: 'menu:admin:panelusers'),
+            InlineKeyboardButton::make('🧭 مسیرسنج', callback_data: 'geoc:list:1'),
         );
+        $keyboard->addRow(InlineKeyboardButton::make('👥 کاربران پنل', callback_data: 'menu:admin:panelusers'));
         $keyboard->addRow(InlineKeyboardButton::make('🔄 به‌روزرسانی', callback_data: 'servers:refresh'));
 
         $keyboard->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control'));
@@ -139,7 +141,7 @@ final readonly class AdminProviderOverviewUi
                 .$nodes.'</table>';
 
         if (count($result->nodeSummaries ?? []) > 10) {
-            $nodesTable .= '<p>برای مشاهده سایر نودها، از گزینه «🖥️ نودها» در کنترل پنل استفاده کنید.</p>';
+            $nodesTable .= '<p>برای مشاهده سایر نودها، از گزینه «🖥️ نودها» در همین بخش استفاده کنید.</p>';
         }
 
         $stats = '';
@@ -150,12 +152,12 @@ final readonly class AdminProviderOverviewUi
                 .'</p></details>';
         }
 
-        return '<h2>🖥️ وضعیت سرورها</h2>'
+        return '<h2>🌐 مدیریت شبکه</h2>'
             .'<h3>📋 نمای کلی شبکه</h3>'
             .'<table bordered striped compact>'.$overview.'</table>'
             .'<h3>🌐 وضعیت نودها</h3>'.$nodesTable
             .$stats
-            .'<footer>💡 برای دریافت آخرین وضعیت سرورها، «🔄 به‌روزرسانی» را بزنید.</footer>';
+            .'<footer>💡 برای دریافت آخرین وضعیت شبکه، «🔄 به‌روزرسانی» را بزنید.</footer>';
     }
 
     private static function safeNodeName(string $name): string
@@ -165,7 +167,7 @@ final readonly class AdminProviderOverviewUi
 
     private function details(AdminProviderOverview $result): string
     {
-        return "🖥️ وضعیت سرورها\n\n"
+        return "🌐 مدیریت شبکه\n\n"
             ."سرورهای متصل: {$result->connectedNodes} از {$result->nodes}\n"
             ."میزبان‌ها: {$result->hosts}\n"
             ."گروه‌ها: {$result->internalSquads}\n"

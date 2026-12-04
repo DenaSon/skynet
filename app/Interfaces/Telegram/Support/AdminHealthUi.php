@@ -65,7 +65,7 @@ final readonly class AdminHealthUi
                 InlineKeyboardButton::make('📦 فعال‌سازی‌ها', callback_data: 'full:attention:1'),
             )
             ->addRow(
-                InlineKeyboardButton::make('🖥️ سرورها', callback_data: 'menu:admin:servers'),
+                InlineKeyboardButton::make('🌐 شبکه', callback_data: 'menu:admin:servers'),
                 InlineKeyboardButton::make('🌐 فیلترینگ', callback_data: 'flt:home'),
             )
             ->addRow(InlineKeyboardButton::make('◀️ دنابان', callback_data: 'denaban:show'))

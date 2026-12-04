@@ -68,7 +68,7 @@ final readonly class AdminCommandCenterUi
         }
 
         $keyboard->addRow(
-            InlineKeyboardButton::make('🖥️ سرورها', callback_data: 'menu:admin:servers'),
+            InlineKeyboardButton::make('🌐 شبکه', callback_data: 'menu:admin:servers'),
             InlineKeyboardButton::make('🩺 سلامت سیستم', callback_data: 'denaban:health'),
         );
         $keyboard->addRow(

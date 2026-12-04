@@ -90,8 +90,17 @@ it('returns from root catalog, roles and servers to the control panel without re
     Http::fake();
     $bot->hearCallbackQueryData('menu:admin:servers')->reply()
         ->assertRaw(static fn (NutgramRequest $r): bool => adminNav2Has($r, 'menu:admin:control')
+            && adminNav2Has($r, 'node1:list:1')
+            && adminNav2Has($r, 'ari2:list:1')
+            && adminNav2Has($r, 'ipbank:list:0')
+            && adminNav2Has($r, 'metrics:refresh')
+            && adminNav2Has($r, 'host1:list:1')
+            && adminNav2Has($r, 'cfg1:list:1')
+            && adminNav2Has($r, 'cf2:zones')
+            && adminNav2Has($r, 'geoc:list:1')
             && adminNav2Has($r, 'menu:admin:panelusers')
-            && adminNav2Has($r, 'servers:refresh'), index: 1);
+            && adminNav2Has($r, 'servers:refresh')
+            && str_contains((string) (adminNav2Payload($r)['text'] ?? ''), 'مدیریت شبکه'), index: 1);
 
     // Invalid pages never reach the remote provider and still have a visible way back.
     $bot->hearCallbackQueryData('rw:users:page:9999')->reply()

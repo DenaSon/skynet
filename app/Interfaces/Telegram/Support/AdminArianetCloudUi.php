@@ -43,7 +43,7 @@ final readonly class AdminArianetCloudUi
         $page = self::number($requested, 100);
         $back = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 تلاش مجدد', callback_data: 'ari2:list:1'))
-            ->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
         if ($page === null) {
             $this->render($bot, 'صفحه معتبر نیست.', $back);
 
@@ -93,7 +93,7 @@ final readonly class AdminArianetCloudUi
         $buttons->addRow(InlineKeyboardButton::make('🌐 آی‌پی‌های شناور', callback_data: 'fip:list:1'));
         $buttons->addRow(InlineKeyboardButton::make('📦 پلن‌های ابری', callback_data: 'ari2:dc'));
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:list:'.$page));
-        $buttons->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+        $buttons->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
         $count = count($result['items']);
         $running = count(array_filter($result['items'], static fn (array $server): bool => $server['status'] === 'running'));

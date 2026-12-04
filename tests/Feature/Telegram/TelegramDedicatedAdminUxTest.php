@@ -299,13 +299,13 @@ it('shows root-only control panel routes in Inline and persistent menus without 
                 && ($buttons[0][1]['callback_data'] ?? null) === 'flt:home'
                 && ($buttons[1][0]['callback_data'] ?? null) === 'menu:admin:sales'
                 && ($buttons[1][1]['callback_data'] ?? null) === 'menu:admin:servers'
-                && ($buttons[2][0]['callback_data'] ?? null) === 'node1:list:1'
-                && ($buttons[3][0]['callback_data'] ?? null) === 'admin:rwbackup:list:1'
-                && ($buttons[3][1]['callback_data'] ?? null) === 'menu:admin:roles'
-                && ($buttons[4][0]['callback_data'] ?? null) === 'admin:ann:list:1'
-                && ($buttons[5][0]['callback_data'] ?? null) === 'syslog:list:all:1'
-                && ($buttons[6][0]['callback_data'] ?? null) === 'admin:welcome:show'
-                && ($buttons[7][0]['callback_data'] ?? null) === 'menu:admin';
+                && ($buttons[1][1]['text'] ?? null) === '🌐 شبکه'
+                && ($buttons[2][0]['callback_data'] ?? null) === 'admin:rwbackup:list:1'
+                && ($buttons[2][1]['callback_data'] ?? null) === 'menu:admin:roles'
+                && ($buttons[3][0]['callback_data'] ?? null) === 'admin:ann:list:1'
+                && ($buttons[4][0]['callback_data'] ?? null) === 'syslog:list:all:1'
+                && ($buttons[5][0]['callback_data'] ?? null) === 'admin:welcome:show'
+                && ($buttons[6][0]['callback_data'] ?? null) === 'menu:admin';
         }, index: 1);
     $bot->hearText(ReplyMenuLabels::CONTROL_PANEL)->reply()
         ->assertReplyText("⚙️ کنترل پنل\n\nبخش موردنظر را انتخاب کنید.");

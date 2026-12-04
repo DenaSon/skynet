@@ -268,11 +268,11 @@ it('renders independent Rich-first lists, summary, technical pages and route det
     $bot = geocBot();
 
     $bot->hearCallbackQueryData('menu:admin:control')->reply()
-        ->assertRaw(static fn (TelegramRequest $r): bool => geocHasCallback($r, 'geoc:list:1') && geocHasCallback($r, 'flt:home'), index: 1);
+        ->assertRaw(static fn (TelegramRequest $r): bool => ! geocHasCallback($r, 'geoc:list:1') && geocHasCallback($r, 'flt:home') && geocHasCallback($r, 'menu:admin:servers'), index: 1);
 
     $bot->hearCallbackQueryData('geoc:list:1')->reply()
         ->assertRaw(static fn (TelegramRequest $r): bool => geocHasCallback($r, 'geoc:node:'.GEOC_NODE)
-            && geocHasCallback($r, 'menu:admin:control')
+            && geocHasCallback($r, 'menu:admin:servers')
             && isset(geocTelegramPayload($r)['rich_message']), index: 1);
 
     $bot->hearCallbackQueryData('geoc:node:'.GEOC_NODE)->reply()

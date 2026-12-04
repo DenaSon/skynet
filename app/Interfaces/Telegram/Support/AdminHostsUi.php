@@ -74,7 +74,7 @@ final readonly class AdminHostsUi
             );
         }
         $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'host1:list:'.$page));
-        $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
         $this->render($bot,
             "🌐 مدیریت هاست‌ها\n\nکل: ".count($hosts)." | صفحه {$page} از {$pages}\n\n"
             .($hosts === [] ? 'هنوز هاستی تعریف نشده است.' : 'برای مشاهده مشخصات، یک هاست را انتخاب کنید.')
@@ -420,7 +420,7 @@ final readonly class AdminHostsUi
     private function home(): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
     }
 
     private function expired(Nutgram $bot): void

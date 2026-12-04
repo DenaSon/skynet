@@ -543,7 +543,7 @@ it('NW-04 private Admin can resume a recent setup while ordinary users cannot', 
     Http::assertNothingSent();
 });
 
-it('places new server setup in Servers and exposes Nodes from the Control Panel', function (): void {
+it('places new server setup and Nodes together in Network', function (): void {
     node01Actors();
     node01FakeProvider();
     config()->set('services.remnawave.writes_enabled', true);
@@ -560,7 +560,7 @@ it('places new server setup in Servers and exposes Nodes from the Control Panel'
             $buttons = array_merge(...$markup['inline_keyboard']);
             $paths = array_column($buttons, 'callback_data');
 
-            return str_contains($body['text'], 'افزودن سرور جدید از «وضعیت سرورها»')
+            return str_contains($body['text'], 'افزودن سرور جدید از «شبکه»')
                 && in_array('node1:begin', $paths, true)
                 && ! in_array('nw1:begin', $paths, true);
         }, index: 1);
@@ -575,7 +575,8 @@ it('places new server setup in Servers and exposes Nodes from the Control Panel'
             $buttons = array_merge(...$markup['inline_keyboard']);
             $paths = array_column($buttons, 'callback_data');
 
-            return in_array('node1:list:1', $paths, true)
+            return in_array('menu:admin:servers', $paths, true)
+                && ! in_array('node1:list:1', $paths, true)
                 && ! in_array('nw1:begin', $paths, true);
         }, index: 1);
 
@@ -590,7 +591,7 @@ it('places new server setup in Servers and exposes Nodes from the Control Panel'
             foreach ($buttons as $button) {
                 if (($button['callback_data'] ?? null) === 'nw1:begin') {
                     return ($button['style'] ?? null) === 'success'
-                        && ! in_array('node1:list:1', array_column($buttons, 'callback_data'), true);
+                        && in_array('node1:list:1', array_column($buttons, 'callback_data'), true);
                 }
             }
 

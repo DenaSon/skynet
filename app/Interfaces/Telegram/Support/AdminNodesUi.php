@@ -101,7 +101,7 @@ final readonly class AdminNodesUi
         if (config('services.remnawave.node_ssh_setup_enabled') === true
             && config('services.remnawave.writes_enabled') === true) {
             $lines[] = '';
-            $lines[] = 'افزودن سرور جدید از «وضعیت سرورها» انجام می‌شود.';
+            $lines[] = 'افزودن سرور جدید از «شبکه» انجام می‌شود.';
             $lines[] = 'این بخش برای مدیریت نودها و ثبت نود از قبل نصب‌شده است.';
         }
         $keyboard->addRow(InlineKeyboardButton::make('🏷️ تگ‌ها', callback_data: 'node1:tags'));
@@ -109,7 +109,7 @@ final readonly class AdminNodesUi
         $keyboard->addRow(InlineKeyboardButton::make('🧩 پروفایل‌های اتصال', callback_data: 'cfg1:list:1'));
         $keyboard->addRow(InlineKeyboardButton::make('📊 مانیتورینگ', callback_data: 'metrics:refresh'));
         $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'node1:list:'.$page));
-        $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
         $this->render($bot, implode("\n", $lines), $keyboard);
     }
