@@ -72,7 +72,7 @@ final class DispatchTelegramNotification implements ShouldQueue
 
         // Filtering group messages also fence ambiguous transport/crashes.
         // Only explicit Telegram rejection permits a subsequent attempt.
-        $state = $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT], true)
+        $state = $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT, CrmPrivateCampaignPilot::EVENT], true)
             ? 'sending' : 'processing';
         if ($state === 'sending' && DB::table('telegram_notification_deliveries')
             ->where('id', $this->deliveryId)->where('state', 'processing')

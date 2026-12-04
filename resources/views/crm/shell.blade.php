@@ -207,7 +207,17 @@
     @if ($section === 'customers')
         <x-modal wire:model="campaignPreviewOpen" title="پیش‌نمایش کمپین" box-class="max-w-xl" separator>
             <form wire:submit="previewCampaign" class="space-y-4">
-                <p class="text-sm text-base-content/70">فاز آزمایشی: هیچ پیامی ارسال نمی‌شود و چیزی در صف قرار نمی‌گیرد.</p>
+                <p class="text-sm text-base-content/70">پیش‌نمایش، آزمون داخلی و زمان‌بندی آزمایشی به مشتریان پیام نمی‌فرستند.</p>
+                @if ((int) auth('web')->id() === \App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot::OWNER_ID)
+                    <div class="space-y-2 rounded-lg border border-base-300 p-3">
+                        <p class="text-sm">این دکمه یک متن ثابت را فقط به تلگرام خصوصی متصل به حساب خودت می‌فرستد؛ فیلترهای CRM و متن فرم برای این ارسال استفاده نمی‌شوند.</p>
+                        <x-button type="button" label="ارسال یک پیام آزمایشی به خودم" wire:click="sendPrivateCampaignPilot"
+                            wire:confirm="یک پیام آزمایشی واقعی فقط به تلگرام خصوصی خودت ارسال شود؟" class="btn-outline btn-sm" wire:loading.attr="disabled" />
+                        @if ($campaignPilotNotice !== '')
+                            <p class="text-sm" role="status">{{ $campaignPilotNotice }}</p>
+                        @endif
+                    </div>
+                @endif
                 <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
                 <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
                 <details class="space-y-2 rounded-lg border border-base-300 p-3">
