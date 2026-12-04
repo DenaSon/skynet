@@ -54,6 +54,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+TimeoutStartSec=15s
 ExecStartPre=/bin/sh -ec "/usr/sbin/ip -o -4 address show dev $iface | /usr/bin/grep -Fq ' $primary/'"
 ExecStart=/usr/sbin/ip -4 address add $floating/32 dev $iface noprefixroute
 
@@ -118,7 +119,16 @@ case "$mode" in
                 fi
                 exit 13
             fi
-            if ! systemctl start "$unit_name" || [ "$(state)" != managed ] || ! verify_primary; then
+            if ! systemctl start "$unit_name"; then
+                # A failed start cannot prove ownership of a concurrent address.
+                if owned && [ -z "$(floating_state)" ]; then
+                    systemctl disable --now "$unit_name" >/dev/null 2>&1 || true
+                    rm -f -- "$unit"
+                    systemctl daemon-reload || true
+                fi
+                exit 13
+            fi
+            if [ "$(state)" != managed ] || ! verify_primary; then
                 # Only reverse artifacts we just created, never a pre-existing address.
                 if owned; then
                     systemctl disable --now "$unit_name" >/dev/null 2>&1 || true
@@ -140,8 +150,10 @@ case "$mode" in
             :
         else
             owned || exit 14
-            current=$(floating_state)
-            [ -z "$current" ] || [ "$current" = "$expected" ] || exit 14
+            current=$(floating_state) || exit 12
+            if [ -n "$current" ]; then
+                [ "$current" = "$expected" ] && systemctl is-active --quiet "$unit_name" || exit 14
+            fi
             systemctl disable --now "$unit_name" >/dev/null
             if [ "$(floating_state)" = "$expected" ]; then
                 /usr/sbin/ip -4 address del "$floating/32" dev "$iface"
@@ -153,4 +165,5 @@ case "$mode" in
         ;;
 esac
 verify_primary
-printf '%s|%s|%s\n' "$(state)" "$iface" "$os"
+after=$(state) || exit 12
+printf '%s|%s|%s\n' "$after" "$iface" "$os"
