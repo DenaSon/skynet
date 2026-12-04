@@ -57,7 +57,7 @@ final readonly class ManageAdminArianetFloatingIps
      * Match the current Node endpoint to an exact Cloud primary or assigned
      * floating address. Names alone and conflicting local links are insufficient.
      *
-     * @param list<string> $sharedNodes
+     * @param  list<string>  $sharedNodes
      * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
      */
     public function activationCandidates(int $actor, string $uuid, array $sharedNodes = []): array

@@ -59,7 +59,7 @@ final readonly class ManageAdminArianetCloudLinks
      * A shared live endpoint may have one historical explicit link. Only the
      * verified group may contain that link; no link is created or reassigned.
      *
-     * @param list<string> $uuids
+     * @param  list<string>  $uuids
      */
     public function assertSharedCompatible(int $actorId, int $serverId, array $uuids): void
     {
