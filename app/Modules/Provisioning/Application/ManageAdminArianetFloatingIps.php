@@ -88,8 +88,7 @@ final readonly class ManageAdminArianetFloatingIps
             throw new RuntimeException('Matched Cloud server is unavailable.');
         }
         $this->links->assertCompatible($actor, $server['id'], $node['uuid']);
-        $candidates = array_values(array_filter($inventory['floating'], static fn (array $ip): bool =>
-            $ip['type'] === 'ipv4' && $ip['serverId'] === $server['id'] && $ip['datacenter'] === $server['datacenter']
+        $candidates = array_values(array_filter($inventory['floating'], static fn (array $ip): bool => $ip['type'] === 'ipv4' && $ip['serverId'] === $server['id'] && $ip['datacenter'] === $server['datacenter']
             && $ip['ip'] !== $node['ip'] && $ip['ip'] !== $server['ipv4'] && self::publicIpv4($ip['ip'])));
         // A successful configure receipt is required. Fresh OS/SSH verification
         // still happens at confirmation, so the list is not a health guarantee.

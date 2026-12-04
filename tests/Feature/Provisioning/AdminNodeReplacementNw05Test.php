@@ -1608,7 +1608,6 @@ it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actua
     }
 });
 
-
 /** @return array{actor:User,id:string} */
 function fip04aReady(bool $direct = true): array
 {
