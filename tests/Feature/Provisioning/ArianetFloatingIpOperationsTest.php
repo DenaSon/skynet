@@ -6,6 +6,7 @@ use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
+use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -40,7 +41,7 @@ function fip02Root(int $telegramId = 996501): User
 function fip02Fake(): void
 {
     $name = 'existing-fip';
-    $assigned = null;
+    $assigned = config('fip02_fixture.initial_server');
     $deleted = false;
     $operation = 'create';
     Http::fake(static function (Request $request) use (&$name, &$assigned, &$deleted, &$operation) {
@@ -97,7 +98,7 @@ function fip02Fake(): void
         if ($url === $base.'/floating-ips/81') {
             return $deleted ? Http::response(['code' => 'not_found'], 404) : Http::response(['data' => [
                 'id' => 81, 'datacenter' => 'ovh', 'type' => 'ipv4', 'name' => $name,
-                'ip' => '8.8.8.8', 'server_id' => $assigned, 'protection_delete' => config('fip02_fixture.protected', false),
+                'ip' => '8.8.8.8', 'server_id' => config('fip03_fixture.server_override', $assigned), 'protection_delete' => config('fip02_fixture.protected', false),
             ]]);
         }
         if ($url === $base.'/floating-ips/81/actions') {
@@ -107,7 +108,7 @@ function fip02Fake(): void
             $id = (int) basename($url);
 
             return Http::response(['data' => ['id' => $id, 'name' => 'Fixture-'.$id, 'status' => 'running',
-                'datacenter' => $id === 92 ? 'other' : 'ovh', 'ipv4' => '9.9.9.9', 'locked' => false]]);
+                'datacenter' => $id === 92 ? 'other' : 'ovh', 'ipv4' => config('fip03_fixture.primary', '9.9.9.9'), 'locked' => false]]);
         }
         if ($url === $base.'/actions/901') {
             return Http::response(['data' => ['id' => 901, 'command' => $operation,
@@ -260,5 +261,95 @@ it('routes the private Admin Floating IP preview with Rich confirmation and no p
     $bot->setCommonChat(Chat::make(-1001234, ChatType::GROUP));
     $bot->hearCallbackQueryData('fip2:buy:ovh')->reply();
     expect(DB::table('arianet_cloud_floating_operations')->count())->toBe(1)
+        ->and(fip02Mutations())->toBe(0);
+});
+
+function fip03GuestMock(): \Mockery\MockInterface
+{
+    $mock = Mockery::mock(FloatingIpv4Guest::class);
+    app()->instance(FloatingIpv4Guest::class, $mock);
+
+    return $mock;
+}
+
+it('FIP-03 uses the existing journal and pinned primary endpoint, with no Cloud write or bank capture', function (): void {
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('services.arianet_cloud.floating_operations_enabled', false);
+    config()->set('fip02_fixture.initial_server', 90);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $host = ['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture'];
+    $guest->shouldReceive('host')->once()->with('9.9.9.9')->andReturn($host);
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, $host['knownHost'], $host['fingerprint'], 'configure')
+        ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, $host['knownHost'], $host['fingerprint'], 'inspect')
+        ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'unverified']);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareGuest($actor->id, 81, 'configure');
+    expect($intent['snapshot']['targetIp'])->toBe('9.9.9.9')
+        ->and($intent['snapshot']['fingerprint'])->toBe($host['fingerprint'])
+        ->and(DB::table('arianet_cloud_floating_operations')->value('status'))->toBe('prepared');
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['guestResult']['reachability'])->toBe('verified')
+        ->and(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
+    $ops->reconcile($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['snapshot']['guestResult']['reachability'])->toBe('unverified')
+        ->and(DB::table('network_ips')->count())->toBe(0)
+        ->and(fip02Mutations())->toBe(0);
+});
+
+it('FIP-03 rejects stale assignment, role loss, disabled or unattached resources before SSH mutation', function (): void {
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('fip02_fixture.initial_server', 90);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $guest->shouldReceive('host')->twice()->with('9.9.9.9')
+        ->andReturn(['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture']);
+    $guest->shouldNotReceive('run');
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $member = User::factory()->create();
+    expect(fn () => $ops->prepareGuest($member->id, 81, 'configure'))->toThrow(AuthorizationException::class);
+    config()->set('services.arianet_cloud.floating_guest_enabled', false);
+    expect(fn () => $ops->prepareGuest($actor->id, 81, 'configure'))->toThrow(RuntimeException::class);
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('fip03_fixture.server_override', null);
+    expect(fn () => $ops->prepareGuest($actor->id, 81, 'configure'))->toThrow(RuntimeException::class);
+    config()->set('fip03_fixture.server_override', 90);
+    $intent = $ops->prepareGuest($actor->id, 81, 'configure');
+    config()->set('fip03_fixture.primary', '1.1.1.1');
+    expect(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('expired');
+    config()->set('fip03_fixture.primary', '9.9.9.9');
+    $next = $ops->prepareGuest($actor->id, 81, 'remove');
+    $actor->syncRoles([]);
+    expect(fn () => $ops->confirm($actor->id, $next['id'], $next['token']))->toThrow(AuthorizationException::class)
+        ->and(fip02Mutations())->toBe(0);
+});
+
+it('FIP-03 never replays uncertain SSH writes and reconciles removal by inspection only', function (): void {
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('fip02_fixture.initial_server', 90);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $guest->shouldReceive('host')->once()->with('9.9.9.9')
+        ->andReturn(['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture']);
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, '9.9.9.9 ssh-ed25519 fixture', 'SHA256:fixture', 'remove')
+        ->andThrow(new RuntimeException('SSH outcome uncertain.'));
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, '9.9.9.9 ssh-ed25519 fixture', 'SHA256:fixture', 'inspect')
+        ->andReturn(['state' => 'absent', 'interface' => 'ens3', 'os' => 'debian', 'reachability' => 'not_checked']);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareGuest($actor->id, 81, 'remove');
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('uncertain')
+        ->and(fn () => $ops->prepareOperation($actor->id, 81, 'unassign'))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
+    config()->set('services.arianet_cloud.floating_guest_enabled', false);
+    $ops->reconcile($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
+        ->and(DB::table('arianet_cloud_floating_operations')->value('active_key'))->toBeNull()
         ->and(fip02Mutations())->toBe(0);
 });

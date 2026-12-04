@@ -23,13 +23,14 @@ command -v systemctl >/dev/null
 
 # Exactly one interface currently owns the verified primary IPv4.
 primary_state() {
-    /usr/sbin/ip -o -4 address show | awk -v target="$primary" '
+    addresses=$(/usr/sbin/ip -o -4 address show) || exit 12
+    printf '%s\n' "$addresses" | awk -v target="$primary" '
         { split($4, a, "/"); if (a[1] == target) print $2 "|" $4 }
     '
 }
 primary_before=$(primary_state)
 iface=$(printf '%s\n' "$primary_before" | cut -d '|' -f 1)
-case "$iface" in ''|*[!a-zA-Z0-9_.-]*|lo) exit 12 ;; esac
+case "$iface" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*|lo) exit 12 ;; esac
 [ "${#iface}" -le 15 ]
 [ "$(printf '%s\n' "$primary_before" | wc -l)" -eq 1 ]
 default_before=$(/usr/sbin/ip -4 route show default)
@@ -61,20 +62,24 @@ WantedBy=multi-user.target
 EOF
 }
 floating_state() {
-    /usr/sbin/ip -o -4 address show | awk -v target="$floating" '
+    addresses=$(/usr/sbin/ip -o -4 address show) || exit 12
+    printf '%s\n' "$addresses" | awk -v target="$floating" '
         { split($4, a, "/"); if (a[1] == target) print $2 "|" $4 }
     '
 }
 expected="$iface|$floating/32"
-owned() {
+owned_file() {
     [ ! -L "$unit" ] && [ -f "$unit" ] &&
         [ "$(stat -c '%u:%a' "$unit")" = '0:644' ] &&
-        unit_content | cmp -s - "$unit" &&
+        unit_content | cmp -s - "$unit"
+}
+owned() {
+    owned_file &&
         [ "$(systemctl show -p FragmentPath --value "$unit_name")" = "$unit" ] &&
         [ -z "$(systemctl show -p DropInPaths --value "$unit_name")" ]
 }
 state() {
-    current=$(floating_state)
+    current=$(floating_state) || exit 12
     if owned; then
         if [ "$current" = "$expected" ] &&
             systemctl is-enabled --quiet "$unit_name" && systemctl is-active --quiet "$unit_name"; then
@@ -94,7 +99,7 @@ verify_primary() {
     [ "$(primary_state)" = "$primary_before" ] &&
         [ "$(/usr/sbin/ip -4 route show default)" = "$default_before" ]
 }
-before=$(state)
+before=$(state) || exit 12
 case "$mode" in
     inspect) ;;
     configure)
@@ -104,10 +109,16 @@ case "$mode" in
             # noclobber: never overwrite a local administrator's unit.
             (set -C; unit_content > "$unit")
             chmod 0644 "$unit"
-            if ! systemctl daemon-reload || ! owned ||
-                ! systemctl enable "$unit_name" >/dev/null ||
-                ! systemctl start "$unit_name" ||
-                [ "$(state)" != managed ] || ! verify_primary; then
+            if ! systemctl daemon-reload || ! owned || ! systemctl enable "$unit_name" >/dev/null; then
+                # No address write was attempted; remove only our exact file.
+                if owned_file; then
+                    systemctl disable "$unit_name" >/dev/null 2>&1 || true
+                    rm -f -- "$unit"
+                    systemctl daemon-reload || true
+                fi
+                exit 13
+            fi
+            if ! systemctl start "$unit_name" || [ "$(state)" != managed ] || ! verify_primary; then
                 # Only reverse artifacts we just created, never a pre-existing address.
                 if owned; then
                     systemctl disable --now "$unit_name" >/dev/null 2>&1 || true
