@@ -89,6 +89,29 @@ final readonly class ManageCloudflareDns
         }
     }
 
+    /**
+     * Read the old TTL immediately before cutover. Unknown TTL is not a
+     * reason to block the address change, but cannot authorize retirement.
+     *
+     * @param list<array<string,mixed>> $entries
+     */
+    public function retirementDelay(int $actorId, array $entries, string $oldIp): int
+    {
+        $delay = 300;
+        foreach ($entries as $entry) {
+            $this->verifyZone($actorId, $entry['zoneId'], $entry['zone']);
+            $remote = $this->api->record($entry['zoneId'], $entry['record']['id']);
+            $ttl = $remote['ttl'] ?? null;
+            if (($remote['name'] ?? null) !== $entry['hostname'] || ($remote['type'] ?? null) !== 'A'
+                || ($remote['content'] ?? null) !== $oldIp || ! is_int($ttl) || $ttl < 1 || $ttl > 86400) {
+                throw new RuntimeException('Old DNS TTL is not verified for retirement.');
+            }
+            $delay = max($delay, $ttl === 1 ? 300 : $ttl);
+        }
+
+        return $delay;
+    }
+
     /** Reject any direct A/AAAA reference in every configured managed zone. */
     public function assertNoIpReferences(int $actorId, string $ip): void
     {

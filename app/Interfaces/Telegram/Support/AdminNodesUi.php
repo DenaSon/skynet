@@ -157,8 +157,11 @@ final readonly class AdminNodesUi
         $recent = $rotation->recent($root, $node['uuid']);
         $pending = false;
         if ($recent !== null) {
-            $state = $rotation->status($root, $recent)['status'];
-            $pending = ! in_array($state, ['switched', 'duplicate', 'reviewed'], true);
+            $result = $rotation->status($root, $recent);
+            $state = $result['status'];
+            $cleanupReview = $state === 'review' && in_array($result['snapshot']['reviewStage'] ?? null,
+                ['retiring_guest', 'retiring_assignment', 'retiring_resource'], true);
+            $pending = ! $cleanupReview && ! in_array($state, ['switched', 'duplicate', 'reviewed', 'retained', 'completed'], true);
             $keyboard->addRow(InlineKeyboardButton::make('📋 وضعیت تعویض هوشمند', callback_data: 'f5:status:'.$recent));
         }
         if (! $pending && ! $node['disabled'] && ManageSmartFloatingIpRotation::enabled()) {

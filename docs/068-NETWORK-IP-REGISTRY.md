@@ -47,3 +47,7 @@ The Node-only membership rule stays unchanged. A floating IP assigned to a VPS o
 ## Smart rotation (FIP-05B)
 
 Use the existing bank membership definition (manual entries or historical Node assignments) to reject a paid duplicate before assignment; do not capture a purchased or configured spare as a Node allocation. Recheck at assignment and cutover confirmation. The existing NW-05 capture records the verified Node address and releases the previous association; the rotation parent independently verifies the current active assignment before reporting success. Provider deletion is not necessary for bank capture and never removes history. FIP-05B retains both addresses.
+
+## Smart rotation retirement (FIP-05C)
+
+The old Node assignment remains historical after cutover and removal of the provider resource. Never erase bank history during retirement. Use the existing fresh per-IP regional observation (clear after switch, within 30 minutes) as reachability evidence, not client authentication or VPN connectivity. Actual client acceptance is distinct. A missing or unhealthy observation preserves the old IP without holding the server reservation.

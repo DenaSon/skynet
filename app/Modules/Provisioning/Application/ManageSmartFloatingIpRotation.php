@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueSmartFloatingIpRotationJob;
 use App\Modules\Provisioning\Jobs\ProviderQueueConnection;
 use App\Support\CriticalOperationLog;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -17,13 +18,20 @@ use Throwable;
 
 /**
  * One approved Floating IPv4 rotation. Child receipts remain authoritative.
- * No old-address cleanup in FIP-05B.
+ * Retirement is limited to the approved old Floating IPv4, after verified cutover.
  */
 final readonly class ManageSmartFloatingIpRotation
 {
     private const TABLE = 'arianet_cloud_floating_operations';
 
     private const OPERATION = 'rotation';
+
+    private const RETIRE_READY = ['retire_ready', 'guest_retired', 'assignment_retired'];
+
+    private const RETIRE_PENDING = ['retiring_guest', 'retiring_assignment', 'retiring_resource'];
+
+    private const RUNNING = ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating',
+        ...self::RETIRE_READY, ...self::RETIRE_PENDING];
 
     public function __construct(
         private AssertCatalogManagementAccess $access,
@@ -53,6 +61,19 @@ final readonly class ManageSmartFloatingIpRotation
         $quote = $this->inventory->floatingPurchaseQuote($actor, $source['datacenter']);
         $host = $this->guest->host($source['primaryIp']);
         $snapshot = $source + ['quote' => $quote, 'fingerprint' => $host['fingerprint']];
+        if ($source['sourceId'] !== null) {
+            try {
+                $old = $this->floating->retirementSource($actor, $source['sourceId']);
+                if ($old['ip'] === $source['currentIp'] && $old['serverId'] === $serverId
+                    && $old['targetIp'] === $source['primaryIp'] && $old['datacenter'] === $source['datacenter']
+                    && hash_equals($host['fingerprint'], $old['fingerprint'])) {
+                    $snapshot['retirement'] = $old;
+                }
+            } catch (Throwable $exception) {
+                // Ineligible retirement must not prevent a safe address change.
+                CriticalOperationLog::failure('cloud_operation', 'continuation', ['server_id' => $serverId], $exception);
+            }
+        }
         $token = bin2hex(random_bytes(12));
 
         $id = DB::transaction(function () use ($actor, $snapshot, $token, $key): int {
@@ -102,11 +123,53 @@ final readonly class ManageSmartFloatingIpRotation
     {
         $this->guard($actor);
         $row = $this->row($actor, $id);
-        if (! in_array($row->status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating'], true)) {
+        if (! in_array($row->status, self::RUNNING, true)) {
             throw new RuntimeException('Smart rotation is not resumable.');
         }
 
         ContinueSmartFloatingIpRotationJob::dispatch($actor, $id);
+    }
+
+    /**
+     * Client acceptance is factual evidence, not another purchase approval.
+     * No reservation is held while waiting for TTL or a real client test.
+     */
+    public function acceptClient(int $actor, int $id): void
+    {
+        $this->guard($actor);
+        ProviderQueueConnection::name();
+        Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id): void {
+            $row = $this->row($actor, $id);
+            $state = self::decode($row->snapshot);
+            $retry = $row->status === 'retained' && ($state['reviewStage'] ?? null) === 'retire_ready'
+                && ! isset($state['receipts']['retiring_guest']);
+            if (($row->status !== 'switched' && ! $retry) || ! isset($state['retirement'], $state['retireAfter'])
+                || now()->timestamp < $state['retireAfter'] || ($state['bankRecorded'] ?? false) !== true || ! self::regionalClear($state)) {
+                throw new RuntimeException('Old Floating IPv4 retirement is not eligible.');
+            }
+            Cache::lock('arianet:ipv4:'.$state['serverId'], 120)->block(2, function () use ($id, $state, $row): void {
+                ManageAdminArianetOperations::assertNoActive($state['serverId']);
+                if (DB::table('arianet_cloud_ipv4_changes')->where('active_server_id', $state['serverId'])->exists()) {
+                    throw new RuntimeException('A primary IPv4 change is pending.');
+                }
+                $key = 'rotation:'.$state['serverId'];
+                DB::table(self::TABLE)->where('active_key', $key)->where('status', 'prepared')
+                    ->where('expires_at', '<=', now())->update(['status' => 'expired', 'active_key' => null, 'updated_at' => now()]);
+                if (DB::table(self::TABLE)->where('active_key', $key)->exists()) {
+                    throw new RuntimeException('Another smart rotation is pending.');
+                }
+                $state['clientAcceptedAt'] = now()->timestamp;
+                if (DB::table(self::TABLE)->where('id', $id)->where('status', $row->status)
+                    ->whereNull('active_key')->update([
+                        'status' => 'retire_ready', 'active_key' => $key,
+                        'snapshot' => self::encode($state), 'updated_at' => now(),
+                    ]) !== 1) {
+                    throw new RuntimeException('Client acceptance is already consumed.');
+                }
+            });
+        });
+
+        $this->resume($actor, $id);
     }
 
     public function cancel(int $actor, int $id, string $token): void
@@ -134,12 +197,12 @@ final readonly class ManageSmartFloatingIpRotation
     {
         Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id): void {
             $row = $this->row($actor, $id);
-            if (! in_array($row->status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating'], true)) {
+            if (! in_array($row->status, self::RUNNING, true)) {
                 return;
             }
             $state = self::decode($row->snapshot);
             $state['reviewStage'] = $row->status;
-            $this->save($id, $row->status, 'review', $state);
+            $this->save($id, $row->status, in_array($row->status, self::RETIRE_READY, true) ? 'retained' : 'review', $state);
         });
     }
 
@@ -166,13 +229,18 @@ final readonly class ManageSmartFloatingIpRotation
             $row = $this->row($actor, $id);
             $state = self::decode($row->snapshot);
             $stage = $row->status;
-            if (! in_array($stage, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating'], true)) {
+            if (! in_array($stage, self::RUNNING, true)) {
                 return true;
             }
 
             try {
-                if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating'], true)) {
+                if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating', ...self::RETIRE_PENDING], true)) {
                     return $this->poll($actor, $id, $stage, $state);
+                }
+                if (in_array($stage, self::RETIRE_READY, true)) {
+                    $this->retire($actor, $id, $stage, $state);
+
+                    return false;
                 }
                 $this->assertSource($actor, $state, $id);
                 if ($stage === 'queued') {
@@ -207,6 +275,13 @@ final readonly class ManageSmartFloatingIpRotation
                     if ($this->bank->search($actor, $state['newIp']) !== null) {
                         throw new RuntimeException('Prepared Floating IPv4 entered the IP bank before cutover.');
                     }
+                    if (isset($state['retirement'])) {
+                        try {
+                            $state['retireDelay'] = $this->dns->retirementDelay($actor, $state['plan']['dnsRecords'], $state['currentIp']);
+                        } catch (Throwable) {
+                            unset($state['retirement']);
+                        }
+                    }
                     $this->startChild($actor, $id, $stage, 'activating', $state, function () use ($actor, $state, $id): array {
                         $child = $this->floating->prepareActivation($actor, $state['uuid'], $state['newFloatingId'], rotationId: $id);
                         $this->assertChildTarget($state, $child['snapshot'], 'serverId');
@@ -225,7 +300,7 @@ final readonly class ManageSmartFloatingIpRotation
                 // In particular, do not replay a provider call after an unknown outcome.
                 $current = $this->row($actor, $id);
                 $currentState = self::decode($current->snapshot);
-                if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating'], true)
+                if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating', ...self::RETIRE_PENDING], true)
                     && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
                     return false;
                 }
@@ -239,7 +314,9 @@ final readonly class ManageSmartFloatingIpRotation
                     return true;
                 }
                 $currentState['reviewStage'] = $current->status;
-                $this->save($id, $current->status, 'review', $currentState);
+                // A failed preflight before dispatch must not leave the Node
+                // reserved indefinitely. Retain the old address and report it.
+                $this->save($id, $current->status, in_array($current->status, self::RETIRE_READY, true) ? 'retained' : 'review', $currentState);
                 CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id], $exception);
 
                 return true;
@@ -283,11 +360,11 @@ final readonly class ManageSmartFloatingIpRotation
         $childId = $state['childId'];
         $child = $this->floating->status($actor, $childId);
         if ($child['status'] === 'accepted'
-            || (in_array($stage, ['configuring', 'activating'], true) && in_array($child['status'], ['reserved', 'uncertain'], true))) {
+            || (in_array($stage, ['configuring', 'activating', 'retiring_guest'], true) && in_array($child['status'], ['reserved', 'uncertain'], true))) {
             $this->floating->reconcile($actor, $childId);
             $child = $this->floating->status($actor, $childId);
         }
-        if ($child['status'] === 'accepted' || (in_array($stage, ['configuring', 'activating'], true) && $child['status'] === 'reserved')) {
+        if ($child['status'] === 'accepted' || (in_array($stage, ['configuring', 'activating', 'retiring_guest'], true) && $child['status'] === 'reserved')) {
             return false;
         }
         if ($child['status'] !== 'completed') {
@@ -318,6 +395,20 @@ final readonly class ManageSmartFloatingIpRotation
             $this->save($id, $stage, 'assigned', $state);
 
             return false;
+        }
+        if (in_array($stage, self::RETIRE_PENDING, true)) {
+            if ($child['floatingId'] !== $state['retirement']['id']
+                || ($stage === 'retiring_guest' && ($child['snapshot']['guestResult']['state'] ?? null) !== 'absent')) {
+                throw new RuntimeException('Old Floating IPv4 retirement receipt is unverified.');
+            }
+            $next = match ($stage) {
+                'retiring_guest' => 'guest_retired',
+                'retiring_assignment' => 'assignment_retired',
+                'retiring_resource' => 'completed',
+            };
+            $this->save($id, $stage, $next, $state);
+
+            return $next === 'completed';
         }
         if ($stage === 'activating') {
             $this->completeCutover($actor, $id, $stage, $state, $child);
@@ -355,6 +446,14 @@ final readonly class ManageSmartFloatingIpRotation
             $stage = $state['reviewStage'] ?? null;
             if ($child['status'] === 'completed' && $stage === 'activating') {
                 $this->completeCutover($actor, $id, 'review', $state, $child);
+
+                return;
+            }
+            if ($child['status'] === 'completed' && in_array($stage, self::RETIRE_PENDING, true)) {
+                // A cleanup review has already released its server reservation.
+                // Do not continue destructive steps from a historical approval.
+                $state['childStatus'] = 'completed';
+                $this->save($id, 'review', $stage === 'retiring_resource' ? 'completed' : 'retained', $state);
 
                 return;
             }
@@ -427,7 +526,125 @@ final readonly class ManageSmartFloatingIpRotation
         }
         $state['cutoverResult'] = $result;
         $state['bankRecorded'] = true;
+        $state['switchedAt'] = now()->timestamp;
+        if (isset($state['retirement'], $state['retireDelay'])) {
+            $state['retireAfter'] = $state['switchedAt'] + $state['retireDelay'];
+        }
         $this->save($id, $from, 'switched', $state);
+    }
+
+    /** @param array<string,mixed> $state */
+    private function retire(int $actor, int $id, string $stage, array $state): void
+    {
+        $this->assertRetirementSafe($actor, $id, $stage, $state);
+        $old = $state['retirement'];
+        $next = match ($stage) {
+            'retire_ready' => 'retiring_guest',
+            'guest_retired' => 'retiring_assignment',
+            'assignment_retired' => 'retiring_resource',
+        };
+        $this->startChild($actor, $id, $stage, $next, $state, function () use ($actor, $id, $stage, $old): array {
+            $child = match ($stage) {
+                'retire_ready' => $this->floating->prepareGuest($actor, $old['id'], 'remove', $old['fingerprint'], rotationId: $id),
+                'guest_retired' => $this->floating->prepareOperation($actor, $old['id'], 'unassign', rotationId: $id),
+                'assignment_retired' => $this->floating->prepareOperation($actor, $old['id'], 'delete', rotationId: $id),
+            };
+            $snapshot = $child['snapshot'];
+            if ($snapshot['id'] !== $old['id'] || $snapshot['ip'] !== $old['ip']
+                || $snapshot['datacenter'] !== $old['datacenter'] || $snapshot['protected'] !== false
+                || $snapshot['serverId'] !== ($stage === 'assignment_retired' ? null : $old['serverId'])
+                || ($stage === 'retire_ready' && $snapshot['targetIp'] !== $old['targetIp'])) {
+                throw new RuntimeException('Approved old Floating IPv4 identity changed.');
+            }
+
+            return $child;
+        });
+    }
+
+    /** @param array<string,mixed> $state */
+    private function assertRetirementSafe(int $actor, int $id, string $stage, array $state): void
+    {
+        $old = $state['retirement'] ?? null;
+        if (! is_array($old) || $old['id'] !== $state['sourceId'] || $old['id'] === $state['newFloatingId']
+            || $old['ip'] !== $state['currentIp'] || $old['ip'] === $state['primaryIp'] || $old['ip'] === $state['newIp']
+            || ($state['bankRecorded'] ?? false) !== true || ! isset($state['clientAcceptedAt'], $state['retireAfter'])
+            || $state['clientAcceptedAt'] < $state['retireAfter']) {
+            throw new RuntimeException('Old address is not approved for retirement.');
+        }
+        ManageAdminArianetOperations::assertNoActive($state['serverId'], $id);
+        if (DB::table('arianet_cloud_ipv4_changes')->where('active_server_id', $state['serverId'])->exists()) {
+            throw new RuntimeException('A primary IPv4 change is pending.');
+        }
+        $server = $this->cloud->server($state['serverId'])['data'] ?? null;
+        $new = $this->inventory->floatingIp($actor, $state['newFloatingId']);
+        if (! is_array($server) || ($server['ipv4'] ?? null) !== $state['primaryIp']
+            || ($server['id'] ?? null) !== $state['serverId'] || ($server['status'] ?? null) !== 'running'
+            || ($server['locked'] ?? false) !== false || ($server['datacenter'] ?? null) !== $state['datacenter']
+            || $new['serverId'] !== $state['serverId'] || $new['ip'] !== $state['newIp']
+            || $new['datacenter'] !== $state['datacenter'] || $new['type'] !== 'ipv4') {
+            throw new RuntimeException('Replacement Cloud assignment is no longer verified.');
+        }
+
+        $nodes = app(ManageAdminNodes::class);
+        $node = $nodes->replacementSnapshot($actor, $state['uuid']);
+        if ($node['address'] !== $state['newIp'] || ! $node['connected'] || $node['disabled']) {
+            throw new RuntimeException('New Node connection is not verified.');
+        }
+        foreach ($nodes->replacementAddresses($actor) as $peer) {
+            if ($peer['address'] === $old['ip']) {
+                throw new RuntimeException('A Node still references the old address.');
+            }
+        }
+        $hosts = app(ManageAdminHosts::class)->replacementInventory($actor);
+        foreach ($hosts as $host) {
+            if ($host['address'] === $old['ip']) {
+                throw new RuntimeException('A Host still references the old address.');
+            }
+        }
+        foreach ($state['plan']['dnsRecords'] as $entry) {
+            $record = $this->dns->oneUniqueA($actor, $entry['zoneId'], $entry['zone'], $entry['record']['id']);
+            if ($record['name'] !== $entry['hostname'] || $record['content'] !== $state['newIp']
+                || $record['proxied'] !== $entry['record']['proxied']) {
+                throw new RuntimeException('An approved DNS target changed after cutover.');
+            }
+        }
+        $this->dns->assertNoIpReferences($actor, $old['ip']);
+        if (! self::regionalClear($state)) {
+            throw new RuntimeException('Fresh regional reachability is not verified.');
+        }
+        if ($stage === 'retire_ready') {
+            $source = $this->floating->retirementSource($actor, $old['id']);
+            $keys = array_flip(['id', 'ip', 'datacenter', 'serverId', 'targetIp', 'fingerprint', 'protected']);
+            if (array_intersect_key($source, $keys) != array_intersect_key($old, $keys)) {
+                throw new RuntimeException('Old Floating IPv4 configuration changed.');
+            }
+            $ports = [$node['port']];
+            foreach ($state['plan']['hosts'] as $host) {
+                if ($host['disabled'] !== true) {
+                    $ports[] = $host['port'];
+                }
+            }
+            $this->guest->assertTcpReady($state['newIp'], array_values(array_unique($ports)));
+        }
+    }
+
+    /** Existing per-IP regional observation; no additional probe or lock.
+     *
+     * @param array<string,mixed> $state
+     */
+    public static function regionalClear(array $state): bool
+    {
+        if (! isset($state['newIp'], $state['switchedAt'])) {
+            return false;
+        }
+        $history = app(NetworkIpRegistry::class)->nodeHistory($state['newIp']);
+
+        return ($history['resource'] ?? null) === $state['uuid']
+            && ($history['releasedAt'] ?? null) === null
+            && ($history['health'] ?? null) === NetworkIpRegistry::HEALTH_CLEAR
+            && is_string($history['checkedAt'] ?? null)
+            && CarbonImmutable::parse($history['checkedAt'])->timestamp >= $state['switchedAt']
+            && CarbonImmutable::parse($history['checkedAt'])->timestamp >= now()->subMinutes(30)->timestamp;
     }
 
     /** @param array<string,mixed> $state */
@@ -557,7 +774,8 @@ final readonly class ManageSmartFloatingIpRotation
     private function save(int $id, string $from, string $to, array $state): void
     {
         $values = ['status' => $to, 'snapshot' => self::encode($state), 'updated_at' => now()];
-        if (in_array($to, ['switched', 'duplicate', 'reviewed'], true)) {
+        if (in_array($to, ['switched', 'duplicate', 'reviewed', 'retained', 'completed'], true)
+            || ($to === 'review' && in_array($state['reviewStage'] ?? null, self::RETIRE_PENDING, true))) {
             $values['active_key'] = null;
         }
         if (DB::table(self::TABLE)->where('id', $id)->where('operation', self::OPERATION)

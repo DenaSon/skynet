@@ -933,6 +933,9 @@ $bot->onCallbackQueryData('f5:resume:{id}', function (Nutgram $bot, string $id):
 $bot->onCallbackQueryData('f5:inspect:{id}', function (Nutgram $bot, string $id): void {
     app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'inspect');
 });
+$bot->onCallbackQueryData('f5:accept:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'accept');
+});
 $bot->onCallbackQueryData('f5:close:{id}', function (Nutgram $bot, string $id): void {
     app(AdminArianetFloatingIpUi::class)->rotationStatus($bot, $id, 'close');
 });
