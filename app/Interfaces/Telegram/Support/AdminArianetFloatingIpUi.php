@@ -90,6 +90,20 @@ final readonly class AdminArianetFloatingIpUi
         }
     }
 
+    public function guest(Nutgram $bot, string $id, string $operation): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $preview = $this->operations->prepareGuest($actor, self::number($id), $operation);
+            $this->preview($bot, $operation, $preview);
+        } catch (Throwable $exception) {
+            $this->failure($bot, $exception);
+        }
+    }
+
     /** @param array{id:int,token:string,snapshot:array<string,mixed>} $preview */
     private function preview(Nutgram $bot, string $operation, array $preview): void
     {
@@ -97,8 +111,10 @@ final readonly class AdminArianetFloatingIpUi
         $fields = self::snapshotFields($snapshot);
         $warning = match ($operation) {
             'create' => 'با تأیید، یک IPv4 شناور خریداری می‌شود. حتی بدون تخصیص هزینه ساعتی دارد. مالیات احتمالی و مبلغ نهایی تابع صورتحساب است؛ موجودی قطعی نیست.',
-            'assign' => 'اتصال روی سرور قبلی ممکن است قطع شود. این مرحله فقط تخصیص در آریاسرویس است؛ سیستم‌عامل، رمناویو و DNS تغییر نمی‌کنند.',
-            'unassign' => 'اتصال کاربران روی این آی‌پی ممکن است قطع شود. آزادسازی، هزینه ساعتی را متوقف نمی‌کند.',
+            'assign' => 'اتصال روی سرور قبلی ممکن است قطع شود. پیش از انتقال، تنظیم آدرس روی سرور قبلی را حذف کنید. این مرحله فقط تخصیص در آریاسرویس است؛ سیستم‌عامل، رمناویو و DNS تغییر نمی‌کنند.',
+            'unassign' => 'اتصال کاربران روی این آی‌پی ممکن است قطع شود. آزادسازی، هزینه ساعتی را متوقف نمی‌کند. پیش از آزادسازی، تنظیم آدرس روی سرور قبلی را حذف کنید.',
+            'configure' => 'اثر انگشت را با کنسول سرور تطبیق دهید و فقط اگر راهنمای آریاسرویس افزودن IPv4 با /32 روی رابط اصلی بدون تغییر Gateway را تأیید می‌کند، ادامه دهید. آدرس اصلی و مسیر پیش‌فرض حفظ می‌شوند.',
+            'remove' => 'اثر انگشت را با کنسول سرور تطبیق دهید. فقط تنظیم همین آی‌پی که دناگیت ایجاد کرده حذف می‌شود. اتصال کاربران از این آدرس ممکن است قطع شود.',
             default => 'حذف دائمی است و آدرس به مخزن دیتاسنتر بازمی‌گردد. بازگرداندن همان آدرس تضمین‌شده نیست.',
         };
         if ($operation === 'assign') {
@@ -106,7 +122,7 @@ final readonly class AdminArianetFloatingIpUi
         }
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('تأیید '.self::operation($operation), callback_data: 'fip2:confirm:'.$preview['id'].':'.$preview['token'],
-                style: $operation === 'delete' || $operation === 'unassign' ? ButtonStyle::DANGER : ButtonStyle::SUCCESS))
+                style: in_array($operation, ['delete', 'unassign', 'remove'], true) ? ButtonStyle::DANGER : ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'fip2:cancel:'.$preview['id'].':'.$preview['token']));
         $this->render($bot, 'بازبینی '.self::operation($operation), $fields, $keyboard, $warning);
     }
@@ -202,9 +218,13 @@ final readonly class AdminArianetFloatingIpUi
         }
         $fields['شناسه درخواست'] = (string) $id;
         $fields['شناسه آی‌پی'] = $row['floatingId'] === null ? 'نامشخص' : (string) $row['floatingId'];
-        $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
+        $guest = in_array($row['operation'], ['configure', 'remove'], true);
+        if (! $guest) {
+            $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
+        }
         $keyboard = InlineKeyboardMarkup::make();
-        if (in_array($row['status'], ['accepted', 'prepared', 'uncertain', 'reserved'], true)) {
+        if (in_array($row['status'], ['accepted', 'prepared', 'uncertain', 'reserved'], true)
+            || ($guest && $row['status'] === 'completed')) {
             $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی نتیجه', callback_data: 'fip2:check:'.$id));
         }
         if (in_array($row['status'], ['accepted', 'uncertain', 'reserved'], true)) {
@@ -221,6 +241,13 @@ final readonly class AdminArianetFloatingIpUi
             'completed' => 'نتیجه در آریاسرویس تأیید شد؛ فعال بودن اتصال کاربران یا تنظیم شبکه سرور تأیید نشده است.',
             default => '',
         };
+        if ($guest) {
+            $note = match ($row['status']) {
+                'completed' => 'نتیجه عملیات روی سرور ثبت شده است. وضعیت فعلی را دوباره بررسی کنید؛ آزمون SSH از شبکه دناگیت، تضمین اتصال کاربران یا آزمون پس از راه‌اندازی مجدد نیست.',
+                'uncertain', 'reserved' => 'نتیجه تنظیم شبکه نامشخص است. ابتدا بررسی نتیجه یا کنسول سرور؛ عملیات را تکرار نکنید.',
+                default => '',
+            };
+        }
         $this->render($bot, 'وضعیت عملیات آی‌پی شناور', $fields, $keyboard, $note);
     }
 
@@ -247,11 +274,13 @@ final readonly class AdminArianetFloatingIpUi
                 throw new RuntimeException('Operation is not pending review.');
             }
             Cache::put($key, true, now()->addMinutes(5));
+            $guest = in_array($row['operation'], ['configure', 'remove'], true);
             $keyboard = InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('پنل را بررسی کردم؛ پایان پیگیری', callback_data: 'fip2:close:'.$id, style: ButtonStyle::DANGER))
+                ->addRow(InlineKeyboardButton::make($guest ? 'کنسول و پنل را بررسی کردم؛ پایان پیگیری' : 'پنل را بررسی کردم؛ پایان پیگیری', callback_data: 'fip2:close:'.$id, style: ButtonStyle::DANGER))
                 ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'fip2:status:'.$id));
             $this->render($bot, 'بررسی دستی نتیجه', ['شناسه درخواست' => (string) $id, 'عملیات' => self::operation($row['operation'])],
-                $keyboard, 'ابتدا نتیجه واقعی و هزینه را در پنل آریاسرویس بررسی کنید. پس از حداقل ۱۰ دقیقه و نبود عملیات در حال اجرا، پیگیری بسته می‌شود؛ این به معنی موفقیت یا تکرار درخواست نیست.');
+                $keyboard, ($guest ? 'ابتدا کنسول سیستم‌عامل و تخصیص آی‌پی در پنل را بررسی کنید. ' : 'ابتدا نتیجه واقعی و هزینه را در پنل آریاسرویس بررسی کنید. ')
+                .'پس از حداقل ۱۰ دقیقه و نبود عملیات در حال اجرا، پیگیری بسته می‌شود؛ این به معنی موفقیت یا تکرار درخواست نیست.');
         } catch (Throwable $exception) {
             $this->failure($bot, $exception);
         }
@@ -274,6 +303,28 @@ final readonly class AdminArianetFloatingIpUi
             }
         }
 
+        if (isset($snapshot['fingerprint'])) {
+            $fields['آی‌پی اصلی سرور'] = (string) $snapshot['targetIp'];
+            $fields['اثر انگشت SSH'] = (string) $snapshot['fingerprint'];
+        }
+        if (isset($snapshot['guestResult']) && is_array($snapshot['guestResult'])) {
+            $result = $snapshot['guestResult'];
+            $fields['سیستم‌عامل'] = (string) $result['os'];
+            $fields['رابط شبکه'] = (string) $result['interface'];
+            $fields['وضعیت تنظیم فعلی'] = match ($result['state']) {
+                'managed' => 'فعال و ماندگار در راه‌اندازی',
+                'absent' => 'بدون تنظیم',
+                'foreign' => 'تنظیم خارج از دناگیت',
+                default => 'ناقص یا نامشخص',
+            };
+            $fields['آزمون SSH آی‌پی شناور'] = match ($result['reachability']) {
+                'verified' => 'هویت همان سرور تأیید شد',
+                'different_host' => 'هویت متفاوت؛ نیازمند بررسی',
+                'unverified' => 'تأیید نشد',
+                default => 'انجام نشده',
+            };
+        }
+
         return $fields;
     }
 
@@ -284,6 +335,8 @@ final readonly class AdminArianetFloatingIpUi
             'assign' => 'تخصیص / انتقال',
             'unassign' => 'آزادسازی',
             'delete' => 'حذف',
+            'configure' => 'تنظیم شبکه سرور',
+            'remove' => 'حذف تنظیم از سرور',
             default => 'عملیات',
         };
     }

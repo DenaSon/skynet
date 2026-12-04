@@ -8,9 +8,11 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
+use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Support\CriticalOperationLog;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -28,12 +30,38 @@ final readonly class ManageAdminArianetFloatingIps
         private ArianetCloudReadClient $read,
         private ArianetCloudWriteClient $write,
         private ReadAdminArianetCloud $inventory,
+        private FloatingIpv4Guest $guest,
     ) {}
 
     public static function enabled(): bool
     {
         return config('services.arianet_cloud.floating_operations_enabled') === true
             && filled(config('services.arianet_cloud.read_token'));
+    }
+
+    public static function guestEnabled(): bool
+    {
+        return config('services.arianet_cloud.floating_guest_enabled') === true
+            && filled(config('services.arianet_cloud.read_token'));
+    }
+
+    private static function isGuest(string $operation): bool
+    {
+        return in_array($operation, ['configure', 'remove'], true);
+    }
+
+    /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
+    public function prepareGuest(int $actor, int $id, string $operation): array
+    {
+        $this->access->handle($actor);
+        if (! self::guestEnabled() || ! self::isGuest($operation)) {
+            throw new RuntimeException('Floating IPv4 guest operations are disabled or invalid.');
+        }
+        $snapshot = $this->guestSnapshot($id);
+        $host = $this->guest->host($snapshot['targetIp']);
+
+        return $this->prepare($actor, $operation, $id, 'ip:'.$id, bin2hex(random_bytes(12)),
+            $snapshot + ['knownHost' => $host['knownHost'], 'fingerprint' => $host['fingerprint']]);
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
@@ -115,8 +143,14 @@ final readonly class ManageAdminArianetFloatingIps
 
     public function confirm(int $actor, int $id, string $token): void
     {
-        $this->guard($actor);
+        $this->access->handle($actor);
         $row = $this->prepared($actor, $id, $token);
+        if (self::isGuest($row->operation)) {
+            $this->confirmGuest($actor, $id, $row);
+
+            return;
+        }
+        $this->guard($actor);
         $snapshot = self::decode($row->snapshot);
         try {
             $fresh = $row->operation === 'create'
@@ -167,6 +201,109 @@ final readonly class ManageAdminArianetFloatingIps
         }
     }
 
+    private function confirmGuest(int $actor, int $id, object $row): void
+    {
+        if (! self::guestEnabled()) {
+            throw new RuntimeException('Floating IPv4 guest operations are disabled.');
+        }
+        $snapshot = self::decode($row->snapshot);
+        // Reuse the server operation lease; no new lock namespace or queue.
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 120)->block(2, function () use ($actor, $id, $row, $snapshot): void {
+            try {
+                $this->assertGuestTarget($snapshot);
+                ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
+                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp']);
+                ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
+            } catch (Throwable $exception) {
+                $this->transition($id, 'prepared', 'expired', true);
+
+                throw $exception;
+            }
+            $this->access->handle($actor);
+            if (! self::guestEnabled() || DB::table(self::TABLE)->where('id', $id)->where('actor_user_id', $actor)
+                ->where('status', 'prepared')->where('expires_at', '>', now())
+                ->update(['status' => 'reserved', 'updated_at' => now()]) !== 1) {
+                throw new RuntimeException('Floating IPv4 guest confirmation expired or consumed.');
+            }
+
+            try {
+                $result = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
+                    $snapshot['knownHost'], $snapshot['fingerprint'], $row->operation);
+                $this->recordGuestResult($id, 'reserved', $row->operation, $snapshot, $result);
+            } catch (Throwable $exception) {
+                $this->transition($id, 'reserved', 'uncertain', false);
+                CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
+            }
+        });
+    }
+
+    /** @return array<string,mixed> */
+    private function guestSnapshot(int $id): array
+    {
+        $ip = $this->identity($id);
+        $serverId = $ip['serverId'];
+        if ($serverId === null) {
+            throw new RuntimeException('Floating IPv4 is not assigned.');
+        }
+        $this->assertIdleFloating($id);
+        $server = $this->read->server($serverId)['data'] ?? null;
+        if (! is_array($server) || ($server['id'] ?? null) !== $serverId
+            || ($server['datacenter'] ?? null) !== $ip['datacenter']
+            || ($server['status'] ?? null) !== 'running' || ($server['locked'] ?? false) !== false
+            || ! self::publicIpv4($server['ipv4'] ?? null) || $server['ipv4'] === $ip['ip']) {
+            throw new RuntimeException('Assigned server or primary IPv4 is unverified.');
+        }
+
+        return $ip + ['targetName' => self::label($server['name'] ?? null), 'targetIp' => $server['ipv4']];
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assertGuestTarget(array $snapshot): void
+    {
+        $current = $this->guestSnapshot($snapshot['id']);
+        // Only endpoint identity and assignment are relevant, not display name.
+        foreach (['id', 'ip', 'datacenter', 'serverId', 'targetIp'] as $key) {
+            if ($current[$key] !== $snapshot[$key]) {
+                throw new RuntimeException('Floating IPv4 guest assignment changed.');
+            }
+        }
+    }
+
+    /** @param array<string,mixed> $snapshot
+     * @param array{state:string,interface:string,os:string,reachability:string} $result
+     */
+    private function recordGuestResult(int $id, string $from, string $operation, array $snapshot, array $result): void
+    {
+        $snapshot['guestResult'] = $result;
+        $matches = $result['state'] === ($operation === 'configure' ? 'managed' : 'absent');
+        $values = ['snapshot' => self::encode($snapshot), 'updated_at' => now()];
+        if ($matches || $from === 'completed') {
+            $values += ['status' => 'completed', 'active_key' => null];
+        } else {
+            $values['status'] = 'uncertain';
+        }
+        DB::table(self::TABLE)->where('id', $id)->where('status', $from)->update($values);
+    }
+
+    private function reconcileGuest(int $id, object $row): void
+    {
+        if (! in_array($row->status, ['reserved', 'uncertain', 'completed'], true)) {
+            return;
+        }
+        // Never race the active synchronous SSH dispatch. A reserved receipt
+        // may be inspected after the bounded command has had time to exit.
+        if ($row->status === 'reserved' && now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(2))) {
+            return;
+        }
+        $snapshot = self::decode($row->snapshot);
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 120)->block(2, function () use ($id, $row, $snapshot): void {
+            $this->assertGuestTarget($snapshot);
+            $result = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
+                $snapshot['knownHost'], $snapshot['fingerprint'], 'inspect');
+            $this->recordGuestResult($id, $row->status, $row->operation, $snapshot, $result);
+        });
+    }
+
     public function cancel(int $actor, int $id, string $token): void
     {
         $this->access->handle($actor);
@@ -200,6 +337,11 @@ final readonly class ManageAdminArianetFloatingIps
         $row = $this->journalRow($id);
         if ($row->status === 'prepared' && now()->greaterThanOrEqualTo($row->expires_at)) {
             $this->transition($id, 'prepared', 'expired', true);
+
+            return;
+        }
+        if (self::isGuest($row->operation)) {
+            $this->reconcileGuest($id, $row);
 
             return;
         }
@@ -281,15 +423,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($operation === 'delete' && ($ip['serverId'] !== null || $ip['protected']))) {
             throw new RuntimeException('Floating IP assignment or delete protection prevents this operation.');
         }
-        $actions = $this->read->floatingIpActions($id)['data'] ?? null;
-        if (! is_array($actions) || ! array_is_list($actions) || count($actions) > 500) {
-            throw new RuntimeException('Floating IP action history is unverified.');
-        }
-        foreach ($actions as $action) {
-            if (! is_array($action) || ! in_array($action['status'] ?? null, ['success', 'error'], true)) {
-                throw new RuntimeException('Floating IP has an active or unverified action.');
-            }
-        }
+        $this->assertIdleFloating($id);
         $serverName = null;
         $serverIp = null;
         if ($target !== null) {
@@ -306,6 +440,19 @@ final readonly class ManageAdminArianetFloatingIps
         }
 
         return $ip + ['target' => $target, 'targetName' => $serverName, 'targetIp' => $serverIp];
+    }
+
+    private function assertIdleFloating(int $id): void
+    {
+        $actions = $this->read->floatingIpActions($id)['data'] ?? null;
+        if (! is_array($actions) || ! array_is_list($actions) || count($actions) > 500) {
+            throw new RuntimeException('Floating IP action history is unverified.');
+        }
+        foreach ($actions as $action) {
+            if (! is_array($action) || ! in_array($action['status'] ?? null, ['success', 'error'], true)) {
+                throw new RuntimeException('Floating IP has an active or unverified action.');
+            }
+        }
     }
 
     /** @return array{id:int,name:string,datacenter:string,ip:string,serverId:?int,protected:bool} */
