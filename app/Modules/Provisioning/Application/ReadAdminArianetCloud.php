@@ -67,6 +67,47 @@ final readonly class ReadAdminArianetCloud
         ];
     }
 
+    /** Bounded account inventory for exact same-server address matching.
+     *
+     * @return array{servers:list<array<string,mixed>>,floating:list<array<string,mixed>>}
+     */
+    public function floatingSwitchInventory(int $actorId): array
+    {
+        $this->access->handle($actorId);
+        $servers = [];
+        $floating = [];
+        foreach (['servers', 'floatingIps'] as $kind) {
+            $rows = [];
+            $pages = 1;
+            for ($page = 1; $page <= $pages; $page++) {
+                $envelope = $kind === 'servers' ? $this->cloud->servers($page, 100) : $this->cloud->floatingIps($page, 100);
+                $result = $this->page($envelope, $page, 100);
+                if ($page === 1) {
+                    $pages = $result['pages'];
+                    if ($pages > 5) {
+                        throw new RuntimeException('Cloud address inventory exceeds the bounded switch view.');
+                    }
+                } elseif ($result['pages'] !== $pages) {
+                    throw new RuntimeException('Cloud address inventory changed during discovery.');
+                }
+                foreach ($result['items'] as $item) {
+                    $row = $kind === 'servers' ? $this->serverSummary($item) : $this->floatingSummary($item);
+                    if (isset($rows[$row['id']])) {
+                        throw new RuntimeException('Duplicate Cloud address inventory ID.');
+                    }
+                    $rows[$row['id']] = $row;
+                }
+            }
+            if ($kind === 'servers') {
+                $servers = array_values($rows);
+            } else {
+                $floating = array_values($rows);
+            }
+        }
+
+        return ['servers' => $servers, 'floating' => $floating];
+    }
+
     /** @return array<string,mixed> */
     public function floatingIp(int $actorId, int $id): array
     {

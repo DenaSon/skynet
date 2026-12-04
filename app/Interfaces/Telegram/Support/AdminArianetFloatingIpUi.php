@@ -6,6 +6,7 @@ namespace App\Interfaces\Telegram\Support;
 
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
+use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -104,6 +105,63 @@ final readonly class AdminArianetFloatingIpUi
         }
     }
 
+    public function activationCandidates(Nutgram $bot, string $uuid, string $rawPage): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $page = self::number($rawPage);
+            $result = $this->operations->activationCandidates($actor, $uuid);
+            $pages = max(1, (int) ceil(count($result['items']) / 8));
+            if ($page > $pages) {
+                throw new RuntimeException('Invalid address selection page.');
+            }
+            $keyboard = InlineKeyboardMarkup::make();
+            $fields = ['آی‌پی فعلی نود' => $result['currentIp'], 'آی‌پی اصلی سرور' => $result['primaryIp']];
+            foreach (array_slice($result['items'], ($page - 1) * 8, 8) as $ip) {
+                $keyboard->addRow(InlineKeyboardButton::make($ip['ip'], callback_data: 'f4:pick:'.$result['uuid'].':'.$ip['id']));
+            }
+            $nav = [];
+            if ($page > 1) {
+                $nav[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: 'f4:list:'.$result['uuid'].':'.($page - 1));
+            }
+            if ($page < $pages) {
+                $nav[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: 'f4:list:'.$result['uuid'].':'.($page + 1));
+            }
+            if ($nav !== []) {
+                $keyboard->addRow(...$nav);
+            }
+            $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$result['uuid']));
+            $this->render($bot, 'تعویض آی‌پی نود', $fields, $keyboard, $result['items'] === []
+                ? 'آی‌پی جایگزین با تنظیم تأییدشده روی همین سرور پیدا نشد. ابتدا تنظیم آی‌پی شناور را روی سرور انجام دهید.'
+                : 'یکی از آی‌پی‌های آماده همین سرور را انتخاب کنید. اتصال آن پیش از تغییر بررسی می‌شود.');
+        } catch (Throwable $exception) {
+            Log::warning('arianet.floating_activation.discovery_failed', ['exception_type' => $exception::class]);
+            $this->render($bot, 'آی‌پی‌های آماده قابل بررسی نیستند', [],
+                InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('◀️ نودها', callback_data: 'node1:list:1')),
+                'تطابق آدرس فعلی نود با سرور ابری و تخصیص آی‌پی‌های شناور را بررسی کنید.');
+        }
+    }
+
+    public function activationPreview(Nutgram $bot, string $uuid, string $id): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            $preview = $this->operations->prepareActivation($actor, $uuid, self::number($id));
+            $this->preview($bot, 'activate', $preview);
+        } catch (Throwable $exception) {
+            Log::warning('arianet.floating_activation.preview_failed', ['exception_type' => $exception::class]);
+            $this->render($bot, 'پیش‌نمایش تعویض آی‌پی ممکن نیست', [],
+                InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('◀️ نودها', callback_data: 'node1:list:1')),
+                'تخصیص آی‌پی، تنظیم شبکه سرور و رکوردهای مرتبط نود را بررسی کنید.');
+        }
+    }
+
     /** @param array{id:int,token:string,snapshot:array<string,mixed>} $preview */
     private function preview(Nutgram $bot, string $operation, array $preview): void
     {
@@ -115,13 +173,14 @@ final readonly class AdminArianetFloatingIpUi
             'unassign' => 'اتصال کاربران روی این آی‌پی ممکن است قطع شود. آزادسازی، هزینه ساعتی را متوقف نمی‌کند. پیش از آزادسازی، تنظیم آدرس روی سرور قبلی را حذف کنید.',
             'configure' => 'اثر انگشت را با کنسول سرور تطبیق دهید و فقط اگر راهنمای آریاسرویس افزودن IPv4 با /32 روی رابط اصلی بدون تغییر Gateway را تأیید می‌کند، ادامه دهید. آدرس اصلی و مسیر پیش‌فرض حفظ می‌شوند.',
             'remove' => 'اثر انگشت را با کنسول سرور تطبیق دهید. فقط تنظیم همین آی‌پی که دناگیت ایجاد کرده حذف می‌شود. اتصال کاربران از این آدرس ممکن است قطع شود.',
+            'activate' => 'فقط آدرس نود، هاست‌های مستقیم و رکوردهای مشخص‌شده تغییر می‌کنند. آی‌پی اصلی و تنظیمات لینوکس حفظ می‌شوند؛ آی‌پی قبلی آزاد نمی‌شود. ابتدا هویت سرور و دسترسی پورت‌ها بررسی می‌شود.',
             default => 'حذف دائمی است و آدرس به مخزن دیتاسنتر بازمی‌گردد. بازگرداندن همان آدرس تضمین‌شده نیست.',
         };
-        if ($operation === 'assign') {
+        if (in_array($operation, ['assign', 'activate'], true)) {
             $warning .= NetworkIpWarning::suffix($snapshot['ip']);
         }
         $keyboard = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('تأیید '.self::operation($operation), callback_data: 'fip2:confirm:'.$preview['id'].':'.$preview['token'],
+            ->addRow(InlineKeyboardButton::make($operation === 'activate' ? 'تأیید و فعال‌سازی' : 'تأیید '.self::operation($operation), callback_data: 'fip2:confirm:'.$preview['id'].':'.$preview['token'],
                 style: in_array($operation, ['delete', 'unassign', 'remove'], true) ? ButtonStyle::DANGER : ButtonStyle::SUCCESS))
             ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'fip2:cancel:'.$preview['id'].':'.$preview['token']));
         $this->render($bot, 'بازبینی '.self::operation($operation), $fields, $keyboard, $warning);
@@ -137,6 +196,9 @@ final readonly class AdminArianetFloatingIpUi
             $id = self::number($rawId);
             $this->operations->confirm($actor, $id, $token);
             $this->showStatus($bot, $actor, $id);
+        } catch (NodeReplacementPreflightFailed) {
+            $this->render($bot, 'تعویض شروع نشد', [], self::back(),
+                'آماده بودن آی‌پی، هویت سرور، دسترسی پورت‌ها یا رکوردهای مرتبط تأیید نشد. پیش‌نمایش جدید تهیه کنید.');
         } catch (Throwable $exception) {
             $this->failure($bot, $exception);
         }
@@ -149,8 +211,13 @@ final readonly class AdminArianetFloatingIpUi
             return;
         }
         try {
-            $this->operations->cancel($actor, self::number($id), $token);
-            $this->render($bot, 'درخواست لغو شد', [], self::back());
+            $operationId = self::number($id);
+            $row = $this->operations->status($actor, $operationId);
+            $this->operations->cancel($actor, $operationId, $token);
+            $back = $row['operation'] === 'activate'
+                ? InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$row['snapshot']['cutover']['node']['uuid']))
+                : self::back();
+            $this->render($bot, 'درخواست لغو شد', [], $back);
         } catch (Throwable $exception) {
             $this->failure($bot, $exception);
         }
@@ -219,7 +286,8 @@ final readonly class AdminArianetFloatingIpUi
         $fields['شناسه درخواست'] = (string) $id;
         $fields['شناسه آی‌پی'] = $row['floatingId'] === null ? 'نامشخص' : (string) $row['floatingId'];
         $guest = in_array($row['operation'], ['configure', 'remove'], true);
-        if (! $guest) {
+        $activation = $row['operation'] === 'activate';
+        if (! $guest && ! $activation) {
             $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
         }
         $keyboard = InlineKeyboardMarkup::make();
@@ -232,6 +300,9 @@ final readonly class AdminArianetFloatingIpUi
         }
         if ($row['floatingId'] !== null && ! ($row['operation'] === 'delete' && $row['status'] === 'completed')) {
             $keyboard->addRow(InlineKeyboardButton::make('مشاهده آی‌پی', callback_data: 'fip:view:'.$row['floatingId'].':1'));
+        }
+        if ($activation) {
+            $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$row['snapshot']['cutover']['node']['uuid']));
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ سوابق عملیات', callback_data: 'fip2:history:0'));
         $keyboard->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:1'));
@@ -248,7 +319,15 @@ final readonly class AdminArianetFloatingIpUi
                 default => '',
             };
         }
-        $this->render($bot, 'وضعیت عملیات آی‌پی شناور', $fields, $keyboard, $note);
+        if ($activation) {
+            $note = match ($row['status']) {
+                'completed' => 'تغییر آدرس‌ها تأیید شده است. آی‌پی قبلی روی سرور باقی مانده؛ اتصال واقعی کاربران را آزمایش کنید.',
+                'uncertain', 'reserved' => 'ممکن است بخشی از آدرس‌ها تغییر کرده باشند. بررسی نتیجه فقط وضعیت واقعی را می‌خواند؛ درخواست را تکرار نکنید.',
+                'expired' => 'پیش‌شرط‌ها تأیید نشدند یا تغییر کرده‌اند؛ پیش‌نمایش جدید تهیه کنید.',
+                default => '',
+            };
+        }
+        $this->render($bot, $activation ? 'نتیجه تعویض آی‌پی نود' : 'وضعیت عملیات آی‌پی شناور', $fields, $keyboard, $note);
     }
 
     public function review(Nutgram $bot, string $rawId, bool $apply = false): void
@@ -275,11 +354,14 @@ final readonly class AdminArianetFloatingIpUi
             }
             Cache::put($key, true, now()->addMinutes(5));
             $guest = in_array($row['operation'], ['configure', 'remove'], true);
+            $activation = $row['operation'] === 'activate';
+            $label = $activation ? 'آدرس‌ها را بررسی کردم؛ پایان پیگیری' : ($guest ? 'کنسول و پنل را بررسی کردم؛ پایان پیگیری' : 'پنل را بررسی کردم؛ پایان پیگیری');
             $keyboard = InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make($guest ? 'کنسول و پنل را بررسی کردم؛ پایان پیگیری' : 'پنل را بررسی کردم؛ پایان پیگیری', callback_data: 'fip2:close:'.$id, style: ButtonStyle::DANGER))
+                ->addRow(InlineKeyboardButton::make($label, callback_data: 'fip2:close:'.$id, style: ButtonStyle::DANGER))
                 ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'fip2:status:'.$id));
             $this->render($bot, 'بررسی دستی نتیجه', ['شناسه درخواست' => (string) $id, 'عملیات' => self::operation($row['operation'])],
-                $keyboard, ($guest ? 'ابتدا کنسول سیستم‌عامل و تخصیص آی‌پی در پنل را بررسی کنید. ' : 'ابتدا نتیجه واقعی و هزینه را در پنل آریاسرویس بررسی کنید. ')
+                $keyboard, ($activation ? 'ابتدا آدرس نود، تمام هاست‌های مشخص‌شده، رکوردهای کلادفلر و تخصیص آی‌پی را بررسی کنید. '
+                    : ($guest ? 'ابتدا کنسول سیستم‌عامل و تخصیص آی‌پی در پنل را بررسی کنید. ' : 'ابتدا نتیجه واقعی و هزینه را در پنل آریاسرویس بررسی کنید. '))
                 .'پس از حداقل ۱۰ دقیقه و نبود عملیات در حال اجرا، پیگیری بسته می‌شود؛ این به معنی موفقیت یا تکرار درخواست نیست.');
         } catch (Throwable $exception) {
             $this->failure($bot, $exception);
@@ -291,6 +373,33 @@ final readonly class AdminArianetFloatingIpUi
      */
     private static function snapshotFields(array $snapshot): array
     {
+        if (isset($snapshot['cutover']) && is_array($snapshot['cutover'])) {
+            $plan = $snapshot['cutover'];
+            $result = $snapshot['cutoverResult'] ?? null;
+            $fields = [
+                'نود' => (string) $plan['node']['name'],
+                'آی‌پی قبلی' => (string) $plan['oldIp'],
+                'آی‌پی جدید' => (string) $plan['newIp'],
+                'آی‌پی اصلی سرور' => (string) $snapshot['targetIp'],
+            ];
+            if (is_array($result)) {
+                $fields['آدرس فعلی نود'] = (string) $result['nodeAddress'];
+                $fields['تغییر آدرس نود'] = self::targetState($result['nodeAddressStage']);
+                $fields['اتصال گزارش‌شده نود'] = $result['connected'] === true ? 'متصل' : 'تأیید نشده';
+            }
+            foreach ($plan['dnsRecords'] as $index => $entry) {
+                $fields['دامنه '.($index + 1).' · '.$entry['hostname']] = is_array($result)
+                    ? self::targetState($result['dnsRecords'][$index]['stage'] ?? 'unverified')
+                    : $entry['record']['content'].' ← '.$plan['newIp'];
+            }
+            foreach ($plan['directHosts'] as $index => $host) {
+                $fields['هاست مستقیم '.($index + 1).' · '.$host['remark']] = is_array($result)
+                    ? self::targetState($result['directHosts'][$index]['stage'] ?? 'unverified')
+                    : $host['address'].' ← '.$plan['newIp'];
+            }
+
+            return $fields;
+        }
         $fields = ['دیتاسنتر' => (string) $snapshot['datacenter'], 'نام آی‌پی' => (string) $snapshot['name']];
         if (isset($snapshot['hourly'], $snapshot['monthly'])) {
             $fields['نرخ ساعتی'] = number_format($snapshot['hourly'] / 10, 2).' تومان';
@@ -328,6 +437,15 @@ final readonly class AdminArianetFloatingIpUi
         return $fields;
     }
 
+    private static function targetState(string $state): string
+    {
+        return match ($state) {
+            'verified' => 'تأیید شد',
+            'ready' => 'اجرا نشد',
+            default => 'تأیید نشده',
+        };
+    }
+
     private static function operation(string $operation): string
     {
         return match ($operation) {
@@ -337,6 +455,7 @@ final readonly class AdminArianetFloatingIpUi
             'delete' => 'حذف',
             'configure' => 'تنظیم شبکه سرور',
             'remove' => 'حذف تنظیم از سرور',
+            'activate' => 'تعویض آی‌پی نود',
             default => 'عملیات',
         };
     }

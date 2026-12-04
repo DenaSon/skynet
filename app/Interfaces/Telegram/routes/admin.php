@@ -915,6 +915,12 @@ $bot->onCallbackQueryData('fip2:close:{id}', function (Nutgram $bot, string $id)
 $bot->onCallbackQueryData('fip3:guest:{id}:{operation}', function (Nutgram $bot, string $id, string $operation): void {
     app(AdminArianetFloatingIpUi::class)->guest($bot, $id, $operation);
 });
+$bot->onCallbackQueryData('f4:list:{uuid}:{page}', function (Nutgram $bot, string $uuid, string $page): void {
+    app(AdminArianetFloatingIpUi::class)->activationCandidates($bot, $uuid, $page);
+});
+$bot->onCallbackQueryData('f4:pick:{uuid}:{id}', function (Nutgram $bot, string $uuid, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->activationPreview($bot, $uuid, $id);
+});
 $bot->onCallbackQueryData('ari2:list:{page}', function (Nutgram $bot, string $page): void {
     app(AdminArianetCloudUi::class)->browse($bot, $page);
 });

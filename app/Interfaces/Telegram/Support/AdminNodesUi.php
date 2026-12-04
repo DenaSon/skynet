@@ -6,6 +6,7 @@ namespace App\Interfaces\Telegram\Support;
 
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Modules\Identity\Application\ResolveTelegramActor;
+use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\ManageAdminNodes;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -142,6 +143,9 @@ final readonly class AdminNodesUi
             );
             if ($node['disabled']) {
                 $keyboard->addRow(InlineKeyboardButton::make('🗑️ حذف سرور', callback_data: 'node2:prepare:'.$node['uuid'].':delete'));
+            }
+            if (! $node['disabled'] && ManageAdminArianetFloatingIps::activationEnabled()) {
+                $keyboard->addRow(InlineKeyboardButton::make('🌐 تعویض آی‌پی آماده', callback_data: 'f4:list:'.$node['uuid'].':1', style: ButtonStyle::SUCCESS));
             }
             if (! $node['disabled'] && config('services.remnawave.node_ssh_setup_enabled') === true
                 && config('services.remnawave.node_ssh_install_enabled') === true) {

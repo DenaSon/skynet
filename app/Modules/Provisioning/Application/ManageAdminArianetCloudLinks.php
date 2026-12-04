@@ -36,6 +36,18 @@ final readonly class ManageAdminArianetCloudLinks
         return is_string($nodeUuid) ? ['nodeUuid' => $nodeUuid] : null;
     }
 
+    /** A local explicit link must not contradict a live same-server match. */
+    public function assertCompatible(int $actorId, int $serverId, string $uuid): void
+    {
+        $this->access->handle($actorId);
+        self::serverId($serverId);
+        self::nodeUuid($uuid);
+        if (DB::table(self::TABLE)->where('cloud_server_id', $serverId)->where('node_uuid', '!=', $uuid)->exists()
+            || DB::table(self::TABLE)->where('node_uuid', $uuid)->where('cloud_server_id', '!=', $serverId)->exists()) {
+            throw new RuntimeException('Cloud Node link contradicts the selected address.');
+        }
+    }
+
     /**
      * Present a one-time candidate selection, with direct-IP suggestions first.
      * Hostnames are explicitly *not* assumed to resolve to the Cloud IPv4.
