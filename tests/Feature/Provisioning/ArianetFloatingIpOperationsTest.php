@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Mockery\MockInterface;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -264,7 +265,7 @@ it('routes the private Admin Floating IP preview with Rich confirmation and no p
         ->and(fip02Mutations())->toBe(0);
 });
 
-function fip03GuestMock(): \Mockery\MockInterface
+function fip03GuestMock(): MockInterface
 {
     $mock = Mockery::mock(FloatingIpv4Guest::class);
     app()->instance(FloatingIpv4Guest::class, $mock);
