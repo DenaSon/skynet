@@ -192,7 +192,7 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @param array<string,mixed> $state
-     * @param array<string,mixed> $target
+     * @param  array<string,mixed>  $target
      */
     private function assertChildTarget(array $state, array $target, string $serverKey): void
     {
@@ -204,7 +204,7 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @param array<string,mixed> $state
-     * @param \Closure():array{id:int,token:string,snapshot:array<string,mixed>} $prepare
+     * @param  \Closure():array{id:int,token:string,snapshot:array<string,mixed>}  $prepare
      */
     private function startChild(int $actor, int $id, string $from, string $to, array $state, \Closure $prepare): void
     {
