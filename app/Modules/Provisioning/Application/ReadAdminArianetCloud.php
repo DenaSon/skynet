@@ -80,7 +80,8 @@ final readonly class ReadAdminArianetCloud
             $rows = [];
             $pages = 1;
             for ($page = 1; $page <= $pages; $page++) {
-                $result = $this->page($this->cloud->{$kind}($page, 100), $page, 100);
+                $envelope = $kind === 'servers' ? $this->cloud->servers($page, 100) : $this->cloud->floatingIps($page, 100);
+                $result = $this->page($envelope, $page, 100);
                 if ($page === 1) {
                     $pages = $result['pages'];
                     if ($pages > 5) {

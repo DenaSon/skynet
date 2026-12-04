@@ -449,7 +449,11 @@ final readonly class ManageAdminArianetFloatingIps
             return;
         }
         $snapshot = self::decode($row->snapshot);
-        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $row, $snapshot): void {
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $snapshot): void {
+            $row = $this->journalRow($id);
+            if (! in_array($row->status, ['reserved', 'uncertain'], true)) {
+                return;
+            }
             // Recovery is GET-only; verify the destination is still assigned,
             // then inspect the exact approved records, without repeating writes.
             $this->assertGuestTarget($snapshot);
