@@ -43,6 +43,7 @@ return [
         'operations_enabled' => (bool) env('ARIANET_CLOUD_OPERATIONS_ENABLED', false),
         'maintenance_enabled' => (bool) env('ARIANET_CLOUD_MAINTENANCE_ENABLED', false),
         'floating_operations_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_OPERATIONS_ENABLED', false),
+        'floating_guest_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_GUEST_ENABLED', false),
         'timeout' => (int) env('ARIANET_CLOUD_TIMEOUT', 10),
     ],
 

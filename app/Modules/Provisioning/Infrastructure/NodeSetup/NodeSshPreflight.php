@@ -137,6 +137,27 @@ SH,
         return ['status' => 'running', 'image' => $parts[3], 'os' => $parts[0]];
     }
 
+    /** Execute only the fixed IPv4 guest script with the existing pinned root key. */
+    public function floatingIpv4(string $primary, string $floating, int $id, string $knownHost, string $mode): string
+    {
+        if ($id < 1 || $primary === $floating || ! in_array($mode, ['inspect', 'configure', 'remove'], true)
+            || filter_var($primary, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== $primary
+            || filter_var($floating, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== $floating
+            || (int) explode('.', $primary)[0] >= 224 || (int) explode('.', $floating)[0] >= 224) {
+            throw new RuntimeException('Invalid Floating IPv4 guest target.');
+        }
+        if ($mode !== 'inspect' && config('services.arianet_cloud.floating_guest_enabled') !== true) {
+            throw new RuntimeException('Floating IPv4 guest writes are disabled.');
+        }
+        $script = file_get_contents(base_path('resources/scripts/fip03-guest-ipv4.sh'));
+        if (! is_string($script) || $script === '') {
+            throw new RuntimeException('Floating IPv4 guest script is unavailable.');
+        }
+
+        return trim($this->runSsh($primary, 22, 'root', '', $knownHost, 'key',
+            "set -- '".$mode."' '".$id."' '".$primary."' '".$floating."'\n".$script, 25));
+    }
+
     private function runSsh(
         string $ip,
         int $port,
