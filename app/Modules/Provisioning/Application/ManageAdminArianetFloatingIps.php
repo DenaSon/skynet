@@ -266,7 +266,7 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareGuest(int $actor, int $id, string $operation): array
+    public function prepareGuest(int $actor, int $id, string $operation, ?string $expectedFingerprint = null): array
     {
         $this->access->handle($actor);
         if (! self::guestEnabled() || ! self::isGuest($operation)) {
@@ -274,6 +274,9 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $snapshot = $this->guestSnapshot($id);
         $host = $this->guest->host($snapshot['targetIp']);
+        if ($expectedFingerprint !== null && ! hash_equals($expectedFingerprint, $host['fingerprint'])) {
+            throw new RuntimeException('Approved primary SSH identity changed.');
+        }
 
         return $this->prepare($actor, $operation, $id, 'ip:'.$id, bin2hex(random_bytes(12)),
             $snapshot + ['knownHost' => $host['knownHost'], 'fingerprint' => $host['fingerprint']]);
@@ -291,10 +294,17 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareOperation(int $actor, int $id, string $operation, ?int $target = null): array
+    public function prepareOperation(int $actor, int $id, string $operation, ?int $target = null, bool $strictBank = false): array
     {
         $this->guard($actor);
         $snapshot = $this->operationSnapshot($id, $operation, $target);
+        if ($strictBank) {
+            if ($operation !== 'assign' || $snapshot['serverId'] !== null) {
+                throw new RuntimeException('Smart rotation requires an unassigned Floating IPv4.');
+            }
+            $this->assertNewBankAddress($actor, $snapshot['ip']);
+            $snapshot['strictBank'] = true;
+        }
 
         return $this->prepare($actor, $operation, $id, 'ip:'.$id, bin2hex(random_bytes(12)), $snapshot);
     }
@@ -376,6 +386,13 @@ final readonly class ManageAdminArianetFloatingIps
             $fresh = $row->operation === 'create'
                 ? $this->inventory->floatingPurchaseQuote($actor, $snapshot['datacenter']) + ['name' => $snapshot['name']]
                 : $this->operationSnapshot((int) $row->floating_id, $row->operation, $snapshot['target'] ?? null);
+            if (($snapshot['strictBank'] ?? false) === true) {
+                if ($row->operation !== 'assign' || $fresh['serverId'] !== null) {
+                    throw new RuntimeException('Smart rotation assignment changed.');
+                }
+                $this->assertNewBankAddress($actor, $fresh['ip']);
+                $fresh['strictBank'] = true;
+            }
             // MySQL JSON normalizes object key order.
             if ($row->floating_id !== null && DB::table(self::TABLE)->where('floating_id', $row->floating_id)
                 ->where('id', '<>', $id)->whereNotNull('active_key')->exists()) {
@@ -692,7 +709,7 @@ final readonly class ManageAdminArianetFloatingIps
     public function history(int $actor, int $before = 0): array
     {
         $this->access->handle($actor);
-        $query = DB::table(self::TABLE);
+        $query = DB::table(self::TABLE)->where('operation', '!=', 'rotation');
         if ($before > 0) {
             $query->where('id', '<', $before);
         }
@@ -864,6 +881,13 @@ final readonly class ManageAdminArianetFloatingIps
         return is_string($value) ? mb_substr(trim((string) preg_replace('/[\p{Cc}\p{Cf}]+/u', ' ', $value)), 0, 64) : '';
     }
 
+    private function assertNewBankAddress(int $actor, string $ip): void
+    {
+        if (app(ReadNetworkIpRegistry::class)->search($actor, $ip) !== null) {
+            throw new RuntimeException('Floating IPv4 already belongs to the IP bank.');
+        }
+    }
+
     private function guard(int $actor): void
     {
         $this->access->handle($actor);
@@ -874,7 +898,7 @@ final readonly class ManageAdminArianetFloatingIps
 
     private function journalRow(int $id): object
     {
-        $row = DB::table(self::TABLE)->where('id', $id)->first();
+        $row = DB::table(self::TABLE)->where('id', $id)->where('operation', '!=', 'rotation')->first();
         if ($row === null) {
             throw new RuntimeException('Floating IP operation does not exist.');
         }

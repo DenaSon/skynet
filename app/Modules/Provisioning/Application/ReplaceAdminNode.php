@@ -74,11 +74,33 @@ final readonly class ReplaceAdminNode
      */
     public function previewTarget(int $actorId, array $target, string $newIp): array
     {
+        return $this->previewAddressTargets($actorId, $target, $newIp);
+    }
+
+    /** Audit the exact source before a new paid address exists.
+     *
+     * @return array<string,mixed>
+     */
+    public function previewSource(int $actorId, string $uuid): array
+    {
+        $plan = $this->previewAddressTargets($actorId, ['uuid' => $uuid], null);
+        unset($plan['hostInventory']);
+
+        return $plan;
+    }
+
+    /** @param array<string,mixed> $target
+     * @return array<string,mixed>
+     */
+    private function previewAddressTargets(int $actorId, array $target, ?string $newIp): array
+    {
         $current = $this->nodes->replacementSnapshot($actorId, $target['uuid']);
         if ($current['port'] !== 2222) {
             throw new RuntimeException('This replacement flow supports Nodes using the current fixed management port 2222 only.');
         }
-        $this->nodes->validateRegistrationIdentity($actorId, $current['name'], $newIp);
+        if ($newIp !== null) {
+            $this->nodes->validateRegistrationIdentity($actorId, $current['name'], $newIp);
+        }
 
         $nodeAddressIsIp = filter_var($current['address'], FILTER_VALIDATE_IP) !== false;
         $nodeDns = null;
@@ -133,7 +155,7 @@ final readonly class ReplaceAdminNode
         if (isset($peerManagementIps[$oldIp])) {
             throw new RuntimeException('The current Node IP is also assigned to another Node; manual review required.');
         }
-        if (isset($peerManagementIps[$newIp])) {
+        if ($newIp !== null && isset($peerManagementIps[$newIp])) {
             throw new RuntimeException('The replacement IP is already assigned to another Node; choose an unused public IP.');
         }
 
