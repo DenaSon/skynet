@@ -40,12 +40,19 @@ final readonly class ManageAdminArianetCloudLinks
     public function assertCompatible(int $actorId, int $serverId, string $uuid): void
     {
         $this->access->handle($actorId);
-        self::serverId($serverId);
-        self::nodeUuid($uuid);
-        if (DB::table(self::TABLE)->where('cloud_server_id', $serverId)->where('node_uuid', '!=', $uuid)->exists()
-            || DB::table(self::TABLE)->where('node_uuid', $uuid)->where('cloud_server_id', '!=', $serverId)->exists()) {
+        if (! $this->inventoryCompatible($serverId, $uuid)) {
             throw new RuntimeException('Cloud Node link contradicts the selected address.');
         }
+    }
+
+    /** Internal read-only comparison for live inventory and scheduled probes. */
+    public function inventoryCompatible(int $serverId, string $uuid): bool
+    {
+        self::serverId($serverId);
+        self::nodeUuid($uuid);
+
+        return ! DB::table(self::TABLE)->where('cloud_server_id', $serverId)->where('node_uuid', '!=', $uuid)->exists()
+            && ! DB::table(self::TABLE)->where('node_uuid', $uuid)->where('cloud_server_id', '!=', $serverId)->exists();
     }
 
     /**

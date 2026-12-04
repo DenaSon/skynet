@@ -121,7 +121,8 @@ final readonly class AdminArianetFloatingIpUi
             $keyboard = InlineKeyboardMarkup::make();
             $fields = ['آی‌پی فعلی نود' => $result['currentIp'], 'آی‌پی اصلی سرور' => $result['primaryIp']];
             foreach (array_slice($result['items'], ($page - 1) * 8, 8) as $ip) {
-                $keyboard->addRow(InlineKeyboardButton::make($ip['ip'], callback_data: 'f4:pick:'.$result['uuid'].':'.$ip['id']));
+                $label = $ip['id'] === 0 ? 'آی‌پی اصلی · '.$ip['ip'] : $ip['ip'];
+                $keyboard->addRow(InlineKeyboardButton::make($label, callback_data: 'f4:pick:'.$result['uuid'].':'.$ip['id']));
             }
             $nav = [];
             if ($page > 1) {
@@ -152,7 +153,7 @@ final readonly class AdminArianetFloatingIpUi
             return;
         }
         try {
-            $preview = $this->operations->prepareActivation($actor, $uuid, self::number($id));
+            $preview = $this->operations->prepareActivation($actor, $uuid, $id === '0' ? 0 : self::number($id));
             $this->preview($bot, 'activate', $preview);
         } catch (Throwable $exception) {
             Log::warning('arianet.floating_activation.preview_failed', ['exception_type' => $exception::class]);
@@ -284,7 +285,10 @@ final readonly class AdminArianetFloatingIpUi
             };
         }
         $fields['شناسه درخواست'] = (string) $id;
-        $fields['شناسه آی‌پی'] = $row['floatingId'] === null ? 'نامشخص' : (string) $row['floatingId'];
+        $primaryReturn = $row['operation'] === 'activate' && ($row['snapshot']['destinationPrimary'] ?? false) === true;
+        if (! $primaryReturn) {
+            $fields['شناسه آی‌پی'] = $row['floatingId'] === null ? 'نامشخص' : (string) $row['floatingId'];
+        }
         $guest = in_array($row['operation'], ['configure', 'remove'], true);
         $activation = $row['operation'] === 'activate';
         if (! $guest && ! $activation) {
@@ -298,7 +302,7 @@ final readonly class AdminArianetFloatingIpUi
         if (in_array($row['status'], ['accepted', 'uncertain', 'reserved'], true)) {
             $keyboard->addRow(InlineKeyboardButton::make('بررسی دستی', callback_data: 'fip2:review:'.$id));
         }
-        if ($row['floatingId'] !== null && ! ($row['operation'] === 'delete' && $row['status'] === 'completed')) {
+        if (! $primaryReturn && $row['floatingId'] !== null && ! ($row['operation'] === 'delete' && $row['status'] === 'completed')) {
             $keyboard->addRow(InlineKeyboardButton::make('مشاهده آی‌پی', callback_data: 'fip:view:'.$row['floatingId'].':1'));
         }
         if ($activation) {

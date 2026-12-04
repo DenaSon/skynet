@@ -74,6 +74,17 @@ final readonly class ReadAdminArianetCloud
     public function floatingSwitchInventory(int $actorId): array
     {
         $this->access->handle($actorId);
+
+        return $this->floatingSwitchInventoryForMonitoring();
+    }
+
+    /**
+     * Internal scheduled read-only discovery; never a Telegram/API entry point.
+     *
+     * @return array{servers:list<array<string,mixed>>,floating:list<array<string,mixed>>}
+     */
+    public function floatingSwitchInventoryForMonitoring(): array
+    {
         $servers = [];
         $floating = [];
         foreach (['servers', 'floatingIps'] as $kind) {
