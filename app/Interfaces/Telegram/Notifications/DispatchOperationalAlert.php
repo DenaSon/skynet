@@ -48,7 +48,7 @@ final class DispatchOperationalAlert implements ShouldQueue
 
             // Fixed allowlisted context, excluding the occurrence ID, defines a repeat.
             $fingerprint = $context;
-            unset($fingerprint['error_id']);
+            unset($fingerprint['error_id'], $fingerprint['diagnostic'], $fingerprint['exception_type'], $fingerprint['exception_location']);
             ksort($fingerprint);
             $key = 'ops-alert:'.hash('sha256', json_encode([$chat, $event, $fingerprint], JSON_THROW_ON_ERROR));
             if (! Cache::add($key, true, 900)) {
@@ -77,7 +77,7 @@ final class DispatchOperationalAlert implements ShouldQueue
                 return;
             }
 
-            $rows = ['نوع عملیات' => CriticalOperationLog::EVENTS[$this->event]] + LogSanitizer::operationRows($this->context);
+            $rows = ['نوع عملیات' => CriticalOperationLog::EVENTS[$this->event]] + LogSanitizer::operationRows($this->context, includeDiagnostics: false);
             $rows['زمان رخداد'] = PersianCalendar::utcDateTime($this->occurredAt).' (تهران)';
             $rich = '<h2>🔴 خطای عملیاتی</h2><table bordered striped compact>';
             $plain = "<b>🔴 خطای عملیاتی</b>\n";

@@ -106,7 +106,124 @@ final class CriticalOperationLog
         'trial_provider_unverified' => 'مشخصات تست در ارائه‌دهنده تأیید نشد',
     ];
 
-    public const IDS = ['order_id', 'user_id', 'topup_id', 'claim_id', 'trial_id', 'operation_id', 'server_id', 'purchase_id'];
+    // Only fixed application-authored diagnostics; never store raw upstream
+    // responses, exception payloads, SQL or stack arguments.
+    public const INFRASTRUCTURE_DETAILS = [
+        'Approved Floating IPv4 price changed.',
+        'Prepared Floating IPv4 entered the IP bank before cutover.',
+        'Approved smart rotation identity changed.',
+        'Smart rotation target assignment changed.',
+        'Verified purchase has no Floating IPv4 identity.',
+        'Purchased address is not an independent unassigned Floating IPv4.',
+        'Old Floating IPv4 retirement receipt is unverified.',
+        'Smart rotation cutover is not verified.',
+        'Smart rotation Node endpoint is not verified.',
+        'Verified Node allocation was not recorded in the IP bank.',
+        'Approved old Floating IPv4 identity changed.',
+        'New Node connection is not verified.',
+        'A Node still references the old address.',
+        'A Host still references the old address.',
+        'An approved DNS target changed after cutover.',
+        'Old Floating IPv4 configuration changed.',
+        'Smart rotation server identity is unverified.',
+        'A competing Floating IPv4 operation is pending.',
+        'Smart rotation Node identity changed or is disabled.',
+        'Cloudflare writes are disabled.',
+        'Approved smart rotation targets or SSH identity changed.',
+        'Smart rotation cutover targets changed after approval.',
+        'Smart Floating IPv4 rotation is disabled.',
+        'Smart rotation operation does not exist.',
+        'Smart rotation checkpoint changed.',
+        'Smart rotation snapshot is invalid.',
+        'A primary IPv4 change is pending.',
+        'Fresh regional reachability is not verified.',
+        'Replacement Cloud assignment is no longer verified.',
+        'Smart rotation polling budget exhausted; inspect saved operation.',
+        'Current Node is not uniquely matched to a Cloud server.',
+        'Matched Cloud server is unavailable.',
+        'Cloud Node link contradicts the selected address.',
+        'Cloud Node link contradicts the shared endpoint.',
+        'Selected Floating IPv4 is not ready on the same server.',
+        'Floating IPv4 assignment changed.',
+        'Floating IPv4 lacks a verified guest configuration.',
+        'Floating IPv4 SSH identity or guest configuration is unverified.',
+        'Node changed during Floating IPv4 preview.',
+        'Old Floating IPv4 is protected or lacks an owned configuration.',
+        'Old Floating IPv4 configuration identity changed.',
+        'Old Floating IPv4 configuration is unverified.',
+        'Floating IPv4 guest operations are disabled or invalid.',
+        'Smart rotation requires an unassigned Floating IPv4.',
+        'Cloud server list is unverified.',
+        'A previous Floating IP operation requires review.',
+        'Smart rotation assignment changed.',
+        'Floating IP quote or assignment changed.',
+        'Floating IP confirmation expired or consumed.',
+        'Floating IPv4 activation is disabled.',
+        'A previous Floating IPv4 activation requires review.',
+        'Floating IPv4 activation confirmation expired or consumed.',
+        'Old Node address is not the primary IPv4.',
+        'Old Floating IPv4 assignment changed.',
+        'Old Floating IPv4 has a pending operation.',
+        'Node endpoint changed or is disabled.',
+        'Floating IPv4 guest address or SSH identity is unverified.',
+        'Smart rotation approval is unavailable.',
+        'Floating IPv4 guest operations are disabled.',
+        'Old Floating IPv4 is protected.',
+        'Floating IPv4 guest confirmation expired or consumed.',
+        'Floating IPv4 is not assigned.',
+        'Assigned server or primary IPv4 is unverified.',
+        'Floating IPv4 guest assignment changed.',
+        'Floating IP action identity is unverified.',
+        'Floating IP assignment or delete protection prevents this operation.',
+        'Floating IP target server is not eligible.',
+        'Floating IP action history is unverified.',
+        'Floating IP has an active or unverified action.',
+        'Floating IPv4 identity is unverified.',
+        'Smart rotation child approval is invalid.',
+        'Floating IPv4 already belongs to the IP bank.',
+        'Floating IP operations are disabled.',
+        'Floating IP operation does not exist.',
+        'Floating IP confirmation is invalid or consumed.',
+        'Floating IP journal snapshot is invalid.',
+        'Node management DNS is not DNS Only.',
+        'Shared Node management endpoint is unverified or disabled.',
+        'The current Node IP is also assigned to another Node; manual review required.',
+        'The replacement IP is already assigned to another Node; choose an unused public IP.',
+        'Shared Node management addresses are ambiguous.',
+        'Shared ingress Host membership is unverified.',
+        'A Host with empty Node membership has incomplete association evidence; manual review required.',
+        'A Host with empty Node membership does not match the current server IP; manual review required.',
+        'A Host with empty Node membership does not resolve to the current server IP; manual review required.',
+        'A Host is shared with another Node. Resolve shared Host membership before replacement.',
+        'A direct-IP Host does not match the current Node IP; manual review required.',
+        'The Node has too many Host addresses for a bounded replacement.',
+        'A hostname being transferred is also used as another Node management address; manual review required.',
+        'A Node/Host hostname is also used by another or unassigned Host; manual review required.',
+        'Another Host uses the current server IP outside this Node; manual review required.',
+        'A Node/Host DNS record does not point to the current server IP.',
+        'Shared Node endpoint is not verified.',
+        'Replacement inventory changed after confirmation; review it again.',
+        'Required provider write gates are disabled.',
+        'Managed DNS scope or IPv4 is unverified.',
+        'Managed DNS zone cannot be verified.',
+        'An unrelated managed DNS record references this IPv4.',
+        'A managed DNS record still refers to the server.',
+        'Cloudflare DNS writes are disabled.',
+        'DNS record changed since preview.',
+        'DNS update outcome could not be verified.',
+        'A Node or Host hostname is outside the Cloudflare allowlist.',
+        'Hostname must have exactly one A record and no competing DNS records.',
+        'Node/Host A record is not eligible for managed replacement.',
+        'A smart Floating IPv4 rotation requires attention.',
+        'Arianet Cloud API token is not configured.',
+        'Remote SSH operation failed or outcome uncertain.',
+        'Cloud action reported failure.',
+    ];
+
+    public const ROTATION_CHECKPOINTS = ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating',
+        'retire_ready', 'retiring_guest', 'guest_retired', 'retiring_assignment', 'assignment_retired', 'retiring_resource'];
+
+    public const IDS = ['order_id', 'user_id', 'topup_id', 'claim_id', 'trial_id', 'operation_id', 'server_id', 'purchase_id', 'child_id'];
 
     /** @var WeakMap<Throwable, true>|null */
     private static ?WeakMap $reported = null;
@@ -198,7 +315,7 @@ final class CriticalOperationLog
     }
 
     /** @param array<string,int> $ids */
-    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null): void
+    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null, ?string $checkpoint = null): void
     {
         if (! isset(self::EVENTS[$event], self::STAGES[$stage]) || self::reported($exception)) {
             return;
@@ -226,6 +343,13 @@ final class CriticalOperationLog
             }
         }
 
+        if (in_array($event, ['ipv4_change', 'node_replacement', 'cloud_purchase', 'cloud_operation', 'node_installation', 'node_operation', 'host_operation', 'dns_operation'], true)) {
+            $context += self::infrastructureDetails($exception);
+        }
+        if ($checkpoint !== null && in_array($checkpoint, self::ROTATION_CHECKPOINTS, true)) {
+            $context['checkpoint'] = $checkpoint;
+        }
+
         if (self::validTarget($targetId)) {
             $context['target_id'] = $targetId;
         }
@@ -245,6 +369,44 @@ final class CriticalOperationLog
         if (isset($context['error_id'])) {
             DispatchOperationalAlert::enqueue($event, $context);
         }
+    }
+
+    /** @return array<string,string> */
+    private static function infrastructureDetails(Throwable $exception): array
+    {
+        $details = [];
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            $class = $cause::class;
+            $file = str_replace('\\', '/', $cause->getFile());
+            $prefix = str_replace('\\', '/', base_path()).'/';
+            if (str_starts_with($file, $prefix)) {
+                $file = substr($file, strlen($prefix));
+            }
+            if (self::validExceptionClass($class)) {
+                $details['exception_type'] = $class;
+            }
+            if (self::validExceptionLocation($file.':'.$cause->getLine())) {
+                $details['exception_location'] = $file.':'.$cause->getLine();
+            }
+            if (in_array($cause->getMessage(), self::INFRASTRUCTURE_DETAILS, true)) {
+                $details['diagnostic'] = $cause->getMessage();
+                break;
+            }
+        }
+
+        return $details;
+    }
+
+    public static function validExceptionClass(mixed $value): bool
+    {
+        return is_string($value) && strlen($value) <= 180
+            && preg_match('/\A[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/D', $value) === 1;
+    }
+
+    public static function validExceptionLocation(mixed $value): bool
+    {
+        return is_string($value) && strlen($value) <= 240
+            && preg_match('~\\A(?:app|vendor|tests)/[A-Za-z0-9_/-]+\\.php:[1-9][0-9]{0,6}\\z~D', $value) === 1;
     }
 
     /** Return a verified HTTP status from existing provider transport exceptions only. */

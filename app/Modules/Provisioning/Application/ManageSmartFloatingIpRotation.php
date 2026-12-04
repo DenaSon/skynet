@@ -320,7 +320,11 @@ final readonly class ManageSmartFloatingIpRotation
                 // A failed preflight before dispatch must not leave the Node
                 // reserved indefinitely. Retain the old address and report it.
                 $this->save($id, $current->status, in_array($current->status, self::RETIRE_READY, true) ? 'retained' : 'review', $currentState);
-                CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id], $exception);
+                $ids = ['operation_id' => $id, 'server_id' => $currentState['serverId']];
+                if (is_int($currentState['childId'] ?? null)) {
+                    $ids['child_id'] = $currentState['childId'];
+                }
+                CriticalOperationLog::failure('cloud_operation', 'continuation', $ids, $exception, checkpoint: $current->status);
 
                 return true;
             }
