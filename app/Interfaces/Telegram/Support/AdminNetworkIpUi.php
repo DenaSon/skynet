@@ -76,7 +76,7 @@ final readonly class AdminNetworkIpUi
         }
         $keyboard->addRow(InlineKeyboardButton::make('➕ افزودن آی‌پی', callback_data: 'ipbank:add', style: ButtonStyle::SUCCESS));
         $keyboard->addRow(InlineKeyboardButton::make('🔎 جست‌وجوی آی‌پی', callback_data: 'ipbank:search'));
-        $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
         $rich .= '<p>'.($data['items'] === [] ? 'آدرسی در این صفحه نیست.' : 'برای مشاهده جزئیات، یک آدرس را انتخاب کنید.').'</p>';
         $this->render($bot, implode("\n", $lines), $keyboard, $rich);
     }

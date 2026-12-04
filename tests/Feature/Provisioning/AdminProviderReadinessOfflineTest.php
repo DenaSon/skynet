@@ -88,7 +88,7 @@ it('fails safely with no provider credentials while keeping Super Admin navigati
     expect($labels)->toContain(ReplyMenuLabels::CONTROL_PANEL);
 
     $bot->hearText('/servers')->reply()
-        ->assertReplyText("🖥️ وضعیت سرورها\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
+        ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
     Http::assertNothingSent();
 });
 
@@ -146,7 +146,7 @@ it('returns secret-free typed inventory only through authorized read-only GETs',
                 : ($payload['rich_message'] ?? []);
             $html = (string) ($rich['html'] ?? '');
 
-            return str_contains($html, '<footer>💡 برای دریافت آخرین وضعیت سرورها، «🔄 به‌روزرسانی» را بزنید.</footer>')
+            return str_contains($html, '<footer>💡 برای دریافت آخرین وضعیت شبکه، «🔄 به‌روزرسانی» را بزنید.</footer>')
                 && ! str_contains($html, 'Remnawave')
                 && ! str_contains($html, 'فاز بعد');
         });
@@ -163,7 +163,7 @@ it('never renders a successful provider state on failed, malformed or missing-co
 
     expect(app(ReadAdminProviderOverview::class)->handle($root->id)->state)->toBe('error');
     $bot->hearText('/servers')->reply()
-        ->assertReplyText("🖥️ وضعیت سرورها\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
+        ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
     Http::assertNothingSent();
 
     config()->set('services.remnawave.url', 'https://rw.example.test');
@@ -245,7 +245,7 @@ it('always exposes safe server navigation to Super Admin even without panel conf
     $labels = array_map(static fn ($button): string => $button->text, array_merge(...$keyboard->keyboard));
     expect($labels)->toContain(ReplyMenuLabels::CONTROL_PANEL);
 
-    $safe = "🖥️ وضعیت سرورها\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.";
+    $safe = "🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.";
     $bot->hearText('/servers')->reply()->assertReplyText($safe);
     $bot->hearCallbackQueryData('menu:admin:servers')->reply()
         ->assertCalled('answerCallbackQuery')->assertCalled('editMessageText');
@@ -292,7 +292,7 @@ it('shows zero Nodes and refreshes current data using GET only, with the root me
     $labels = array_map(static fn ($button): string => $button->text, array_merge(...$keyboard->keyboard));
     expect($labels)->toContain(ReplyMenuLabels::CONTROL_PANEL);
 
-    $expected = "🖥️ وضعیت سرورها\n\nسرورهای متصل: 0 از 0\nمیزبان‌ها: 0\nگروه‌ها: 1\nپروفایل‌ها: 1\nنمونه‌های فعال پنل: 1\nدرخواست‌های داخلی نیازمند بررسی: 0\n\nهنوز سروری تعریف نشده است.\n\n📊 آمار گزارش‌شده پنل\nهسته‌های CPU: 2\nRAM مصرف‌شده: 1.15 از 1.92 GiB (60٪)\nRAM آزاد: 0.77 GiB\nزمان فعالیت: 6 ساعت و 29 دقیقه\nکاربران کل: 2\nکاربران آنلاین: 0";
+    $expected = "🌐 مدیریت شبکه\n\nسرورهای متصل: 0 از 0\nمیزبان‌ها: 0\nگروه‌ها: 1\nپروفایل‌ها: 1\nنمونه‌های فعال پنل: 1\nدرخواست‌های داخلی نیازمند بررسی: 0\n\nهنوز سروری تعریف نشده است.\n\n📊 آمار گزارش‌شده پنل\nهسته‌های CPU: 2\nRAM مصرف‌شده: 1.15 از 1.92 GiB (60٪)\nRAM آزاد: 0.77 GiB\nزمان فعالیت: 6 ساعت و 29 دقیقه\nکاربران کل: 2\nکاربران آنلاین: 0";
 
     $bot->hearText('/servers')->reply()->assertCalled('sendRichMessage');
     $bot->hearCallbackQueryData('menu:admin:servers')->reply()
@@ -381,7 +381,9 @@ it('renders a safe Rich inventory with the original server-management callbacks 
                 && str_contains($html, 'سرورهای متصل')
                 && str_contains($html, '📊 جزئیات منابع پنل')
                 && str_contains($actions, 'metrics:refresh')
-                && ! str_contains($actions, 'node1:list:1')
+                && str_contains($actions, 'node1:list:1')
+                && str_contains($actions, 'geoc:list:1')
+                && str_contains($actions, 'ipbank:list:0')
                 && ! str_contains($actions, 'nw1:begin')
                 && str_contains($actions, 'host1:list:1')
                 && str_contains($actions, 'cfg1:list:1')

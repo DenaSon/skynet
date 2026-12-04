@@ -66,7 +66,7 @@ final readonly class AdminConfigProfilesUi
             $keyboard->addRow(InlineKeyboardButton::make('➕ پروفایل جدید', callback_data: 'cfg2:begin'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'cfg1:list:'.$page));
-        $keyboard->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
         $this->render($bot,
             "🧩 پروفایل‌های اتصال\n\n"
@@ -175,7 +175,7 @@ final readonly class AdminConfigProfilesUi
     private function home(): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ وضعیت سرورها', callback_data: 'menu:admin:servers'));
+            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
     }
 
     private static function safe(string $label): string

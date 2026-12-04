@@ -55,7 +55,7 @@ final readonly class AdminNodeGeoCheckUi
             }
             $this->pages($keyboard, 'geoc:list:', $page, $pages);
             $keyboard->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی فهرست', callback_data: 'geoc:list:'.$page))
-                ->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control'));
+                ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
             $this->show($bot, '🌐 مسیرسنج | نودها', $rows,
                 'برای بررسی مسیر خروجی سرور، یک نود انتخاب کنید. هیچ آزمایشی خودکار شروع نمی‌شود.', $keyboard,
@@ -374,7 +374,7 @@ final readonly class AdminNodeGeoCheckUi
         $this->show($bot, '🌐 مسیرسنج', [['وضعیت', $text]], '',
             InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('◀️ فهرست نودها', callback_data: 'geoc:list:1'))
-                ->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control')));
+                ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers')));
     }
 
     /** @param list<array{0:string,1:string}> $rows */

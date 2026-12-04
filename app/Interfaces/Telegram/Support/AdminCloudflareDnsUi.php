@@ -39,7 +39,7 @@ final readonly class AdminCloudflareDnsUi
                 $buttons->addRow(InlineKeyboardButton::make('🌐 '.$zone['name'],
                     callback_data: 'cf2:zone:'.$index, style: ButtonStyle::PRIMARY));
             }
-            $buttons->addRow(InlineKeyboardButton::make('◀️ مدیریت سرورها', callback_data: 'menu:admin:servers'));
+            $buttons->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
             $this->show($bot, $zones === [] ? 'دامنه مجازی یافت نشد. اتصال و دسترسی دامنه‌ها را بررسی کنید.'
                 : "🌐 مدیریت DNS\n\nدامنه موردنظر را انتخاب کنید.", $buttons);
         } catch (Throwable) {
@@ -404,7 +404,7 @@ final readonly class AdminCloudflareDnsUi
 
     private function home(): InlineKeyboardMarkup
     {
-        return InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('◀️ مدیریت سرورها', callback_data: 'menu:admin:servers'));
+        return InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
     }
 
     private function expired(Nutgram $bot): void

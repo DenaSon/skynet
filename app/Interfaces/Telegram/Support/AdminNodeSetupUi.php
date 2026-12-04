@@ -1689,7 +1689,7 @@ final readonly class AdminNodeSetupUi
         Cache::forget('nw03:confirm:'.$id);
         Cache::forget('nw05:confirm:'.$id);
         $this->render($bot, 'راه‌اندازی لغو شد.', InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control')));
+            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers')));
     }
 
     /** Stage-bound shortcuts; neither action can bypass draft validation. */
