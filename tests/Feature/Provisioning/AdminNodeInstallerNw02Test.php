@@ -251,7 +251,7 @@ it('NW-02 reports an uncertain operation on malformed keygen and never retries S
     $manager->launch($identifier);
     expect(Cache::get('nw02:status:'.$identifier)['state'])->toBe('uncertain');
     Http::assertSentCount(1);
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.node_installation', \Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.node_installation', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
         'stage' => 'key_generation', 'reason_code' => 'unexpected_failure',
     ]));
     Log::shouldHaveReceived('error')->once();
