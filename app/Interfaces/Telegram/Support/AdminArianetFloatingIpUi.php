@@ -171,9 +171,9 @@ final readonly class AdminArianetFloatingIpUi
             && ManageSmartFloatingIpRotation::enabled()) {
             $keyboard->addRow(InlineKeyboardButton::make('ادامه عملیات متوقف‌شده', callback_data: 'f5:resume:'.$id));
         }
-        if (ManageSmartFloatingIpRotation::enabled() && $regionalClear && isset($state['retireAfter'])
+        if (ManageSmartFloatingIpRotation::enabled() && $regionalClear
             && now()->timestamp >= $state['retireAfter']
-            && ($status === 'switched' || ($status === 'retained' && ($state['reviewStage'] ?? null) === 'retire_ready' && ! isset($state['receipts']['retiring_guest'])))) {
+            && ($status === 'switched' || (($state['reviewStage'] ?? null) === 'retire_ready' && ! isset($state['receipts']['retiring_guest'])))) {
             $keyboard->addRow(InlineKeyboardButton::make('اتصال تست شد؛ آی‌پی قبلی حذف شود', callback_data: 'f5:accept:'.$id, style: ButtonStyle::SUCCESS));
         }
         if ($status === 'review') {
