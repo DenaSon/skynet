@@ -93,6 +93,33 @@ final readonly class ReadAdminArianetCloud
     {
         $this->access->handle($actorId);
         $this->pageNumber($page);
+        $items = $this->floatingCatalogRows();
+        $pages = max(1, (int) ceil(count($items) / self::PLAN_PAGE_SIZE));
+        if ($page > $pages) {
+            throw new InvalidArgumentException('Cloud catalog page out of range.');
+        }
+
+        return ['items' => array_slice(array_values($items), ($page - 1) * self::PLAN_PAGE_SIZE, self::PLAN_PAGE_SIZE),
+            'page' => $page, 'pages' => $pages];
+    }
+
+    /** @return array{datacenter:string,hourly:float|int,monthly:float|int} */
+    public function floatingPurchaseQuote(int $actorId, string $datacenter): array
+    {
+        $this->access->handle($actorId);
+        $dc = self::floatingDatacenter($datacenter);
+        $row = $this->floatingCatalogRows()[$dc] ?? null;
+        if ($row === null || $row['supported'] !== true || $row['ipv4'] === null
+            || $row['used'] === null || $row['limit'] === null || $row['used'] >= $row['limit']) {
+            throw new RuntimeException('Floating IPv4 price, support or quota cannot be verified.');
+        }
+
+        return ['datacenter' => $dc, 'hourly' => $row['ipv4']['hourly'], 'monthly' => $row['ipv4']['monthly']];
+    }
+
+    /** @return array<string,array{datacenter:string,name:string,supported:?bool,used:?int,limit:?int,ipv4:array{hourly:float|int,monthly:float|int}|null,ipv6:array{hourly:float|int,monthly:float|int}|null}> */
+    private function floatingCatalogRows(): array
+    {
         $datacenters = $this->listData($this->cloud->datacenters(), 'datacenters');
         if (count($datacenters) > 30) {
             throw new RuntimeException('Cloud datacenter catalog exceeds the bounded view.');
@@ -123,6 +150,9 @@ final readonly class ReadAdminArianetCloud
         foreach ($datacenters as $row) {
             $dc = self::floatingDatacenter(is_array($row) ? ($row['code'] ?? null) : $row);
             $features = is_array($row) ? ($row['features'] ?? null) : null;
+            if (isset($items[$dc])) {
+                throw new RuntimeException('Duplicate Cloud datacenter.');
+            }
             $items[$dc] = [
                 'datacenter' => $dc,
                 'name' => self::short(is_array($row) ? ($row['name'] ?? $dc) : $dc, 35),
@@ -133,13 +163,8 @@ final readonly class ReadAdminArianetCloud
                 'ipv6' => $prices[$dc]['ipv6'] ?? null,
             ];
         }
-        $pages = max(1, (int) ceil(count($items) / self::PLAN_PAGE_SIZE));
-        if ($page > $pages) {
-            throw new InvalidArgumentException('Cloud catalog page out of range.');
-        }
 
-        return ['items' => array_slice(array_values($items), ($page - 1) * self::PLAN_PAGE_SIZE, self::PLAN_PAGE_SIZE),
-            'page' => $page, 'pages' => $pages];
+        return $items;
     }
 
     /** @param array<string,mixed> $row

@@ -141,6 +141,47 @@ final class ArianetCloudWriteClient
         return ['action_id' => $action];
     }
 
+    /** @return array{floating_id:int,action_id:int} */
+    public function createFloatingIpv4(string $datacenter, string $name): array
+    {
+        if (preg_match('/\A[a-z][a-z0-9-]{0,31}\z/D', $datacenter) !== 1
+            || preg_match('/\Adenagate-fip-[a-f0-9]{24}\z/D', $name) !== 1) {
+            throw new InvalidArgumentException('Invalid Floating IP purchase parameters.');
+        }
+        $json = $this->post('/floating-ips', ['type' => 'ipv4', 'datacenter' => $datacenter, 'name' => $name], 201);
+        $data = $json['data'] ?? null;
+        $id = is_array($data) ? ($data['id'] ?? null) : null;
+        $action = $json['action_id'] ?? null;
+        if (! is_array($data) || ! is_int($id) || $id < 1 || ! is_int($action) || $action < 1
+            || ($data['datacenter'] ?? null) !== $datacenter
+            || ($data['type'] ?? null) !== 'ipv4'
+            || ($data['name'] ?? null) !== $name
+            || ! array_key_exists('server_id', $data) || $data['server_id'] !== null) {
+            throw new ArianetCloudWriteUncertain('Floating IP create receipt could not be verified.');
+        }
+
+        return ['floating_id' => $id, 'action_id' => $action];
+    }
+
+    /** @return array{action_id:int} */
+    public function floatingAction(int $id, string $operation, ?int $serverId = null): array
+    {
+        if ($id < 1 || ! in_array($operation, ['assign', 'unassign', 'delete'], true)
+            || ($operation === 'assign' ? ($serverId === null || $serverId < 1) : $serverId !== null)) {
+            throw new InvalidArgumentException('Invalid Floating IP operation.');
+        }
+        $path = '/floating-ips/'.$id;
+        $json = $operation === 'delete'
+            ? $this->post($path, null, 202, 'DELETE')
+            : $this->post($path.'/actions/'.$operation, $operation === 'assign' ? ['server_id' => $serverId] : null, 202);
+        $action = $json['action_id'] ?? null;
+        if (! is_int($action) || $action < 1) {
+            throw new ArianetCloudWriteUncertain('Floating IP action receipt could not be verified.');
+        }
+
+        return ['action_id' => $action];
+    }
+
     /** @return array{action_id:int} */
     public function powerAction(int $serverId, string $operation): array
     {
@@ -164,7 +205,11 @@ final class ArianetCloudWriteClient
     private function post(string $path, ?array $body, int $expectedStatus, string $method = 'POST'): array
     {
         // This is an infrastructure-level safety gate, not the future RBAC gate.
-        if ($path === '/servers') {
+        if ($path === '/floating-ips' || preg_match('~\A/floating-ips/[1-9][0-9]*(?:/actions/(?:assign|unassign))?\z~D', $path) === 1) {
+            if (config('services.arianet_cloud.floating_operations_enabled') !== true) {
+                throw new RuntimeException('Floating IP operations are disabled.');
+            }
+        } elseif ($path === '/servers') {
             // In Production, ONLY the independent purchase flag permits create.
             // This flag must not enable changeIpv4 or other provider writes.
             if ((app()->environment('production') && config('services.arianet_cloud.purchase_enabled') !== true)
@@ -223,7 +268,18 @@ final class ArianetCloudWriteClient
         }
 
         if (in_array($response->status(), [400, 401, 402, 403, 404, 409, 422, 423], true)) {
-            throw new ArianetCloudWriteRejected('Arianet Cloud write was rejected (HTTP '.$response->status().').');
+            $exception = new ArianetCloudWriteRejected('Arianet Cloud write was rejected (HTTP '.$response->status().').');
+            if (str_starts_with($path, '/floating-ips') && strlen($response->body()) <= self::MAX_RESPONSE_BYTES) {
+                $code = $response->json('code');
+                // Only known public error codes, never raw provider text.
+                if (in_array($code, ['plan_sold_out', 'quota_exceeded', 'datacenter_closed', 'datacenter_unavailable',
+                    'identity_needed', 'insufficient_balance', 'not_enough_balance', 'locked', 'server_locked',
+                    'already_attached', 'not_found', 'forbidden', 'invalid_input'], true)) {
+                    $exception->providerCode = $code;
+                }
+            }
+
+            throw $exception;
         }
 
         if ($response->status() !== $expectedStatus || strlen($response->body()) > self::MAX_RESPONSE_BYTES) {

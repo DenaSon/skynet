@@ -105,6 +105,28 @@ final class ArianetCloudReadClient
         return $this->read('/floating-ips/'.$this->positiveId($id));
     }
 
+    public function floatingIpMissing(int $id): bool
+    {
+        return $this->read('/floating-ips/'.$this->positiveId($id), allowNotFound: true) === [];
+    }
+
+    /** @return array<string,mixed> */
+    public function floatingIpActions(int $id): array
+    {
+        return $this->read('/floating-ips/'.$this->positiveId($id).'/actions');
+    }
+
+    /** @return array<string,mixed> */
+    public function runningFloatingActions(?int $id = null): array
+    {
+        $query = ['resource_type' => 'floating_ip', 'status' => 'running', 'limit' => 100];
+        if ($id !== null) {
+            $query['resource_id'] = $this->positiveId($id);
+        }
+
+        return $this->read('/actions', $query);
+    }
+
     /** @return array<string, mixed> */
     public function servers(int $page = 1, int $perPage = 25): array
     {

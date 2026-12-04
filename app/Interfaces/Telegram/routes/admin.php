@@ -10,6 +10,7 @@ use App\Interfaces\Telegram\Support\AdminAccountingUi;
 use App\Interfaces\Telegram\Support\AdminAnnouncementsUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudLinksUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudUi;
+use App\Interfaces\Telegram\Support\AdminArianetFloatingIpUi;
 use App\Interfaces\Telegram\Support\AdminArianetIpv4CoordinationUi;
 use App\Interfaces\Telegram\Support\AdminArianetIpv4DependenciesUi;
 use App\Interfaces\Telegram\Support\AdminArianetIpv4PreviewUi;
@@ -877,6 +878,39 @@ $bot->onCallbackQueryData('fip:view:{id}:{page}', function (Nutgram $bot, string
 });
 $bot->onCallbackQueryData('fip:catalog:{page}', function (Nutgram $bot, string $page): void {
     app(AdminArianetCloudUi::class)->floatingCatalog($bot, $page);
+});
+$bot->onCallbackQueryData('fip2:buy:{dc}', function (Nutgram $bot, string $dc): void {
+    app(AdminArianetFloatingIpUi::class)->purchase($bot, $dc);
+});
+$bot->onCallbackQueryData('fip2:targets:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
+    app(AdminArianetFloatingIpUi::class)->targets($bot, $id, $page);
+});
+$bot->onCallbackQueryData('fip2:assign:{id}:{server}', function (Nutgram $bot, string $id, string $server): void {
+    app(AdminArianetFloatingIpUi::class)->prepare($bot, $id, 'assign', $server);
+});
+$bot->onCallbackQueryData('fip2:prepare:{id}:{operation}', function (Nutgram $bot, string $id, string $operation): void {
+    app(AdminArianetFloatingIpUi::class)->prepare($bot, $id, $operation);
+});
+$bot->onCallbackQueryData('fip2:confirm:{id}:{token}', function (Nutgram $bot, string $id, string $token): void {
+    app(AdminArianetFloatingIpUi::class)->confirm($bot, $id, $token);
+});
+$bot->onCallbackQueryData('fip2:cancel:{id}:{token}', function (Nutgram $bot, string $id, string $token): void {
+    app(AdminArianetFloatingIpUi::class)->cancel($bot, $id, $token);
+});
+$bot->onCallbackQueryData('fip2:history:{before}', function (Nutgram $bot, string $before): void {
+    app(AdminArianetFloatingIpUi::class)->history($bot, $before);
+});
+$bot->onCallbackQueryData('fip2:status:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->status($bot, $id);
+});
+$bot->onCallbackQueryData('fip2:check:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->status($bot, $id, true);
+});
+$bot->onCallbackQueryData('fip2:review:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->review($bot, $id);
+});
+$bot->onCallbackQueryData('fip2:close:{id}', function (Nutgram $bot, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->review($bot, $id, true);
 });
 $bot->onCallbackQueryData('ari2:list:{page}', function (Nutgram $bot, string $page): void {
     app(AdminArianetCloudUi::class)->browse($bot, $page);

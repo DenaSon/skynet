@@ -6,6 +6,7 @@ namespace App\Interfaces\Telegram\Support;
 
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetCloudLinks;
+use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageAdminNodes;
 use App\Modules\Provisioning\Application\ReadAdminArianetCloud;
@@ -164,7 +165,12 @@ final readonly class AdminArianetCloudUi
             $plain .= "\n".TelegramUi::escape($address.' · '.$ip['datacenter'].' · '.$assignment);
         }
         $this->floatingNavigation($buttons, 'fip:list:', $page, $result['pages']);
-        $buttons->addRow(InlineKeyboardButton::make('💰 هزینه‌ها و سهمیه', callback_data: 'fip:catalog:1'));
+        if (ManageAdminArianetFloatingIps::enabled()) {
+            $buttons->addRow(InlineKeyboardButton::make('➕ خرید آی‌پی شناور', callback_data: 'fip:catalog:1'));
+        } else {
+            $buttons->addRow(InlineKeyboardButton::make('💰 هزینه‌ها و سهمیه', callback_data: 'fip:catalog:1'));
+        }
+        $buttons->addRow(InlineKeyboardButton::make('📋 سوابق عملیات آی‌پی', callback_data: 'fip2:history:0'));
         $buttons->addRow(InlineKeyboardButton::make('◀️ سرورهای ابری', callback_data: 'ari2:list:1'));
         $count = count($result['items']);
         $summary = ($result['total'] === null ? '' : 'کل: '.self::digits($result['total']).' · ')
@@ -208,6 +214,15 @@ final readonly class AdminArianetCloudUi
         if ($ip['serverId'] !== null) {
             $buttons->addRow(InlineKeyboardButton::make('🖥 مشاهده سرور مرتبط',
                 callback_data: 'ari2:view:'.$ip['serverId'].':1'));
+        }
+        if (ManageAdminArianetFloatingIps::enabled() && $ip['type'] === 'ipv4' && $ip['ip'] !== null) {
+            $buttons->addRow(InlineKeyboardButton::make($ip['serverId'] === null ? '🔗 تخصیص به سرور' : '🔁 انتقال به سرور دیگر',
+                callback_data: 'fip2:targets:'.$id.':1'));
+            if ($ip['serverId'] !== null) {
+                $buttons->addRow(InlineKeyboardButton::make('آزادسازی از سرور', callback_data: 'fip2:prepare:'.$id.':unassign'));
+            } elseif ($ip['protected'] === false) {
+                $buttons->addRow(InlineKeyboardButton::make('🗑 حذف آی‌پی', callback_data: 'fip2:prepare:'.$id.':delete'));
+            }
         }
         $buttons->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:'.$page));
         $fields = [
@@ -269,6 +284,14 @@ final readonly class AdminArianetCloudUi
                 ."\nIPv4: ".$ipv4."\nIPv6: ".$ipv6);
         }
         $buttons = InlineKeyboardMarkup::make();
+        if (ManageAdminArianetFloatingIps::enabled()) {
+            foreach ($result['items'] as $dc) {
+                if ($dc['supported'] === true && $dc['ipv4'] !== null && $dc['used'] !== null
+                    && $dc['limit'] !== null && $dc['used'] < $dc['limit']) {
+                    $buttons->addRow(InlineKeyboardButton::make('➕ خرید IPv4 · '.$dc['datacenter'], callback_data: 'fip2:buy:'.$dc['datacenter']));
+                }
+            }
+        }
         $this->floatingNavigation($buttons, 'fip:catalog:', $page, $result['pages']);
         $buttons->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:1'));
         $note = 'سهمیه مربوط به حساب در هر دیتاسنتر است؛ سقف تخصیص روی یک سرور از این داده قابل تعیین نیست. نرخ‌ها به‌ازای هر آی‌پی هستند.';

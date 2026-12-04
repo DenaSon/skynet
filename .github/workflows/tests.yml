@@ -437,6 +437,9 @@ jobs:
       - name: Verify IPv4 coordination checkpoints on disposable MySQL
         run: vendor/bin/pest tests/Feature/Provisioning/ArianetIpv4CoordinationAri03c2Test.php
 
+      - name: Verify Floating IP operation journal on disposable MySQL
+        run: vendor/bin/pest tests/Feature/Provisioning/ArianetFloatingIpOperationsTest.php
+
       - name: Verify provider-independent IP registry on disposable MySQL
         run: vendor/bin/pest tests/Feature/Provisioning/NetworkIpRegistryTest.php tests/Feature/Provisioning/ReadNetworkIpRegistryTest.php
 
