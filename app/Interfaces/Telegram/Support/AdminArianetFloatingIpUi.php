@@ -50,12 +50,14 @@ final readonly class AdminArianetFloatingIpUi
                 'اثر انگشت سرور' => $state['fingerprint'],
                 'دامنه‌های مشمول' => implode('، ', array_column($state['plan']['dnsRecords'], 'hostname')) ?: 'ندارد',
                 'هاست‌های مستقیم' => (string) count($state['plan']['directHosts']),
+                'آی‌پی قبلی' => isset($state['retirement']) ? 'حذف پس از تأیید سلامت اتصال و پایان اعتبار کش' : 'حفظ می‌شود',
             ];
             $keyboard = InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('⚡ تأیید خرید و تعویض', callback_data: 'f5:confirm:'.$preview['id'].':'.$preview['token'], style: ButtonStyle::SUCCESS))
                 ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'f5:cancel:'.$preview['id'].':'.$preview['token']));
             $this->render($bot, '⚡ تعویض هوشمند آی‌پی', $fields, $keyboard,
-                'اثر انگشت را با کنسول و روش افزودن /32 را با راهنمای سرور تطبیق دهید. یک آی‌پی خریداری می‌شود؛ اگر تکراری باشد عملیات متوقف می‌شود. آی‌پی اصلی، مسیر خروجی و آی‌پی قدیمی حذف یا تغییر نمی‌کنند. هر دو آی‌پی شناور تا حذف دستی هزینه دارند. اتصال کاربران را پس از پایان بررسی کنید.');
+                'اثر انگشت را با کنسول و روش افزودن /32 را با راهنمای سرور تطبیق دهید. یک آی‌پی خریداری می‌شود؛ آی‌پی تکراری تخصیص نمی‌یابد. آی‌پی اصلی و مسیر خروجی حفظ می‌شوند. '
+                .(isset($state['retirement']) ? 'فقط آی‌پی شناور قبلی پس از تست واقعی اتصال، پایان مهلت کش و بررسی وابستگی‌ها حذف می‌شود. وابستگی‌های خارج از پنل و هاست‌های مستقیم را نیز بررسی کنید.' : 'آی‌پی قبلی حذف نخواهد شد.'));
         } catch (Throwable $exception) {
             $this->rotationFailure($bot, $exception);
         }
@@ -94,6 +96,8 @@ final readonly class AdminArianetFloatingIpUi
                 $this->rotation->inspect($actor, $id);
             } elseif ($mode === 'close') {
                 $this->rotation->closeReview($actor, $id);
+            } elseif ($mode === 'accept') {
+                $this->rotation->acceptClient($actor, $id);
             }
             $this->showRotation($bot, $actor, $id);
         } catch (Throwable $exception) {
@@ -112,6 +116,14 @@ final readonly class AdminArianetFloatingIpUi
             'assigning' => 'در انتظار تخصیص', 'assigned' => 'تخصیص تأیید شد',
             'configuring' => 'آماده‌سازی شبکه سرور', 'ready' => 'آی‌پی جدید آماده است',
             'activating' => 'تغییر آدرس نود و دامنه‌ها', 'switched' => 'تعویض آدرس تأیید شد',
+            'retire_ready' => 'بررسی سلامت و آماده‌سازی پاک‌سازی',
+            'retiring_guest' => 'حذف تنظیم آی‌پی قبلی از لینوکس',
+            'guest_retired' => 'تنظیم قبلی حذف شد',
+            'retiring_assignment' => 'آزادسازی آی‌پی قبلی',
+            'assignment_retired' => 'آی‌پی قبلی آزاد شد',
+            'retiring_resource' => 'در انتظار نتیجه حذف آی‌پی قبلی',
+            'retained' => 'تعویض موفق؛ پاک‌سازی متوقف شد',
+            'completed' => 'تعویض و حذف آی‌پی قبلی تأیید شد',
             'duplicate' => 'آی‌پی تکراری؛ متوقف شد', 'review' => 'نیازمند بررسی',
             'reviewed' => 'بررسی بسته شد', 'cancelled' => 'لغو شد', 'expired' => 'منقضی شد',
         ];
@@ -134,18 +146,35 @@ final readonly class AdminArianetFloatingIpUi
         if (($state['bankRecorded'] ?? false) === true) {
             $fields['بانک آی‌پی'] = 'ثبت شد';
         }
+        $regionalClear = false;
+        if (isset($state['retireAfter']) && in_array($status, ['switched', 'retained'], true)) {
+            $regionalClear = ManageSmartFloatingIpRotation::regionalClear($state);
+            $fields['دسترسی منطقه‌ای آی‌پی جدید'] = $regionalClear ? 'تأیید شد' : 'در انتظار بررسی سالم';
+        }
+        if (isset($state['retireAfter']) && $status === 'switched') {
+            $fields['مهلت کش دامنه‌ها'] = now()->timestamp >= $state['retireAfter'] ? 'پایان یافته' : (string) ceil(($state['retireAfter'] - now()->timestamp) / 60).' دقیقه باقی‌مانده';
+        }
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🔄 مشاهده وضعیت', callback_data: 'f5:status:'.$id));
         $note = match ($status) {
             'duplicate' => 'آی‌پی خریداری‌شده تخصیص داده نشد. برای حذف یا بررسی آن از بخش آی‌پی‌های شناور اقدام کنید. خرید مجدد خودکار انجام نشده است.',
-            'switched' => 'تغییر آدرس و ثبت بانک تأیید شد؛ این نتیجه جایگزین تست اتصال واقعی کاربران نیست. آی‌پی قبلی حفظ شده و حذف نشده است.',
-            'review' => 'عملیات متوقف شده است. ابتدا نتیجه را بررسی کنید؛ هیچ درخواست نامشخصی خودکار تکرار نمی‌شود. آی‌پی قبلی حفظ شده است.',
-            'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. آی‌پی‌های خریداری‌شده و قبلی حفظ شده‌اند.',
+            'switched' => isset($state['retireAfter'])
+                ? 'تعویض تأیید شد. پس از پایان مهلت کش، با اشتراک به‌روزشده اتصال واقعی را تست کنید. اگر وابستگی دیگری به آی‌پی قبلی ندارید، نتیجه موفق را ثبت کنید تا پاک‌سازی ادامه یابد.'
+                : 'تعویض و ثبت بانک تأیید شد. آی‌پی قبلی برای حفظ امنیت حذف نمی‌شود.',
+            'completed' => 'حذف آی‌پی شناور قبلی از آریاسرویس تأیید شد. آی‌پی اصلی و تاریخچه بانک حفظ شده‌اند.',
+            'retained' => 'تعویض موفق است اما شرایط پاک‌سازی تأیید نشد. مرحله آخر را بررسی کنید؛ هزینه آی‌پی حذف‌نشده ممکن است ادامه داشته باشد.',
+            'review' => 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
+            'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. وضعیت منابع را در آخرین رسید بررسی کنید.',
             default => 'وضعیت از سوابق ثبت‌شده خوانده می‌شود. می‌توانید از این صفحه خارج شوید.',
         };
-        if (in_array($status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating'], true)
+        if (in_array($status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating', 'retire_ready', 'retiring_guest', 'guest_retired', 'retiring_assignment', 'assignment_retired', 'retiring_resource'], true)
             && ManageSmartFloatingIpRotation::enabled()) {
             $keyboard->addRow(InlineKeyboardButton::make('ادامه عملیات متوقف‌شده', callback_data: 'f5:resume:'.$id));
+        }
+        if (ManageSmartFloatingIpRotation::enabled() && $regionalClear
+            && now()->timestamp >= $state['retireAfter']
+            && ($status === 'switched' || (($state['reviewStage'] ?? null) === 'retire_ready' && ! isset($state['receipts']['retiring_guest'])))) {
+            $keyboard->addRow(InlineKeyboardButton::make('اتصال تست شد؛ آی‌پی قبلی حذف شود', callback_data: 'f5:accept:'.$id, style: ButtonStyle::SUCCESS));
         }
         if ($status === 'review') {
             $keyboard->addRow(InlineKeyboardButton::make('بررسی نتیجه بدون تغییر', callback_data: 'f5:inspect:'.$id));

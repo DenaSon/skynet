@@ -265,6 +265,33 @@ final readonly class ManageAdminArianetFloatingIps
         return $this->prepare($actor, 'activate', $resourceId, 'ip:'.$resourceId, bin2hex(random_bytes(12)), $snapshot);
     }
 
+    /**
+     * Only a previously configured, unprotected old Floating IPv4 may be
+     * included in the original retirement approval.
+     *
+     * @return array<string,mixed>
+     */
+    public function retirementSource(int $actor, int $id): array
+    {
+        $this->access->handle($actor);
+        $source = $this->guestSnapshot($id);
+        $receipt = $this->latestGuestReceipts([$id])[$id] ?? null;
+        if ($source['protected'] || $receipt === null || $receipt->operation !== 'configure') {
+            throw new RuntimeException('Old Floating IPv4 is protected or lacks an owned configuration.');
+        }
+        $saved = self::decode($receipt->snapshot);
+        foreach (['id', 'ip', 'datacenter', 'serverId', 'targetIp'] as $key) {
+            if (($saved[$key] ?? null) !== $source[$key]) {
+                throw new RuntimeException('Old Floating IPv4 configuration identity changed.');
+            }
+        }
+        if (($saved['guestResult']['state'] ?? null) !== 'managed' || ! is_string($saved['fingerprint'] ?? null)) {
+            throw new RuntimeException('Old Floating IPv4 configuration is unverified.');
+        }
+
+        return $source + ['fingerprint' => $saved['fingerprint']];
+    }
+
     private static function isGuest(string $operation): bool
     {
         return in_array($operation, ['configure', 'remove'], true);
@@ -662,6 +689,9 @@ final readonly class ManageAdminArianetFloatingIps
             try {
                 $this->assertGuestTarget($snapshot);
                 $rotationId = $snapshot['rotationId'] ?? null;
+                if ($rotationId !== null && $row->operation === 'remove' && $this->identity($snapshot['id'])['protected']) {
+                    throw new RuntimeException('Old Floating IPv4 is protected.');
+                }
                 SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id'], except: $rotationId);
                 ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $rotationId);
                 ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], $rotationId);
@@ -962,6 +992,9 @@ final readonly class ManageAdminArianetFloatingIps
             'assign' => 'assigning',
             'configure' => 'configuring',
             'activate' => 'activating',
+            'remove' => 'retiring_guest',
+            'unassign' => 'retiring_assignment',
+            'delete' => 'retiring_resource',
             default => '',
         };
         if ($parent === null || $parent->status !== $stage || (self::decode($parent->snapshot)['childId'] ?? null) !== $id) {

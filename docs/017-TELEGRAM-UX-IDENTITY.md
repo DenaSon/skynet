@@ -688,3 +688,7 @@ Root Control Panel replaces the visible Servers entry with «🌐 شبکه» and
 ## Smart IPv4 rotation (FIP-05B)
 
 Private trusted Super Admin: Network → Nodes → selected Node → «⚡ تعویض هوشمند آی‌پی». Show the live cost, selected domains, direct Host count, primary address, pinned SSH fingerprint and one explicit confirmation. Status uses the saved checkpoint (no estimated percentage), is reopenable from Node detail, and offers manual refresh, same-intent continuation or read-only review. Show duplicate evidence and purchased-resource link, retain the old address, and distinguish verified address changes from real client connectivity. Use supported Telegram success styling and RTL Rich-first with escaped HTML fallback; no internal phase names in customer-facing text.
+
+## Smart rotation retirement
+
+The preview names the old-IP retention or retirement policy. After a successful switch, the status screen displays the DNS-cache wait and the existing regional reachability result. With both ready, the private root operator can record a successful test of the updated subscription and confirm no external dependency remains. The same saved operation then performs the three cleanup stages. No reservation while waiting for the test. Show completed deletion only after provider verification; preserve the distinction between incomplete cleanup, unknown result and verified address change. No extra purchase or repeat write.
