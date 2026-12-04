@@ -471,6 +471,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:fip2:check:{id}';
     $expected['ADMIN'][] = 'callback:fip2:review:{id}';
     $expected['ADMIN'][] = 'callback:fip2:close:{id}';
+    $expected['ADMIN'][] = 'callback:fip3:guest:{id}:{operation}';
     // SUP-DIAG-01: root-only, owner-verified customer diagnostics never register in Sales.
     $expected['ADMIN'][] = 'callback:sd:{kind}:{id}:{orderId}:{userPage}:{mode}:{servicePage}:{days}';
     $expected['SALES'][] = 'photo:*';
@@ -504,8 +505,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(454)
-        ->and(count(array_unique($legacy)))->toBe(454);
+        ->and(count($legacy))->toBe(455)
+        ->and(count(array_unique($legacy)))->toBe(455);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

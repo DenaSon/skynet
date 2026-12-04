@@ -215,6 +215,10 @@ final readonly class AdminArianetCloudUi
             $buttons->addRow(InlineKeyboardButton::make('🖥 مشاهده سرور مرتبط',
                 callback_data: 'ari2:view:'.$ip['serverId'].':1'));
         }
+        if (ManageAdminArianetFloatingIps::guestEnabled() && $ip['type'] === 'ipv4' && $ip['ip'] !== null && $ip['serverId'] !== null) {
+            $buttons->addRow(InlineKeyboardButton::make('⚙️ تنظیم آی‌پی روی سرور', callback_data: 'fip3:guest:'.$id.':configure'));
+            $buttons->addRow(InlineKeyboardButton::make('حذف تنظیم از سرور', callback_data: 'fip3:guest:'.$id.':remove'));
+        }
         if (ManageAdminArianetFloatingIps::enabled() && $ip['type'] === 'ipv4' && $ip['ip'] !== null) {
             $buttons->addRow(InlineKeyboardButton::make($ip['serverId'] === null ? '🔗 تخصیص به سرور' : '🔁 انتقال به سرور دیگر',
                 callback_data: 'fip2:targets:'.$id.':1'));
