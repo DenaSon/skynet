@@ -6,6 +6,8 @@ use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Interfaces\Telegram\Support\AdminArianetPurchaseUi;
 use App\Interfaces\Telegram\Support\AdminNodeSetupUi;
 use App\Jobs\InstallRemnawaveNode;
+use App\Modules\Filtering\Application\ScanRegionalFiltering;
+use App\Modules\Filtering\Application\StandbyIpv4Observation;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
@@ -24,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -152,6 +155,7 @@ function nw05ReplacementApi(
     bool $failNodeWrite = false,
     bool $applyFailedNodeWrite = false,
     ?Closure $cloud = null,
+    ?Closure $regional = null,
 ): object {
     $node = [
         'uuid' => NW05_NODE,
@@ -272,7 +276,7 @@ function nw05ReplacementApi(
     }
     $shared = (object) ['node' => $node, 'nodes' => $nodes, 'hosts' => $hosts, 'records' => $records];
 
-    Http::fake(static function (Request $request) use ($shared, $failDnsWrite, $beforeMutation, $failNodeWrite, $applyFailedNodeWrite, $cloud) {
+    Http::fake(static function (Request $request) use ($shared, $failDnsWrite, $beforeMutation, $failNodeWrite, $applyFailedNodeWrite, $cloud, $regional) {
         $url = $request->url();
         $method = $request->method();
         if ($method !== 'GET' && $beforeMutation !== null) {
@@ -280,6 +284,9 @@ function nw05ReplacementApi(
         }
         if ($cloud !== null && str_starts_with($url, 'https://api.ariaservice.net/cloud/v1/')) {
             return $cloud($request);
+        }
+        if ($regional !== null && str_starts_with($url, 'https://check-host.net/')) {
+            return $regional($request);
         }
         $rw = 'https://rw.nw05.test/api/';
 
@@ -1717,7 +1724,7 @@ it('FIP-04A switches between two configured same-server addresses using the exis
             ->and(fn () => $ops->confirm($actor, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
     }
     $next = $ops->activationCandidates($actor, NW05_NODE);
-    expect(array_column($next['items'], 'id'))->toBe([81])
+    expect(array_column($next['items'], 'id'))->toBe([0, 81])
         ->and($next['sourceId'])->toBe(82)
         ->and($registry->nodeHistory(NW05_NEW_IP)['releasedAt'])->not->toBeNull()
         ->and($registry->nodeHistory('9.9.9.9')['releasedAt'])->toBeNull();
@@ -1798,4 +1805,129 @@ it('FIP-04A exposes the private Node choice and confirmation routes with no muta
     $bot->setCommonChat(Chat::make(-1001234, ChatType::GROUP));
     $bot->hearCallbackQueryData('f4:pick:'.NW05_NODE.':82')->reply();
     expect(DB::table('arianet_cloud_floating_operations')->where('operation', 'activate')->count())->toBe(1);
+});
+
+it('FIP-04B returns to the verified primary without contacting the failing floating endpoint or inventing IP allocations', function (): void {
+    $ready = fip04aReady();
+    $remote = nw05ReplacementApi(directIpNode: true, cloud: fip04aCloud(...));
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('run')->once()->with(NW05_OLD_IP, NW05_NEW_IP, 81, NW05_OLD_IP.' ssh-ed25519 fixture', 'SHA256:fixture', 'inspect')
+        ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    $guest->shouldReceive('assertTcpReady')->once()->with(NW05_NEW_IP, Mockery::type('array'));
+    $guest->shouldReceive('host')->once()->with(NW05_OLD_IP)->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
+    $guest->shouldReceive('assertTcpReady')->once()->with(NW05_OLD_IP, Mockery::type('array'));
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $actor = $ready['actor']->id;
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NW05_NODE, NW05_OLD_IP);
+    $intent = $ops->prepareActivation($actor, NW05_NODE, 81);
+    $ops->confirm($actor, $intent['id'], $intent['token']);
+    expect($ops->status($actor, $intent['id'])['status'])->toBe('completed')
+        ->and($registry->nodeHistory('9.9.9.9'))->toBeNull();
+    $back = $ops->prepareActivation($actor, NW05_NODE, 0);
+    expect($back['snapshot']['destinationPrimary'])->toBeTrue()
+        ->and($back['snapshot']['ip'])->toBe(NW05_OLD_IP)
+        ->and($back['snapshot']['cutover']['oldIp'])->toBe(NW05_NEW_IP)
+        ->and(nw05MutationCount())->toBe(3);
+    $ops->confirm($actor, $back['id'], $back['token']);
+    expect($ops->status($actor, $back['id'])['status'])->toBe('completed')
+        ->and($remote->node['address'])->toBe(NW05_OLD_IP)
+        ->and($remote->hosts[0]['address'])->toBe(NW05_OLD_IP)
+        ->and($remote->records[NW05_RECORD_XHTTP]['content'])->toBe(NW05_OLD_IP)
+        ->and($registry->nodeHistory(NW05_OLD_IP)['count'])->toBe(2)
+        ->and($registry->nodeHistory(NW05_OLD_IP)['releasedAt'])->toBeNull()
+        ->and($registry->nodeHistory(NW05_NEW_IP)['releasedAt'])->not->toBeNull()
+        ->and($registry->nodeHistory('9.9.9.9'))->toBeNull()
+        ->and(array_column($ops->activationCandidates($actor, NW05_NODE)['items'], 'id'))->toBe([81, 82])
+        ->and(nw05MutationCount())->toBe(6);
+    Http::assertNotSent(static fn (Request $r): bool => str_contains($r->url(), 'api.ariaservice.net') && $r->method() !== 'GET');
+});
+
+it('FIP-04B rejects a changed primary host identity before any address write', function (): void {
+    $ready = fip04aReady();
+    $remote = nw05ReplacementApi(directIpNode: true, cloud: fip04aCloud(...));
+    $remote->node['address'] = NW05_NEW_IP;
+    $remote->nodes[0]['address'] = NW05_NEW_IP;
+    $remote->hosts[0]['address'] = NW05_NEW_IP;
+    $remote->records[NW05_RECORD_XHTTP]['content'] = NW05_NEW_IP;
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->once()->andReturn(['knownHost' => 'changed', 'fingerprint' => 'SHA256:changed']);
+    $guest->shouldNotReceive('run');
+    $guest->shouldNotReceive('assertTcpReady');
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $actor = $ready['actor']->id;
+    $back = $ops->prepareActivation($actor, NW05_NODE, 0);
+    expect(fn () => $ops->confirm($actor, $back['id'], $back['token']))->toThrow(NodeReplacementPreflightFailed::class)
+        ->and($ops->status($actor, $back['id'])['status'])->toBe('expired')
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('FIP-04B rotates spare regional probe capacity over exact ready addresses without affecting Node incidents or fabricating bank membership', function (): void {
+    fip04aReady();
+    config()->set('filtering.regional_monitor_enabled', true);
+    config()->set('filtering.regional_alerts_enabled', false);
+    Sleep::fake();
+    $selected = [];
+    $metadata = [];
+    for ($i = 1; $i <= 4; $i++) {
+        $metadata['ir'.$i.'.node.check-host.net'] = [
+            'asn' => 'AS'.(1000 + $i), 'location' => ['ir', 'Iran', $i <= 2 ? 'Tehran' : 'Shiraz'],
+        ];
+    }
+    $remote = nw05ReplacementApi(directIpNode: true, cloud: fip04aCloud(...), regional: static function (Request $request) use (&$selected, $metadata) {
+        $url = $request->url();
+        if (str_ends_with($url, '/nodes/hosts')) {
+            return Http::response(['nodes' => $metadata]);
+        }
+        if (str_contains($url, '/check-tcp?')) {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            $target = (string) $query['host'];
+            $selected[] = $target;
+            $id = str_replace(['.', ':'], '-', $target);
+
+            return Http::response(['ok' => 1, 'request_id' => $id, 'nodes' => $metadata]);
+        }
+        if (str_contains($url, '/check-result/')) {
+            $id = basename($url);
+            $ip = implode('.', array_slice(explode('-', $id), 0, 4));
+            $result = [];
+            foreach (array_keys($metadata) as $name) {
+                $result[$name] = $ip === NW05_NEW_IP ? [['error' => 'Timeout']] : [['time' => 0.02, 'address' => $ip]];
+            }
+
+            return Http::response($result);
+        }
+
+        throw new RuntimeException('Unexpected regional fixture request.');
+    });
+    // The verified direct Host, not a proxied domain or management port,
+    // determines the service port for both active and alternative addresses.
+    $remote->hosts[1]['isDisabled'] = true;
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary('node_management', NW05_NODE, '9.9.9.9');
+    $registry->capturePrimary('node_management', NW05_NODE, NW05_OLD_IP);
+    $scan = app(ScanRegionalFiltering::class);
+    expect($scan->scan())->toBe(1)
+        ->and($selected)->toBe([NW05_OLD_IP.':443', NW05_NEW_IP.':443'])
+        ->and(StandbyIpv4Observation::latest(90, NW05_NODE, NW05_NEW_IP)['round'])->toBe('likely')
+        ->and(StandbyIpv4Observation::latest(91, NW05_NODE, NW05_NEW_IP))->toBeNull()
+        ->and($registry->nodeHistory(NW05_NEW_IP))->toBeNull()
+        ->and(DB::table('filtering_checks')->count())->toBe(1)
+        ->and(DB::table('filtering_incidents')->count())->toBe(0);
+    $this->travel(10)->minutes();
+    expect($scan->scan())->toBe(1)
+        ->and($selected)->toBe([NW05_OLD_IP.':443', NW05_NEW_IP.':443', NW05_OLD_IP.':443', '9.9.9.9:443'])
+        ->and(StandbyIpv4Observation::latest(90, NW05_NODE, '9.9.9.9')['round'])->toBe('clear')
+        ->and($registry->nodeHistory('9.9.9.9')['health'])->toBe(NetworkIpRegistry::HEALTH_CLEAR)
+        ->and($registry->nodeHistory('9.9.9.9')['releasedAt'])->not->toBeNull()
+        ->and(DB::table('filtering_checks')->count())->toBe(2)
+        ->and(DB::table('filtering_incidents')->count())->toBe(0);
+    $this->travel(10)->minutes();
+    expect($scan->scan(NW05_NODE))->toBe(1)
+        ->and(count($selected))->toBe(5)
+        ->and(nw05MutationCount())->toBe(0);
+    $this->travel(61)->minutes();
+    expect(StandbyIpv4Observation::latest(90, NW05_NODE, NW05_NEW_IP))->toBeNull();
 });

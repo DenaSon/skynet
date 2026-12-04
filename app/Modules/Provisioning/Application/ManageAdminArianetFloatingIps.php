@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Support\CriticalOperationLog;
+use App\Support\Health\NodeTcpProbe;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -65,17 +66,29 @@ final readonly class ManageAdminArianetFloatingIps
             throw new RuntimeException('Floating IPv4 activation is disabled.');
         }
         $node = $this->replacement->currentIpv4($actor, $uuid);
-        $inventory = $this->inventory->floatingSwitchInventory($actor);
+
+        return $this->matchReadyAddresses($node['uuid'], $node['ip'], $this->inventory->floatingSwitchInventory($actor));
+    }
+
+    /**
+     * Internal inventory matcher shared by the root-only selection and scheduled
+     * probes. No remote writes or inferred Node allocations.
+     *
+     * @param  array{servers:list<array<string,mixed>>,floating:list<array<string,mixed>>}  $inventory
+     * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
+     */
+    private function matchReadyAddresses(string $uuid, string $currentIp, array $inventory): array
+    {
         $servers = [];
         $sources = [];
         foreach ($inventory['servers'] as $server) {
-            if ($server['ipv4'] === $node['ip']) {
+            if ($server['ipv4'] === $currentIp) {
                 $sources[] = ['serverId' => $server['id'], 'sourceId' => null];
             }
             $servers[$server['id']] = $server;
         }
         foreach ($inventory['floating'] as $ip) {
-            if ($ip['type'] === 'ipv4' && $ip['ip'] === $node['ip'] && $ip['serverId'] !== null) {
+            if ($ip['type'] === 'ipv4' && $ip['ip'] === $currentIp && $ip['serverId'] !== null) {
                 $sources[] = ['serverId' => $ip['serverId'], 'sourceId' => $ip['id']];
             }
         }
@@ -87,13 +100,29 @@ final readonly class ManageAdminArianetFloatingIps
         if ($server === null || $server['status'] !== 'running' || ! self::publicIpv4($server['ipv4'])) {
             throw new RuntimeException('Matched Cloud server is unavailable.');
         }
-        $this->links->assertCompatible($actor, $server['id'], $node['uuid']);
+        if (! $this->links->inventoryCompatible($server['id'], $uuid)) {
+            throw new RuntimeException('Cloud Node link contradicts the selected address.');
+        }
         $candidates = array_values(array_filter($inventory['floating'], static fn (array $ip): bool => $ip['type'] === 'ipv4' && $ip['serverId'] === $server['id'] && $ip['datacenter'] === $server['datacenter']
-            && $ip['ip'] !== $node['ip'] && $ip['ip'] !== $server['ipv4'] && self::publicIpv4($ip['ip'])));
+            && $ip['ip'] !== $currentIp && $ip['ip'] !== $server['ipv4'] && self::publicIpv4($ip['ip'])));
         // A successful configure receipt is required. Fresh OS/SSH verification
         // still happens at confirmation, so the list is not a health guarantee.
-        $latest = $this->latestGuestReceipts(array_column($candidates, 'id'));
+        $ids = array_column($candidates, 'id');
+        if ($source['sourceId'] !== null) {
+            $ids[] = $source['sourceId'];
+        }
+        $latest = $this->latestGuestReceipts($ids);
         $items = [];
+        if ($source['sourceId'] !== null) {
+            $receipt = $latest[$source['sourceId']] ?? null;
+            if ($receipt !== null && $receipt->operation === 'configure') {
+                $saved = self::decode($receipt->snapshot);
+                if (($saved['serverId'] ?? null) === $server['id'] && ($saved['targetIp'] ?? null) === $server['ipv4']
+                    && ($saved['ip'] ?? null) === $currentIp && ($saved['guestResult']['state'] ?? null) === 'managed') {
+                    $items[] = ['id' => 0, 'ip' => $server['ipv4'], 'serverId' => $server['id'], 'datacenter' => $server['datacenter']];
+                }
+            }
+        }
         foreach ($candidates as $ip) {
             $receipt = $latest[$ip['id']] ?? null;
             if ($receipt !== null && $receipt->operation === 'configure') {
@@ -105,8 +134,61 @@ final readonly class ManageAdminArianetFloatingIps
             }
         }
 
-        return ['uuid' => $node['uuid'], 'currentIp' => $node['ip'], 'serverId' => $server['id'],
+        return ['uuid' => $uuid, 'currentIp' => $currentIp, 'serverId' => $server['id'],
             'primaryIp' => $server['ipv4'], 'sourceId' => $source['sourceId'], 'items' => $items];
+    }
+
+    /**
+     * Scheduled read-only discovery. Only the regional monitor's verified
+     * current service endpoints can seed candidate discovery. An inactive
+     * address is never recorded as a Node allocation by this method.
+     *
+     * @param  array<string,array{ip:string,port:int}>  $active
+     * @return list<array{uuid:string,serverId:int,ip:string,port:int}>
+     */
+    public function standbyProbeTargets(array $active): array
+    {
+        if (! self::guestEnabled() || $active === []
+            || ! DB::table(self::TABLE)->where('operation', 'configure')->where('status', 'completed')->exists()) {
+            return [];
+        }
+        $inventory = $this->inventory->floatingSwitchInventoryForMonitoring();
+        $activeIps = array_fill_keys(array_column($active, 'ip'), true);
+        $matches = [];
+        $serverCounts = [];
+        foreach ($active as $uuid => $endpoint) {
+            try {
+                $match = $this->matchReadyAddresses($uuid, $endpoint['ip'], $inventory);
+            } catch (RuntimeException) {
+                continue;
+            }
+            $server = $match['serverId'];
+            $serverCounts[$server] = ($serverCounts[$server] ?? 0) + 1;
+            $matches[] = ['match' => $match, 'port' => $endpoint['port']];
+        }
+        $targets = [];
+        $ambiguous = [];
+        foreach ($matches as $entry) {
+            $match = $entry['match'];
+            if ($serverCounts[$match['serverId']] !== 1) {
+                continue;
+            }
+            foreach ($match['items'] as $candidate) {
+                $address = $candidate['ip'];
+                if (isset($activeIps[$address]) || ! NodeTcpProbe::approvedPublicIpv4($address)) {
+                    continue;
+                }
+                if (isset($targets[$address])) {
+                    $ambiguous[$address] = true;
+                }
+                $targets[$address] = [
+                    'uuid' => $match['uuid'], 'serverId' => $match['serverId'],
+                    'ip' => $address, 'port' => $entry['port'],
+                ];
+            }
+        }
+
+        return array_values(array_diff_key($targets, $ambiguous));
     }
 
     /** @param list<int> $ids
@@ -137,12 +219,17 @@ final readonly class ManageAdminArianetFloatingIps
         if (! is_array($selected)) {
             throw new RuntimeException('Selected Floating IPv4 is not ready on the same server.');
         }
-        $target = $this->guestSnapshot($id);
+        $primary = $id === 0;
+        $resourceId = $primary ? $candidates['sourceId'] : $id;
+        if ($resourceId === null) {
+            throw new RuntimeException('Primary return requires an assigned Floating IPv4 source.');
+        }
+        $target = $this->guestSnapshot($resourceId);
         if ($target['serverId'] !== $candidates['serverId'] || $target['targetIp'] !== $candidates['primaryIp']
-            || $target['ip'] !== $selected['ip']) {
+            || $target['ip'] !== ($primary ? $candidates['currentIp'] : $selected['ip'])) {
             throw new RuntimeException('Floating IPv4 assignment changed.');
         }
-        $receipt = $this->latestGuestReceipts([$id])[$id] ?? null;
+        $receipt = $this->latestGuestReceipts([$resourceId])[$resourceId] ?? null;
         if ($receipt === null || $receipt->operation !== 'configure') {
             throw new RuntimeException('Floating IPv4 lacks a verified guest configuration.');
         }
@@ -156,7 +243,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($saved['guestResult']['state'] ?? null) !== 'managed') {
             throw new RuntimeException('Floating IPv4 SSH identity or guest configuration is unverified.');
         }
-        $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $target['ip']);
+        $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $selected['ip']);
         if ($plan['oldIp'] !== $candidates['currentIp'] || $plan['node']['disabled'] === true) {
             throw new RuntimeException('Node changed during Floating IPv4 preview.');
         }
@@ -164,10 +251,13 @@ final readonly class ManageAdminArianetFloatingIps
             throw new RuntimeException('Cloudflare writes are disabled.');
         }
         unset($plan['hostInventory']);
-        $snapshot = $target + ['sourceId' => $candidates['sourceId'], 'knownHost' => $saved['knownHost'],
+        if ($primary) {
+            $target['ip'] = $target['targetIp'];
+        }
+        $snapshot = $target + ['destinationPrimary' => $primary, 'sourceId' => $candidates['sourceId'], 'knownHost' => $saved['knownHost'],
             'fingerprint' => $saved['fingerprint'], 'cutoverId' => bin2hex(random_bytes(16)), 'cutover' => $plan];
 
-        return $this->prepare($actor, 'activate', $id, 'ip:'.$id, bin2hex(random_bytes(12)), $snapshot);
+        return $this->prepare($actor, 'activate', $resourceId, 'ip:'.$resourceId, bin2hex(random_bytes(12)), $snapshot);
     }
 
     private static function isGuest(string $operation): bool
@@ -377,7 +467,8 @@ final readonly class ManageAdminArianetFloatingIps
         if (! self::activationEnabled()) {
             throw new RuntimeException('Floating IPv4 activation is disabled.');
         }
-        $this->assertGuestTarget($snapshot);
+        $this->assertActivationTarget($snapshot);
+        $primary = ($snapshot['destinationPrimary'] ?? false) === true;
         $old = $snapshot['cutover']['oldIp'];
         if ($snapshot['sourceId'] === null) {
             if ($old !== $snapshot['targetIp']) {
@@ -390,7 +481,7 @@ final readonly class ManageAdminArianetFloatingIps
                 || $source['datacenter'] !== $snapshot['datacenter']) {
                 throw new RuntimeException('Old Floating IPv4 assignment changed.');
             }
-            if (DB::table(self::TABLE)->where('floating_id', $source['id'])->whereNotNull('active_key')
+            if (! $primary && DB::table(self::TABLE)->where('floating_id', $source['id'])->whereNotNull('active_key')
                 ->where(function ($query): void {
                     $query->where('status', '!=', 'prepared')->orWhere('expires_at', '>', now());
                 })->exists()) {
@@ -407,10 +498,20 @@ final readonly class ManageAdminArianetFloatingIps
         if ($plan['node']['disabled'] === true || $plan['oldIp'] !== $old) {
             throw new RuntimeException('Node endpoint changed or is disabled.');
         }
-        $guest = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
-            $snapshot['knownHost'], $snapshot['fingerprint'], 'inspect');
-        if ($guest['state'] !== 'managed' || $guest['reachability'] !== 'verified') {
-            throw new RuntimeException('Floating IPv4 guest address or SSH identity is unverified.');
+        if ($primary) {
+            // The currently selected floating address may be unreachable. Return
+            // to the original primary using the previously approved SSH identity,
+            // without needing the old floating endpoint to respond.
+            $observed = $this->guest->host($snapshot['targetIp']);
+            if (! hash_equals($snapshot['fingerprint'], $observed['fingerprint'])) {
+                throw new RuntimeException('Primary IPv4 SSH identity changed.');
+            }
+        } else {
+            $guest = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
+                $snapshot['knownHost'], $snapshot['fingerprint'], 'inspect');
+            if ($guest['state'] !== 'managed' || $guest['reachability'] !== 'verified') {
+                throw new RuntimeException('Floating IPv4 guest address or SSH identity is unverified.');
+            }
         }
         $ports = [$plan['node']['port']];
         foreach ($plan['hosts'] as $host) {
@@ -455,10 +556,26 @@ final readonly class ManageAdminArianetFloatingIps
             }
             // Recovery is GET-only; verify the destination is still assigned,
             // then inspect the exact approved records, without repeating writes.
-            $this->assertGuestTarget($snapshot);
+            $this->assertActivationTarget($snapshot);
             $result = $this->replacement->reconcileReadyAddress($actor, $snapshot['cutoverId'], $snapshot['cutover']);
             $this->recordActivation($id, $row->status, $snapshot, $result);
         });
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assertActivationTarget(array $snapshot): void
+    {
+        if (($snapshot['destinationPrimary'] ?? false) !== true) {
+            $this->assertGuestTarget($snapshot);
+
+            return;
+        }
+        // The journal reserves the source floating resource when returning to
+        // the primary. Reuse its exact Cloud assignment proof, not a new journal.
+        if ($snapshot['sourceId'] !== $snapshot['id'] || $snapshot['ip'] !== $snapshot['targetIp']) {
+            throw new RuntimeException('Invalid primary IPv4 return intent.');
+        }
+        $this->assertGuestTarget([...$snapshot, 'ip' => $snapshot['cutover']['oldIp']]);
     }
 
     private function confirmGuest(int $actor, int $id, object $row): void
