@@ -38,12 +38,12 @@ final class SmartFloatingIpRotationGuard
                 ? DB::table('arianet_cloud_floating_operations')->where('id', $receiptId)->where('operation', 'create')->value('floating_id')
                 : null;
             $addresses = [$state['primaryIp'] ?? null, $state['currentIp'] ?? null, $state['newIp'] ?? null,
-                $plan['node']['address'] ?? null, ...array_column($plan['hosts'] ?? [], 'address'),
+                $plan['node']['address'] ?? null, ...array_column($plan['nodes'] ?? [], 'address'), ...array_column($plan['hosts'] ?? [], 'address'),
                 ...array_column($plan['dnsRecords'] ?? [], 'hostname')];
             if (($serverId !== null && ($state['serverId'] ?? null) === $serverId)
                 || ($floatingId !== null && in_array($floatingId, [$state['sourceId'] ?? null, $state['newFloatingId'] ?? null, $purchased === null ? null : (int) $purchased], true))
                 || ($address !== null && in_array(strtolower($address), array_map('strtolower', array_filter($addresses, 'is_string')), true))
-                || ($nodeUuid !== null && ($state['uuid'] ?? null) === strtolower($nodeUuid))
+                || ($nodeUuid !== null && in_array(strtolower($nodeUuid), [$state['uuid'] ?? null, ...array_column($plan['nodes'] ?? [], 'uuid'), ...array_column($plan['ingressNodes'] ?? [], 'uuid')], true))
                 || ($hostUuid !== null && in_array(strtolower($hostUuid), array_column($plan['hosts'] ?? [], 'uuid'), true))) {
                 throw new RuntimeException('A smart Floating IPv4 rotation requires attention.');
             }

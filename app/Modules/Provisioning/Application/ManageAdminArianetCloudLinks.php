@@ -56,6 +56,25 @@ final readonly class ManageAdminArianetCloudLinks
     }
 
     /**
+     * A shared live endpoint may have one historical explicit link. Only the
+     * verified group may contain that link; no link is created or reassigned.
+     *
+     * @param  list<string>  $uuids
+     */
+    public function assertSharedCompatible(int $actorId, int $serverId, array $uuids): void
+    {
+        $this->access->handle($actorId);
+        self::serverId($serverId);
+        foreach ($uuids as $uuid) {
+            self::nodeUuid($uuid);
+        }
+        if ($uuids === [] || DB::table(self::TABLE)->where('cloud_server_id', $serverId)->whereNotIn('node_uuid', $uuids)->exists()
+            || DB::table(self::TABLE)->whereIn('node_uuid', $uuids)->where('cloud_server_id', '!=', $serverId)->exists()) {
+            throw new RuntimeException('Cloud Node link contradicts the shared endpoint.');
+        }
+    }
+
+    /**
      * Present a one-time candidate selection, with direct-IP suggestions first.
      * Hostnames are explicitly *not* assumed to resolve to the Cloud IPv4.
      *

@@ -57,9 +57,10 @@ final readonly class ManageAdminArianetFloatingIps
      * Match the current Node endpoint to an exact Cloud primary or assigned
      * floating address. Names alone and conflicting local links are insufficient.
      *
+     * @param  list<string>  $sharedNodes
      * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
      */
-    public function activationCandidates(int $actor, string $uuid): array
+    public function activationCandidates(int $actor, string $uuid, array $sharedNodes = []): array
     {
         $this->access->handle($actor);
         if (! self::activationEnabled()) {
@@ -67,7 +68,12 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $node = $this->replacement->currentIpv4($actor, $uuid);
 
-        return $this->matchReadyAddresses($node['uuid'], $node['ip'], $this->inventory->floatingSwitchInventory($actor));
+        $result = $this->matchReadyAddresses($node['uuid'], $node['ip'], $this->inventory->floatingSwitchInventory($actor), shared: $sharedNodes !== []);
+        if ($sharedNodes !== []) {
+            $this->links->assertSharedCompatible($actor, $result['serverId'], $sharedNodes);
+        }
+
+        return $result;
     }
 
     /**
@@ -77,7 +83,7 @@ final readonly class ManageAdminArianetFloatingIps
      * @param  array{servers:list<array<string,mixed>>,floating:list<array<string,mixed>>}  $inventory
      * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
      */
-    private function matchReadyAddresses(string $uuid, string $currentIp, array $inventory): array
+    private function matchReadyAddresses(string $uuid, string $currentIp, array $inventory, bool $shared = false): array
     {
         $servers = [];
         $sources = [];
@@ -100,7 +106,7 @@ final readonly class ManageAdminArianetFloatingIps
         if ($server === null || $server['status'] !== 'running' || ! self::publicIpv4($server['ipv4'])) {
             throw new RuntimeException('Matched Cloud server is unavailable.');
         }
-        if (! $this->links->inventoryCompatible($server['id'], $uuid)) {
+        if (! $shared && ! $this->links->inventoryCompatible($server['id'], $uuid)) {
             throw new RuntimeException('Cloud Node link contradicts the selected address.');
         }
         $candidates = array_values(array_filter($inventory['floating'], static fn (array $ip): bool => $ip['type'] === 'ipv4' && $ip['serverId'] === $server['id'] && $ip['datacenter'] === $server['datacenter']
@@ -214,7 +220,12 @@ final readonly class ManageAdminArianetFloatingIps
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
     public function prepareActivation(int $actor, string $uuid, int $id, ?int $rotationId = null): array
     {
-        $candidates = $this->activationCandidates($actor, $uuid);
+        $sharedNodes = [];
+        if ($rotationId !== null) {
+            $source = $this->replacement->previewSource($actor, $uuid, shared: true);
+            $sharedNodes = array_column($source['nodes'] ?? [], 'uuid');
+        }
+        $candidates = $this->activationCandidates($actor, $uuid, $sharedNodes);
         $selected = collect($candidates['items'])->firstWhere('id', $id);
         if (! is_array($selected)) {
             throw new RuntimeException('Selected Floating IPv4 is not ready on the same server.');
@@ -243,7 +254,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($saved['guestResult']['state'] ?? null) !== 'managed') {
             throw new RuntimeException('Floating IPv4 SSH identity or guest configuration is unverified.');
         }
-        $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $selected['ip']);
+        $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $selected['ip'], shared: $rotationId !== null);
         if ($plan['oldIp'] !== $candidates['currentIp'] || $plan['node']['disabled'] === true) {
             throw new RuntimeException('Node changed during Floating IPv4 preview.');
         }
@@ -578,13 +589,18 @@ final readonly class ManageAdminArianetFloatingIps
                 throw new RuntimeException('Old Floating IPv4 has a pending operation.');
             }
         }
-        $this->links->assertCompatible($actor, $snapshot['serverId'], $snapshot['cutover']['node']['uuid']);
+        $sharedNodes = array_column($snapshot['cutover']['nodes'] ?? [], 'uuid');
+        if (isset($snapshot['rotationId']) && $sharedNodes !== []) {
+            $this->links->assertSharedCompatible($actor, $snapshot['serverId'], $sharedNodes);
+        } else {
+            $this->links->assertCompatible($actor, $snapshot['serverId'], $snapshot['cutover']['node']['uuid']);
+        }
         ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $snapshot['rotationId'] ?? null);
         foreach (array_unique([$snapshot['targetIp'], $old, $snapshot['ip']]) as $ip) {
             ManageAdminArianetOperations::assertNoHostOperation($ip, $snapshot['rotationId'] ?? null);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
-        $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip']);
+        $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip'], shared: isset($snapshot['rotationId']));
         if ($plan['node']['disabled'] === true || $plan['oldIp'] !== $old) {
             throw new RuntimeException('Node endpoint changed or is disabled.');
         }
