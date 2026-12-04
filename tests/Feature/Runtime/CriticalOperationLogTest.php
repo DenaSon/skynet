@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Provisioning\Application\LogSanitizer;
 use App\Support\CriticalOperationLog;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Log;
@@ -76,9 +77,9 @@ it('preserves the infrastructure checkpoint, original safe cause and source loca
             ->and($context['exception_location'])->toMatch('~^tests/Feature/Runtime/CriticalOperationLogTest\.php:\d+$~')
             ->and($context['child_id'])->toBe(11)
             ->and(json_encode($context, JSON_THROW_ON_ERROR))->not->toContain('private-provider-secret');
-        $rows = \App\Modules\Provisioning\Application\LogSanitizer::operationRows($context);
+        $rows = LogSanitizer::operationRows($context);
         expect(implode("\n", $rows))->toContain('Approved smart rotation targets or SSH identity changed.', 'queued', 'RuntimeException', 'CriticalOperationLogTest.php');
-        $group = \App\Modules\Provisioning\Application\LogSanitizer::operationRows($context, includeDiagnostics: false);
+        $group = LogSanitizer::operationRows($context, includeDiagnostics: false);
         expect(implode("\n", $group))->not->toContain('Approved smart rotation', 'RuntimeException', 'CriticalOperationLogTest.php');
 
         return true;
@@ -96,7 +97,7 @@ it('never exports arbitrary infrastructure exception text or forged diagnostic f
 
         return true;
     });
-    $rows = \App\Modules\Provisioning\Application\LogSanitizer::operationRows([
+    $rows = LogSanitizer::operationRows([
         'diagnostic' => 'hidden-secret',
         'checkpoint' => 'hidden-secret',
         'exception_type' => 'Bearer hidden-secret',
@@ -104,4 +105,3 @@ it('never exports arbitrary infrastructure exception text or forged diagnostic f
     ]);
     expect($rows)->toBe([]);
 });
-
