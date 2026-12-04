@@ -13,12 +13,23 @@ use Throwable;
  */
 final class NodeSshPreflight
 {
-    private const NODE_KEY = '/run/secrets/denagate-node-ssh';
+    private const WEB_KEY = '/run/secrets/denagate-node-ssh';
 
-    /** Only the prepared, root-owned PHP-FPM runtime credential is eligible. */
+    private const WORKER_KEY = '/run/denagate-node-worker/identity';
+
+    /** Both isolated runtime copies hold the same bootstrap-verified identity. */
     public function keyAvailable(): bool
     {
-        $path = self::NODE_KEY;
+        return $this->keyReadable($this->keyPath());
+    }
+
+    private function keyPath(): string
+    {
+        return $this->keyReadable(self::WEB_KEY) ? self::WEB_KEY : self::WORKER_KEY;
+    }
+
+    private function keyReadable(string $path): bool
+    {
         $mode = @fileperms($path);
 
         return is_file($path) && ! is_link($path) && is_readable($path)
@@ -169,12 +180,13 @@ SH,
         int $timeout,
     ): string {
         $this->validateTarget($ip, $port);
+        $keyPath = $this->keyPath();
         if (preg_match('/\A[a-z_][a-z0-9_-]{0,31}\z/iD', $username) !== 1
             || ! str_starts_with($knownHost, ($port === 22 ? $ip : '['.$ip.']:'.$port).' ssh-ed25519 ')
             || preg_match('/[\r\n]/', $knownHost) === 1
             || ! in_array($authMode, ['password', 'key'], true)
             || ($authMode === 'password' && ($password === '' || strlen($password) > 256))
-            || ($authMode === 'key' && ($username !== 'root' || $password !== '' || ! $this->keyAvailable()))) {
+            || ($authMode === 'key' && ($username !== 'root' || $password !== '' || ! $this->keyReadable($keyPath)))) {
             throw new RuntimeException('Invalid SSH configuration.');
         }
 
@@ -197,7 +209,7 @@ SH,
                     '-o', 'BatchMode=yes',
                     '-o', 'IdentitiesOnly=yes',
                     '-o', 'IdentityAgent=none',
-                    '-i', self::NODE_KEY,
+                    '-i', $keyPath,
                 ]
                 : [
                     '-o', 'PreferredAuthentications=password',
