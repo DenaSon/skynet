@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Web\CRM;
 
+use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
+use App\Interfaces\Telegram\Notifications\NotificationUnavailable;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Application\ExportCrmDirectory;
 use App\Modules\Identity\Application\ManageCrmSavedFilters;
@@ -91,6 +93,9 @@ final class Shell extends Component
 
     #[Locked]
     public bool $campaignSimulated = false;
+
+    #[Locked]
+    public string $campaignPilotNotice = '';
 
     public string $savedFilterId = '';
 
@@ -279,6 +284,21 @@ final class Shell extends Component
         return $this->campaignSimulated && $schedule !== null
             ? app(SimulateCrmCampaignSchedule::class)->sample($schedule['delayHours'], $schedule['cooldownDays'], $schedule['stopped'])
             : null;
+    }
+
+    public function sendPrivateCampaignPilot(CrmPrivateCampaignPilot $pilot): void
+    {
+        abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
+        try {
+            $state = $pilot->enqueue((int) Auth::guard('web')->id());
+            $this->campaignPilotNotice = $state === 'pending'
+                ? 'پیام آزمایشی خصوصی وارد صف شد؛ هنوز تحویل تأیید نشده است.'
+                : 'این آزمون قبلاً ثبت شده و دوباره ارسال نمی‌شود.';
+        } catch (NotificationUnavailable $exception) {
+            $this->campaignPilotNotice = $exception->category === 'not_started'
+                ? 'اول بات فروش را در گفت‌وگوی خصوصی با حساب متصل خودت باز کن و استارت بزن.'
+                : 'ارسال آزمایشی بات فروش فعال نیست.';
+        }
     }
 
     private function prepareCampaign(bool $simulate): void

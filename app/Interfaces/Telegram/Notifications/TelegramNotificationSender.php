@@ -103,6 +103,13 @@ final readonly class TelegramNotificationSender
 
         $token = $this->token($bot);
 
+        if ($delivery->event_type === CrmPrivateCampaignPilot::EVENT) {
+            app(CrmPrivateCampaignPilot::class)->assertBoundDelivery($userId, $bot, $chat, (string) $delivery->event_key);
+            $this->text('sales', $chat, CrmPrivateCampaignPilot::MESSAGE, notification: false);
+
+            return null;
+        }
+
         if ($delivery->event_type === 'ResellerAnnouncement') {
             if ($bot !== 'sales'
                 || preg_match('/\\Areseller:ann:([1-9][0-9]*):user:([1-9][0-9]*)\\z/D',

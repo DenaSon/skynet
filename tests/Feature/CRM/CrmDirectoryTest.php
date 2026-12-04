@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
+use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
+use App\Interfaces\Telegram\Notifications\TelegramNotificationSender;
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Web\CRM\Analytics;
@@ -31,6 +34,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Livewire\Mechanisms\HandleRequests\HandleRequests;
 use Spatie\Permission\Models\Role;
@@ -3046,3 +3050,57 @@ it('previews the complete filtered campaign audience and simulates without sendi
         ->and(DB::table('sales_orders')->count())->toBe($ordersBefore);
     Http::assertNothingSent();
 });
+
+it('queues the real CRM pilot once for the verified owner only and refuses a relink', function (bool $relinked): void {
+    config()->set('telegram_notifications.enabled', true);
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.token', 'synthetic-sales-token');
+    Queue::fake();
+    Http::fake(['https://api.telegram.org/botsynthetic-sales-token/sendMessage' => Http::response(['ok' => true])]);
+    $root = crm01bUser('super-admin', ['id' => 1]);
+    $other = crm01bUser('member');
+    $pilot = app(CrmPrivateCampaignPilot::class);
+    expect(fn () => $pilot->enqueue($other->id))->toThrow(AuthorizationException::class);
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+    $get = fn () => $this->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent() ?: '';
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $send = function () use ($get, $url) {
+        expect(preg_match('/wire:snapshot="([^"]+)"/', $get(), $matches))->toBe(1);
+
+        return $this->postJson($url, ['components' => [[
+            'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
+            'updates' => (object) ['campaignPreviewOpen' => true, 'campaignText' => 'not the pilot text'],
+            'calls' => [['path' => '', 'method' => 'sendPrivateCampaignPilot', 'params' => []]],
+        ]]], ['X-Livewire' => 'true'])->assertOk();
+    };
+
+    expect($send()->json('components.0.effects.html'))->toContain('اول بات فروش را در گفت‌وگوی خصوصی')
+        ->and(DB::table('telegram_notification_deliveries')->count())->toBe(0);
+    DB::table('telegram_bot_contacts')->insert(['user_id' => 1, 'bot_key' => 'sales', 'chat_id' => 997101, 'delivery_status' => 'reachable', 'last_seen_at' => now()]);
+    expect($send()->json('components.0.effects.html'))->toContain('هنوز تحویل تأیید نشده است.')
+        ->and($send()->json('components.0.effects.html'))->toContain('دوباره ارسال نمی‌شود.');
+    Http::assertNothingSent();
+
+    $rows = DB::table('telegram_notification_deliveries')->get();
+    expect($rows)->toHaveCount(1)
+        ->and((int) $rows[0]->recipient_user_id)->toBe(1)
+        ->and($rows[0]->state)->toBe('pending');
+
+    if ($relinked) {
+        DB::table('telegram_accounts')->where('user_id', 1)->update(['telegram_user_id' => 997102]);
+        DB::table('telegram_bot_contacts')->where('user_id', 1)->update(['chat_id' => 997102]);
+    }
+    $id = (int) $rows[0]->id;
+    $job = new DispatchTelegramNotification($id);
+    $job->handle(app(TelegramNotificationSender::class));
+    $job->handle(app(TelegramNotificationSender::class));
+
+    if ($relinked) {
+        Http::assertNothingSent();
+        expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('last_failure'))->toBe('invalid_recipient');
+    } else {
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => (int) $request['chat_id'] === 997101 && $request['text'] === CrmPrivateCampaignPilot::MESSAGE);
+        expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('state'))->toBe('sent');
+    }
+})->with(['same contact' => false, 'changed contact' => true]);
