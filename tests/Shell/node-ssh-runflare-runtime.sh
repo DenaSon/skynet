@@ -45,6 +45,23 @@ sudo -u www ssh-keygen -y -P '' -f "$QUEUE_KEY" > "$TMP/queue-pub"
 cmp -s "$TMP/web-pub" "$TMP/queue-pub"
 cmp -s "$TMP/queue-pub" <(ssh-keygen -y -P '' -f "$TMP/test-id")
 
+# Exercise the PHP consumer with the isolated runtime paths and real Unix
+# permissions, not an SSH/provider call or mocked key availability.
+sed -e "s@/run/secrets/denagate-node-ssh@$WEB_KEY@g" \
+    -e "s@/run/denagate-node-worker/identity@$QUEUE_KEY@g" \
+    app/Modules/Provisioning/Infrastructure/NodeSetup/NodeSshPreflight.php > "$TMP/preflight.php"
+chmod 0644 "$TMP/preflight.php"
+for entry in "www-data:$WEB_KEY" "www:$QUEUE_KEY"; do
+    consumer="${entry%%:*}"
+    selected="${entry#*:}"
+    sudo -u "$consumer" php -r '
+        require $argv[1];
+        $ssh = new App\Modules\Provisioning\Infrastructure\NodeSetup\NodeSshPreflight;
+        $method = new ReflectionMethod($ssh, "keyPath");
+        exit($ssh->keyAvailable() && $method->invoke($ssh) === $argv[2] ? 0 : 1);
+    ' "$TMP/preflight.php" "$selected"
+done
+
 # An invalid credential or different valid key must not replace either file.
 before="$(sudo sha256sum "$WEB_KEY" "$QUEUE_KEY" | awk '{print $1}')"
 NODE_SSH_PRIVATE_KEY_B64='not-base64!'

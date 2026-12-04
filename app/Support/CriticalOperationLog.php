@@ -109,6 +109,10 @@ final class CriticalOperationLog
     // Only fixed application-authored diagnostics; never store raw upstream
     // responses, exception payloads, SQL or stack arguments.
     public const INFRASTRUCTURE_DETAILS = [
+        'Dedicated Node SSH key is unavailable.',
+        'SSH host identity unavailable.',
+        'SSH preflight failed.',
+        'Invalid SSH configuration.',
         'Approved Floating IPv4 price changed.',
         'Prepared Floating IPv4 entered the IP bank before cutover.',
         'Approved smart rotation identity changed.',
