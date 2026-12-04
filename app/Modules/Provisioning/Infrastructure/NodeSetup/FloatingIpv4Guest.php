@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\Infrastructure\NodeSetup;
 
+use App\Support\Health\NodeTcpProbe;
 use RuntimeException;
 use Throwable;
 
@@ -20,6 +21,24 @@ class FloatingIpv4Guest
         }
 
         return $this->ssh->scan($primary, 22);
+    }
+
+    /** @param list<int> $ports */
+    public function assertTcpReady(string $address, array $ports): void
+    {
+        if (! NodeTcpProbe::approvedPublicIpv4($address) || $ports === [] || count($ports) > 11) {
+            throw new RuntimeException('Floating IPv4 service targets are unverified.');
+        }
+        foreach ($ports as $port) {
+            if ($port < 1 || $port > 65535) {
+                throw new RuntimeException('Invalid Floating IPv4 service port.');
+            }
+            $socket = @stream_socket_client('tcp://'.$address.':'.$port, $errno, $error, 2, STREAM_CLIENT_CONNECT);
+            if (! is_resource($socket)) {
+                throw new RuntimeException('Floating IPv4 service port is not reachable.');
+            }
+            fclose($socket);
+        }
     }
 
     /** @return array{state:string,interface:string,os:string,reachability:string} */

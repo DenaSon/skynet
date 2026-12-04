@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Support\CriticalOperationLog;
+use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -46,6 +47,22 @@ final readonly class ReplaceAdminNode
         }
 
         return $this->previewTarget($actorId, $target, $newIp);
+    }
+
+    /** @return array{uuid:string,address:string,ip:string} */
+    public function currentIpv4(int $actorId, string $uuid): array
+    {
+        $node = $this->nodes->replacementSnapshot($actorId, $uuid);
+        $ip = $node['address'];
+        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            $dns = $this->dns->replacementRecord($actorId, $ip);
+            if ($dns['record']['proxied'] !== false) {
+                throw new RuntimeException('Node management DNS is not DNS Only.');
+            }
+            $ip = $dns['record']['content'];
+        }
+
+        return ['uuid' => $node['uuid'], 'address' => $node['address'], 'ip' => $ip];
     }
 
     /**
@@ -307,9 +324,33 @@ final readonly class ReplaceAdminNode
      */
     public function apply(int $actorId, string $identifier, array $expected): void
     {
+        $this->applyTransfer($actorId, $identifier, $expected);
+    }
+
+    /**
+     * Internal ready-address entry: the caller provides a fresh, authorized
+     * destination proof under the existing execution mutexes, not an installer.
+     *
+     * @param  array<string,mixed>  $expected
+     * @param  Closure():array<string,mixed>  $readyPreview
+     * @return array<string,mixed>
+     */
+    public function applyReadyAddress(int $actorId, string $identifier, array $expected, Closure $readyPreview): array
+    {
+        $this->applyTransfer($actorId, $identifier, $expected, $readyPreview);
+
+        return $this->progress($actorId, $identifier);
+    }
+
+    /**
+     * @param  array<string,mixed>  $expected
+     * @param  (Closure():array<string,mixed>)|null  $readyPreview
+     */
+    private function applyTransfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview = null): void
+    {
         $this->access->handle($actorId);
         $this->key($identifier);
-        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected): void {
+        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview): void {
             if (Cache::has($this->key($identifier))) {
                 throw new RuntimeException('Replacement already started; reconcile its status instead of applying again.');
             }
@@ -323,19 +364,22 @@ final readonly class ReplaceAdminNode
 
             $ips = [$oldIp, $newIp];
             sort($ips, SORT_STRING);
-            Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, function () use ($ips, $actorId, $identifier, $expected): void {
-                Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $identifier, $expected): void {
-                    $this->transfer($actorId, $identifier, $expected);
+            Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, function () use ($ips, $actorId, $identifier, $expected, $readyPreview): void {
+                Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $identifier, $expected, $readyPreview): void {
+                    $this->transfer($actorId, $identifier, $expected, $readyPreview);
                 });
             });
         });
     }
 
-    /** @param array<string,mixed> $expected */
-    private function transfer(int $actorId, string $identifier, array $expected): void
+    /**
+     * @param  array<string,mixed>  $expected
+     * @param  (Closure():array<string,mixed>)|null  $readyPreview
+     */
+    private function transfer(int $actorId, string $identifier, array $expected, ?Closure $readyPreview): void
     {
         try {
-            $current = $this->preview($actorId, $identifier);
+            $current = $readyPreview === null ? $this->preview($actorId, $identifier) : $readyPreview();
             if (config('services.remnawave.writes_enabled') !== true
                 || ($current['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true)) {
                 throw new RuntimeException('Required provider write gates are disabled.');
@@ -349,19 +393,7 @@ final readonly class ReplaceAdminNode
             throw new NodeReplacementPreflightFailed($exception->getMessage(), 0, $exception);
         }
 
-        $state = [
-            'simple' => true,
-            'owner' => $actorId,
-            'node' => $current['node'],
-            'oldIp' => $current['oldIp'],
-            'newIp' => $current['newIp'],
-            'nodeAddressMode' => $current['nodeAddressMode'],
-            'nodeAddressTarget' => $current['nodeAddressTarget'],
-            'nodeAddressStage' => 'ready',
-            'dnsRecords' => array_map(static fn (array $record): array => [...$record, 'stage' => 'ready'], $current['dnsRecords']),
-            'directHosts' => array_map(static fn (array $host): array => [...$host, 'stage' => 'ready'], $current['directHosts']),
-            'stage' => 'applying',
-        ];
+        $state = $this->transferState($actorId, $current);
         $this->save($identifier, $state);
 
         // Preserve the established DNS/Host/Node order. Stop after the first
@@ -410,23 +442,76 @@ final readonly class ReplaceAdminNode
     }
 
     /**
+     * @param  array<string,mixed>  $current
+     * @return array<string,mixed>
+     */
+    private function transferState(int $actorId, array $current): array
+    {
+        return [
+            'simple' => true,
+            'owner' => $actorId,
+            'node' => $current['node'],
+            'oldIp' => $current['oldIp'],
+            'newIp' => $current['newIp'],
+            'nodeAddressMode' => $current['nodeAddressMode'],
+            'nodeAddressTarget' => $current['nodeAddressTarget'],
+            'nodeAddressStage' => 'ready',
+            'dnsRecords' => array_map(static fn (array $record): array => [...$record, 'stage' => 'ready'], $current['dnsRecords']),
+            'directHosts' => array_map(static fn (array $host): array => [...$host, 'stage' => 'ready'], $current['directHosts']),
+            'stage' => 'applying',
+        ];
+    }
+
+    /**
+     * Read-only recovery from the durable approved target snapshot, even after
+     * the short replacement receipt expires. Never dispatch another PATCH.
+     *
+     * @param  array<string,mixed>  $expected
+     * @return array<string,mixed>
+     */
+    public function reconcileReadyAddress(int $actorId, string $identifier, array $expected): array
+    {
+        $this->access->handle($actorId);
+        $this->key($identifier);
+        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier, $expected): void {
+            $this->verifyTransfer($actorId, $identifier, $this->transferState($actorId, $expected));
+        });
+
+        return $this->progress($actorId, $identifier);
+    }
+
+    /**
      * @param  array<string,mixed>  $preview
      * @return array<string,mixed>
      */
     private function transferTargets(array $preview): array
     {
         return [
-            'node' => array_intersect_key($preview['node'] ?? [], array_flip(['uuid', 'address'])),
+            'node' => self::targetFields($preview['node'] ?? [], ['uuid', 'address']),
             'oldIp' => $preview['oldIp'] ?? null,
             'newIp' => $preview['newIp'] ?? null,
             'nodeAddressTarget' => $preview['nodeAddressTarget'] ?? null,
             'dns' => array_map(static fn (array $entry): array => [
                 'zoneId' => $entry['zoneId'],
                 'hostname' => $entry['hostname'],
-                'record' => array_intersect_key($entry['record'], array_flip(['id', 'name', 'type', 'content', 'proxied'])),
+                'record' => self::targetFields($entry['record'], ['id', 'name', 'type', 'content', 'proxied']),
             ], $preview['dnsRecords'] ?? []),
-            'directHosts' => array_map(static fn (array $host): array => array_intersect_key($host, array_flip(['uuid', 'address'])), $preview['directHosts'] ?? []),
+            'directHosts' => array_map(static fn (array $host): array => self::targetFields($host, ['uuid', 'address']), $preview['directHosts'] ?? []),
         ];
+    }
+
+    /**
+     * @param  array<string,mixed>  $row
+     * @param  list<string>  $keys
+     * @return array<string,mixed>
+     */
+    private static function targetFields(array $row, array $keys): array
+    {
+        $fields = array_intersect_key($row, array_flip($keys));
+        // Durable MySQL JSON checkpoints may reorder object keys.
+        ksort($fields);
+
+        return $fields;
     }
 
     /** @param array<string,mixed> $state */
