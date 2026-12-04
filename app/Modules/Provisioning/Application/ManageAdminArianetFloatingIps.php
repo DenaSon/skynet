@@ -326,7 +326,8 @@ final readonly class ManageAdminArianetFloatingIps
 
     private static function publicIpv4(mixed $value): bool
     {
-        return is_string($value) && filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) !== false;
+        return is_string($value) && filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) === $value
+            && (int) explode('.', $value)[0] < 224;
     }
 
     private static function label(mixed $value): string
