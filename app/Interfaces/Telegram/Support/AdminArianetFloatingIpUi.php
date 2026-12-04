@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Telegram\Support;
 
+use App\Modules\Filtering\Application\StandbyIpv4Observation;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
@@ -122,7 +123,23 @@ final readonly class AdminArianetFloatingIpUi
             $fields = ['آی‌پی فعلی نود' => $result['currentIp'], 'آی‌پی اصلی سرور' => $result['primaryIp']];
             foreach (array_slice($result['items'], ($page - 1) * 8, 8) as $ip) {
                 $label = $ip['id'] === 0 ? 'آی‌پی اصلی · '.$ip['ip'] : $ip['ip'];
-                $keyboard->addRow(InlineKeyboardButton::make($label, callback_data: 'f4:pick:'.$result['uuid'].':'.$ip['id']));
+                try {
+                    $health = StandbyIpv4Observation::latest($result['serverId'], $result['uuid'], $ip['ip']);
+                } catch (Throwable) {
+                    $health = null;
+                }
+                $icon = match ($health['round'] ?? null) {
+                    'clear' => '🟢',
+                    'possible' => '🟡',
+                    'likely' => '🔴',
+                    default => '⚪',
+                };
+                if ($health !== null) {
+                    $fields[$ip['ip']] = $icon.' آزمون TCP ایران، پورت '.$health['port'].' · '.gmdate('H:i', $health['checkedAt']).' UTC';
+                } else {
+                    $fields[$ip['ip']] = '⚪ آزمون تازه ثبت نشده';
+                }
+                $keyboard->addRow(InlineKeyboardButton::make($icon.' '.$label, callback_data: 'f4:pick:'.$result['uuid'].':'.$ip['id']));
             }
             $nav = [];
             if ($page > 1) {
@@ -137,7 +154,7 @@ final readonly class AdminArianetFloatingIpUi
             $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$result['uuid']));
             $this->render($bot, 'تعویض آی‌پی نود', $fields, $keyboard, $result['items'] === []
                 ? 'آی‌پی جایگزین با تنظیم تأییدشده روی همین سرور پیدا نشد. ابتدا تنظیم آی‌پی شناور را روی سرور انجام دهید.'
-                : 'یکی از آی‌پی‌های آماده همین سرور را انتخاب کنید. اتصال آن پیش از تغییر بررسی می‌شود.');
+                : '🟢 بدون اختلال محسوس · 🟡 اختلال محتمل · 🔴 اختلال گسترده در آزمون · ⚪ نامشخص. نتایج آزمون اخیر TCP هستند، نه تضمین اتصال؛ مقصد پیش از تغییر دوباره بررسی می‌شود.');
         } catch (Throwable $exception) {
             Log::warning('arianet.floating_activation.discovery_failed', ['exception_type' => $exception::class]);
             $this->render($bot, 'آی‌پی‌های آماده قابل بررسی نیستند', [],

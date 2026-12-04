@@ -10,6 +10,7 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Support\CriticalOperationLog;
+use App\Support\Health\NodeTcpProbe;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -134,6 +135,59 @@ final readonly class ManageAdminArianetFloatingIps
 
         return ['uuid' => $uuid, 'currentIp' => $currentIp, 'serverId' => $server['id'],
             'primaryIp' => $server['ipv4'], 'sourceId' => $source['sourceId'], 'items' => $items];
+    }
+
+    /**
+     * Scheduled read-only discovery. Only the regional monitor's verified
+     * current service endpoints can seed candidate discovery. An inactive
+     * address is never recorded as a Node allocation by this method.
+     *
+     * @param  array<string,array{ip:string,port:int}>  $active
+     * @return list<array{uuid:string,serverId:int,ip:string,port:int}>
+     */
+    public function standbyProbeTargets(array $active): array
+    {
+        if (! self::guestEnabled() || $active === []
+            || ! DB::table(self::TABLE)->where('operation', 'configure')->where('status', 'completed')->exists()) {
+            return [];
+        }
+        $inventory = $this->inventory->floatingSwitchInventoryForMonitoring();
+        $activeIps = array_fill_keys(array_column($active, 'ip'), true);
+        $matches = [];
+        $serverCounts = [];
+        foreach ($active as $uuid => $endpoint) {
+            try {
+                $match = $this->matchReadyAddresses($uuid, $endpoint['ip'], $inventory);
+            } catch (RuntimeException) {
+                continue;
+            }
+            $server = $match['serverId'];
+            $serverCounts[$server] = ($serverCounts[$server] ?? 0) + 1;
+            $matches[] = ['match' => $match, 'port' => $endpoint['port']];
+        }
+        $targets = [];
+        $ambiguous = [];
+        foreach ($matches as $entry) {
+            $match = $entry['match'];
+            if ($serverCounts[$match['serverId']] !== 1) {
+                continue;
+            }
+            foreach ($match['items'] as $candidate) {
+                $address = $candidate['ip'];
+                if (isset($activeIps[$address]) || ! NodeTcpProbe::approvedPublicIpv4($address)) {
+                    continue;
+                }
+                if (isset($targets[$address])) {
+                    $ambiguous[$address] = true;
+                }
+                $targets[$address] = [
+                    'uuid' => $match['uuid'], 'serverId' => $match['serverId'],
+                    'ip' => $address, 'port' => $entry['port'],
+                ];
+            }
+        }
+
+        return array_values(array_diff_key($targets, $ambiguous));
     }
 
     /** @param list<int> $ids

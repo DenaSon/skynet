@@ -6,6 +6,7 @@ namespace App\Modules\Filtering\Application;
 
 use App\Modules\Filtering\Infrastructure\CheckHostRegionalProbe;
 use App\Modules\Filtering\Jobs\ScanRegionalNodeJob;
+use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Support\Health\NodeTcpProbe;
 use Carbon\CarbonImmutable;
@@ -109,7 +110,55 @@ final readonly class ScanRegionalFiltering
             }
         }
 
+        // Active Nodes retain their original budget and cadence. One spare
+        // slot at most is used for alternative addresses. Emergency/manual
+        // Node confirmations never initiate standby scans.
+        if ($onlyNodeUuid === null && $eligibleTargetCount < self::MAX_TARGETS_PER_TICK
+            && count($nodes) >= 4) {
+            $this->scanStandby($targets, $nodes);
+        }
+
         return $checked;
+    }
+
+    /**
+     * @param  array<string,array{ip:string,port:int}>  $active
+     * @param  list<array{name:string,asn:string,city:string}>  $nodes
+     */
+    private function scanStandby(array $active, array $nodes): void
+    {
+        try {
+            if (Cache::get('filtering:regional:checkhost:cooldown') === true) {
+                return;
+            }
+            $targets = app(ManageAdminArianetFloatingIps::class)->standbyProbeTargets($active);
+            // Oldest checked first, with a deterministic tie break. Cache is
+            // server/Node/address scoped; never use another assignment's result.
+            $ranked = [];
+            foreach ($targets as $target) {
+                $last = StandbyIpv4Observation::latest($target['serverId'], $target['uuid'], $target['ip']);
+                $ranked[] = ['target' => $target, 'last' => $last['checkedAt'] ?? 0];
+            }
+            usort($ranked, static fn (array $a, array $b): int => ($a['last'] <=> $b['last'])
+                ?: strcmp($a['target']['ip'], $b['target']['ip']));
+            if ($ranked === [] || $ranked[0]['last'] > now()->timestamp - 600) {
+                return;
+            }
+            $target = $ranked[0]['target'];
+            $round = 'unknown';
+            try {
+                $round = RegionalRoundClassifier::classify($this->provider->tcp($target['ip'], $target['port'], $nodes));
+            } catch (RuntimeException) {
+                // Incomplete provider evidence stays unknown, not blocked.
+            }
+            $observed = CarbonImmutable::instance(now())->utc();
+            StandbyIpv4Observation::record($target, $round, $observed->timestamp);
+            // Only already allocated Node-history addresses receive bank health.
+            // This does not create membership or alter the Node incident state.
+            app(NetworkIpRegistry::class)->recordRegionalObservation($target['ip'], $round, $observed);
+        } catch (Throwable $error) {
+            Log::warning('Filtering standby IPv4 observation unavailable', ['exception_type' => class_basename($error)]);
+        }
     }
 
     /**
