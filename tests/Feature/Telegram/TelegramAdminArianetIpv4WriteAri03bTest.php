@@ -378,10 +378,10 @@ it('preserves an ambiguous 503 outcome as permanently non-retryable', function (
     expect($changes->status($user->id, ARI5_SERVER)['status'])->toBe('uncertain');
     expect($state['posts'])->toBe(1);
     ari5OnlyCloudPost(1);
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', [
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
         'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain',
         'operation_id' => (int) DB::table('arianet_cloud_ipv4_changes')->value('id'), 'server_id' => ARI5_SERVER,
-    ]);
+    ]));
     Log::shouldHaveReceived('error')->once();
 });
 

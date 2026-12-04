@@ -207,9 +207,9 @@ it('ARI-04B never retries an ambiguous provider create', function (string $scena
     $recheck = $purchase->reconcile($actor->id, $intent['id']);
     expect($recheck['status'])->toBe('uncertain');
     ari04bOnlyCreatePost();
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.cloud_purchase', [
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.cloud_purchase', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
         'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain', 'purchase_id' => $intent['id'],
-    ]);
+    ]));
     Log::shouldHaveReceived('error')->once();
     expect(fn () => $purchase->prepare($actor->id, ari04bSelection()))
         ->toThrow(RuntimeException::class);

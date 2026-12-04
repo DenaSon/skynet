@@ -528,11 +528,11 @@ it('does not repeat an ambiguous Node write and resumes after GET verifies the n
     expect(app(NetworkIpRegistry::class)->findId(ARI8_NEW))->not->toBeNull();
     expect($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir'])
         ->and($service->status($root['user']->id, ARI8_SERVER)['stage'])->toBe('completed');
-    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', [
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.ipv4_change', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
         'stage' => 'node_address', 'reason_code' => 'provider_unavailable', 'http_status' => 503,
         'operation_id' => (int) DB::table('arianet_cloud_ipv4_changes')->value('id'),
         'server_id' => ARI8_SERVER, 'target_id' => ARI8_NODE,
-    ]);
+    ]));
     Log::shouldHaveReceived('error')->once();
 });
 
@@ -907,10 +907,10 @@ it('does not retry a rejected DNS preflight and records its safe HTTP status wit
     $job->assertNotReleased();
     expect(array_column($service->status($actor, ARI8_SERVER)['steps'], 'state'))->toBe(['verified', 'ready'])
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE]);
-    Log::shouldHaveReceived('error')->with('denagate.operation.ipv4_change', [
+    Log::shouldHaveReceived('error')->with('denagate.operation.ipv4_change', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
         'stage' => 'dns_update', 'reason_code' => 'provider_rejected', 'http_status' => 403,
         'operation_id' => $plan['operationId'], 'server_id' => ARI8_SERVER, 'target_id' => ARI8_RECORD,
-    ])->once();
+    ]))->once();
     Log::shouldHaveReceived('error')->once();
 });
 

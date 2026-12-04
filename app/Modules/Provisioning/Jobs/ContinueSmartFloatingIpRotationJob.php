@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Jobs;
 
 use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
+use App\Support\CriticalOperationLog;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -47,6 +48,9 @@ final class ContinueSmartFloatingIpRotationJob implements ShouldBeUnique, Should
 
     public function failed(?Throwable $exception): void
     {
+        if ($exception !== null) {
+            CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $this->operationId], $exception);
+        }
         app(ManageSmartFloatingIpRotation::class)->workerFailed($this->actorId, $this->operationId);
     }
 }

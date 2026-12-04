@@ -27,7 +27,7 @@ final class LogSanitizer
 
     /**
      * Only the exact internal event and known context values are projected.
-     * Never pass unknown keys, arbitrary text, exception messages or JSON through.
+     * Never pass unknown keys, arbitrary exception messages or JSON through.
      *
      * @return array{message:string,detail:string,error_id:?string}|null
      */
@@ -60,13 +60,13 @@ final class LogSanitizer
      * @param  array<string,mixed>  $context
      * @return array<string,string>
      */
-    public static function operationRows(array $context): array
+    public static function operationRows(array $context, bool $includeDiagnostics = true): array
     {
         $parts = [];
         foreach ([
             'order_id' => 'سفارش', 'user_id' => 'کاربر', 'topup_id' => 'شارژ',
             'claim_id' => 'رسید', 'trial_id' => 'سرویس آزمایشی',
-            'operation_id' => 'عملیات', 'server_id' => 'سرور', 'purchase_id' => 'خرید سرور',
+            'operation_id' => 'عملیات', 'server_id' => 'سرور', 'purchase_id' => 'خرید سرور', 'child_id' => 'عملیات وابسته',
         ] as $key => $label) {
             if (is_int($context[$key] ?? null) && $context[$key] > 0) {
                 $parts[$label] = '#'.$context[$key];
@@ -87,6 +87,25 @@ final class LogSanitizer
         $reason = $context['reason_code'] ?? null;
         if (is_string($reason) && isset(CriticalOperationLog::REASONS[$reason])) {
             $parts['علت'] = CriticalOperationLog::REASONS[$reason];
+        }
+
+        if ($includeDiagnostics) {
+            $checkpoint = $context['checkpoint'] ?? null;
+            if (is_string($checkpoint) && in_array($checkpoint, CriticalOperationLog::ROTATION_CHECKPOINTS, true)) {
+                $parts['وضعیت دقیق عملیات'] = $checkpoint;
+            }
+            $diagnostic = $context['diagnostic'] ?? null;
+            if (is_string($diagnostic) && in_array($diagnostic, CriticalOperationLog::INFRASTRUCTURE_DETAILS, true)) {
+                $parts['جزئیات علت'] = $diagnostic;
+            }
+            $type = $context['exception_type'] ?? null;
+            if (is_string($type) && CriticalOperationLog::validExceptionClass($type)) {
+                $parts['نوع استثنا'] = $type;
+            }
+            $location = $context['exception_location'] ?? null;
+            if (is_string($location) && CriticalOperationLog::validExceptionLocation($location)) {
+                $parts['محل خطا'] = $location;
+            }
         }
 
         $errorId = self::errorId($context['error_id'] ?? null);
