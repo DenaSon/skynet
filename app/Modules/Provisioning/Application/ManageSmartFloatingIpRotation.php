@@ -374,8 +374,11 @@ final readonly class ManageSmartFloatingIpRotation
 
                 return;
             }
-            $state['childStatus'] = $child['status'];
-            $this->save($id, 'review', 'review', $state);
+            // MySQL reports zero changed rows for an identical checkpoint.
+            if (($state['childStatus'] ?? null) !== $child['status']) {
+                $state['childStatus'] = $child['status'];
+                $this->save($id, 'review', 'review', $state);
+            }
         });
     }
 
