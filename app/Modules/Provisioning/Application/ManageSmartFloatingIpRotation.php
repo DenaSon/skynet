@@ -549,7 +549,6 @@ final readonly class ManageSmartFloatingIpRotation
                 'retire_ready' => $this->floating->prepareGuest($actor, $old['id'], 'remove', $old['fingerprint'], rotationId: $id),
                 'guest_retired' => $this->floating->prepareOperation($actor, $old['id'], 'unassign', rotationId: $id),
                 'assignment_retired' => $this->floating->prepareOperation($actor, $old['id'], 'delete', rotationId: $id),
-                default => throw new RuntimeException('Invalid Floating IPv4 retirement stage.'),
             };
             $snapshot = $child['snapshot'];
             if ($snapshot['id'] !== $old['id'] || $snapshot['ip'] !== $old['ip']
