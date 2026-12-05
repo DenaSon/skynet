@@ -96,7 +96,7 @@ it('ARI-05A blocks replay of an uncertain operation and does not accept unsuppor
     $ops->reconcile($actor->id, 918);
     expect($ops->status($actor->id, 918)['status'])->toBe('uncertain');
     Log::shouldHaveReceived('error')->once()->with('denagate.operation.cloud_operation', Mockery::on(static fn (array $context): bool => array_diff_key($context, array_flip(['diagnostic', 'exception_type', 'exception_location'])) === [
-        'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain',
+        'stage' => 'cloud_write', 'reason_code' => 'provider_outcome_uncertain', 'http_status' => 503,
         'operation_id' => (int) DB::table('arianet_cloud_operations')->value('id'), 'server_id' => 918,
     ]));
     expect(fn () => $ops->prepare($actor->id, 918, 'reboot'))->toThrow(RuntimeException::class);
