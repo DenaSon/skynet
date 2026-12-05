@@ -25,94 +25,65 @@ jobs:
     timeout-minutes: 3
     outputs:
       mysql: ${{ steps.detect.outputs.mysql }}
+      mysql_crm: ${{ steps.detect.outputs.mysql_crm }}
+      mysql_network: ${{ steps.detect.outputs.mysql_network }}
       docs_only: ${{ steps.detect.outputs.docs_only }}
     steps:
-      - name: Check changed paths (unknown changes require MySQL)
+      - name: Checkout exact PR merge result for classification
+        id: classification_checkout
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Validate MySQL scope policy
+        if: ${{ steps.classification_checkout.outcome == 'success' }}
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_mysql_scope.py'
+
+      - name: Check changed paths (unknown changes require full MySQL)
         id: detect
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CHECKOUT_OUTCOME: ${{ steps.classification_checkout.outcome }}
         run: |
           set -euo pipefail
 
+          full_smoke() {
+            printf '%s\n' 'mysql=true' 'mysql_crm=true' 'mysql_network=true' 'docs_only=false' >> "${GITHUB_OUTPUT}"
+          }
+
           if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "mysql=true" >> "${GITHUB_OUTPUT}"
-            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
+            full_smoke
             echo "Full compatibility and MySQL/Redis smoke required."
             exit 0
           fi
 
           if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
-            echo "mysql=false" >> "${GITHUB_OUTPUT}"
-            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
+            printf '%s\n' 'mysql=false' 'mysql_crm=false' 'mysql_network=false' 'docs_only=false' >> "${GITHUB_OUTPUT}"
             echo "Fast PHP 8.4 checks only for push events."
             exit 0
           fi
 
-          if [[ -z "${PR_NUMBER}" ]]; then
-            echo "mysql=true" >> "${GITHUB_OUTPUT}"
-            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
-            echo "PR number unavailable; fail closed to MySQL smoke."
+          # Validate the immutable merge result against both event parents.
+          # Unavailable/moved refs or failed diff must never bypass smoke.
+          if [[ "${CHECKOUT_OUTCOME}" != "success" || -z "${BASE_SHA}" || -z "${HEAD_SHA}" ]] \
+            || [[ "$(git rev-parse HEAD)" != "${GITHUB_SHA}" ]] \
+            || [[ "$(git rev-list --parents -n 1 "${GITHUB_SHA}")" != "${GITHUB_SHA} ${BASE_SHA} ${HEAD_SHA}" ]] \
+            || ! git diff --name-only --no-renames -z "${BASE_SHA}" "${GITHUB_SHA}" > "${RUNNER_TEMP}/pr_changed_files"; then
+            full_smoke
+            echo "Exact PR change list unavailable; require full MySQL/Redis smoke."
             exit 0
           fi
 
-          # Include both sides of renames; an unknown source path must not bypass smoke.
-          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
-            --jq '.[] | .filename, (.previous_filename // empty)' > "${RUNNER_TEMP}/pr_changed_files.txt"; then
-            echo "mysql=true" >> "${GITHUB_OUTPUT}"
-            echo "docs_only=false" >> "${GITHUB_OUTPUT}"
-            echo "PR files unavailable; require full MySQL/Redis smoke."
-            exit 0
+          if ! python3 -B .github/scripts/mysql_scope.py "${RUNNER_TEMP}/pr_changed_files"; then
+            full_smoke
+            echo "Scope classification failed; require full MySQL/Redis smoke."
           fi
-
-          mysql=false
-          docs_only=true
-          if [[ ! -s "${RUNNER_TEMP}/pr_changed_files.txt" ]]; then
-            mysql=true
-            docs_only=false
-          fi
-
-          while IFS= read -r path; do
-            case "${path}" in
-              docs/*|README.md|AGENTS.md)
-                ;;
-              *)
-                docs_only=false
-                ;;
-            esac
-
-            case "${path}" in
-              # Audited presentation/dispatch paths and exact non-smoke regression tests.
-              # Do not exempt whole UI, test, or Application directories.
-              docs/*|\
-              README.md|\
-              AGENTS.md|\
-              app/Interfaces/Telegram/Support/SalesSupportUi.php|\
-              app/Interfaces/Telegram/Support/TelegramUi.php|\
-              app/Interfaces/Telegram/Support/SalesNativeMenu.php|\
-              app/Interfaces/Telegram/Support/ReplyMenuLabels.php|\
-              app/Interfaces/Telegram/routes/admin.php|\
-              app/Interfaces/Telegram/routes/sales.php|\
-              app/Interfaces/Telegram/routes/shared.php|\
-              app/Interfaces/Telegram/routes/legacy_sales.php|\
-              resources/css/app.css|\
-              resources/css/crm.css|\
-              tests/Feature/Telegram/TelegramRouterIsolationTest.php|\
-              tests/Feature/Provisioning/AdminNodeReplacementNw05Test.php)
-                ;;
-              *)
-                mysql=true
-                echo "Requires MySQL/Redis smoke: ${path}"
-                break
-                ;;
-            esac
-          done < "${RUNNER_TEMP}/pr_changed_files.txt"
-
-          echo "mysql=${mysql}" >> "${GITHUB_OUTPUT}"
-          echo "docs_only=${docs_only}" >> "${GITHUB_OUTPUT}"
-          echo "Run MySQL/Redis smoke: ${mysql}"
-          echo "Documentation-only PR: ${docs_only}"
 
   docs-validation:
     needs: changes
@@ -430,21 +401,27 @@ jobs:
           php artisan key:generate
 
       - name: Verify CRM directory queries on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_crm == 'true' }}
         run: vendor/bin/pest tests/Feature/CRM/CrmDirectoryTest.php
 
       - name: Measure CRM query plans and p95 on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_crm == 'true' }}
         run: vendor/bin/pest tests/Feature/CRM/CrmPerformanceTest.php
 
       - name: Verify IPv4 coordination checkpoints on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_network == 'true' }}
         run: vendor/bin/pest tests/Feature/Provisioning/ArianetIpv4CoordinationAri03c2Test.php
 
       - name: Verify Floating IP operation journal on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_network == 'true' }}
         run: vendor/bin/pest tests/Feature/Provisioning/ArianetFloatingIpOperationsTest.php
 
       - name: Verify provider-independent IP registry on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_network == 'true' }}
         run: vendor/bin/pest tests/Feature/Provisioning/NetworkIpRegistryTest.php tests/Feature/Provisioning/ReadNetworkIpRegistryTest.php
 
       - name: Verify IP registry capture in existing Node flows on disposable MySQL
+        if: ${{ needs.changes.outputs.mysql_network == 'true' }}
         run: vendor/bin/pest tests/Feature/Provisioning/AdminNodesNode01Test.php tests/Feature/Provisioning/AdminNodeReplacementNw05Test.php
 
       - name: Migrate disposable MySQL database
