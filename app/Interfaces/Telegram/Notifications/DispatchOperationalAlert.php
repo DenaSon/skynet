@@ -79,8 +79,9 @@ final class DispatchOperationalAlert implements ShouldQueue
 
             $rows = ['نوع عملیات' => CriticalOperationLog::EVENTS[$this->event]] + LogSanitizer::operationRows($this->context, includeDiagnostics: false);
             $rows['زمان رخداد'] = PersianCalendar::utcDateTime($this->occurredAt).' (تهران)';
-            $rich = '<h2>🔴 خطای عملیاتی</h2><table bordered striped compact>';
-            $plain = "<b>🔴 خطای عملیاتی</b>\n";
+            $title = $this->event === 'floating_ip_duplicate' ? '🟠 هشدار عملیاتی' : '🔴 خطای عملیاتی';
+            $rich = '<h2>'.$title.'</h2><table bordered striped compact>';
+            $plain = '<b>'.$title."</b>\n";
             foreach ($rows as $label => $value) {
                 $label = TelegramUi::escape($label);
                 $value = TelegramUi::escape($value);

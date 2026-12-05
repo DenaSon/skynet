@@ -781,3 +781,5 @@ The existing private root-only operational error view retains the actual saved r
 ### FIP-05 worker SSH runtime correction
 
 The existing bootstrap creates separate root-owned, group-readable copies of the same verified Node SSH identity for the web process and queue worker. SSH preflight and the fixed Floating IPv4 guest operation select the readable protected copy, consistently for availability and actual OpenSSH invocation, without changing file permissions, credentials, authorization or remote operations. Test the selection under both Unix users; source checks are not live SSH acceptance. A failed queued intent with no child receipt must be inspected before any new purchase.
+
+A verified smart-rotation bank duplicate is logged as a controlled warning (`floating_ip_duplicate`) only after the durable duplicate checkpoint is saved. Keep existing Radar delivery and correlation links; no automatic purchase retry, assignment, deletion or provider change. Genuine failures retain their error diagnostics. Existing historical records are not rewritten.

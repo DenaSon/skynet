@@ -696,3 +696,5 @@ The preview names the old-IP retention or retirement policy. After a successful 
 ## Smart IPv4 rotation — shared ingress
 
 The private Admin preview and progress show all affected Nodes, distinguishing shared management endpoints from Hosts-only service scope on Nodes with separate management addresses. One purchase and one confirmation covers the exact approved DNS/Host/Node targets. Preserve distinct management hostnames and existing proxy flags. Start from the Node whose current management IPv4 belongs to the source Cloud server. For retirement, test all affected services before recording real client acceptance. No new navigation or callback family.
+
+Smart rotation bank duplicate: show «آی‌پی تکراری دریافت شد» with warning severity in private logs and Radar, and explain that assignment stopped because the address already exists in the bank. Existing operational deep links must open both warnings and errors, with the same root/private authorization. The retained-resource review and duplicate evidence screen remain unchanged.

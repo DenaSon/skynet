@@ -163,3 +163,34 @@ it('does not send a queued alert after group rotation or disablement', function 
     radarAlertJob()->handle(app(TelegramNotificationSender::class));
     Http::assertNothingSent();
 });
+
+it('reports a duplicate floating IPv4 as a warning with the same private correlation link', function (): void {
+    Bus::fake([DispatchOperationalAlert::class]);
+    Log::spy();
+    CriticalOperationLog::floatingIpDuplicate(17, 1245);
+    CriticalOperationLog::floatingIpDuplicate(17, 1245);
+
+    Bus::assertDispatchedTimes(DispatchOperationalAlert::class, 1);
+    $job = Bus::dispatched(DispatchOperationalAlert::class)->first();
+    expect($job->event)->toBe('floating_ip_duplicate')
+        ->and($job->context['reason_code'])->toBe('floating_ip_duplicate')
+        ->and($job->context['error_id'])->toMatch('/^ERR-[A-F0-9]{16}$/D')
+        ->and($job->context)->not->toHaveKeys(['exception_type', 'exception_location']);
+    Log::shouldHaveReceived('warning')->with('denagate.operation.floating_ip_duplicate', $job->context)->once();
+    Log::shouldHaveReceived('warning')->twice();
+    Log::shouldNotHaveReceived('error');
+
+    Http::fake(['*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
+    $job->handle(app(TelegramNotificationSender::class));
+    Http::assertSentCount(1);
+    Http::assertSent(static function (Request $request) use ($job): bool {
+        $data = $request->data();
+        $html = $data['rich_message']['html'] ?? '';
+
+        return str_contains($html, '🟠 هشدار عملیاتی')
+            && str_contains($html, 'آی‌پی تکراری دریافت شد')
+            && str_contains($html, 'تخصیص متوقف شد')
+            && ! str_contains($html, 'خطای غیرمنتظره')
+            && $data['reply_markup']['inline_keyboard'][1][0]['url'] === 'https://t.me/DenaGateAdminBot?start=ops_'.$job->context['error_id'];
+    });
+});
