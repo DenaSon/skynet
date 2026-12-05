@@ -37,6 +37,7 @@ final class CriticalOperationLog
         'trial_monitoring' => 'پایش سرویس آزمایشی ناموفق',
         'subscription_status' => 'تغییر وضعیت اشتراک ناموفق',
         'ipv4_change' => 'تعویض آی‌پی ناموفق یا نامشخص',
+        'floating_ip_duplicate' => 'آی‌پی تکراری دریافت شد',
         'node_replacement' => 'جایگزینی نود ناموفق',
         'cloud_purchase' => 'خرید سرور ابری ناموفق یا نامشخص',
         'cloud_operation' => 'عملیات سرور ابری ناموفق یا نامشخص',
@@ -89,6 +90,7 @@ final class CriticalOperationLog
         'plan_not_ready' => 'آمادگی پلن تأیید نشد',
         'integrity_failure' => 'مغایرت نیازمند بررسی',
         'unexpected_failure' => 'خطای غیرمنتظره',
+        'floating_ip_duplicate' => 'آی‌پی قبلاً در بانک ثبت شده است؛ تخصیص متوقف شد',
         'provider_outcome_uncertain' => 'نتیجه عملیات ارائه‌دهنده نامشخص است',
         'provider_action_failed' => 'عملیات در ارائه‌دهنده ناموفق اعلام شد',
         'coordination_write_gate_disabled' => 'مجوز هماهنگی غیرفعال است',
@@ -367,6 +369,31 @@ final class CriticalOperationLog
             self::$reported[$exception] = true;
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
+            return;
+        }
+
+        if (isset($context['error_id'])) {
+            DispatchOperationalAlert::enqueue($event, $context);
+        }
+    }
+
+    /** A verified duplicate is an expected stop, not an exception or an uncertain write. */
+    public static function floatingIpDuplicate(int $operationId, int $serverId): void
+    {
+        $event = 'floating_ip_duplicate';
+        $context = [
+            'stage' => 'preflight',
+            'reason_code' => 'floating_ip_duplicate',
+            'operation_id' => $operationId,
+            'server_id' => $serverId,
+        ];
+        try {
+            if (config('telegram_notifications.operational_alerts_enabled', false) === true) {
+                $context['error_id'] = 'ERR-'.strtoupper(bin2hex(random_bytes(8)));
+            }
+            Log::warning('denagate.operation.'.$event, $context);
+        } catch (Throwable) {
+            // Diagnostics must never alter the saved duplicate checkpoint.
             return;
         }
 

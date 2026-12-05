@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Mockery\MockInterface;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -376,6 +377,8 @@ it('FIP-05A blocks a bank duplicate at strict assignment preparation and again a
 });
 
 it('FIP-05A records a purchased duplicate and its bank evidence without assigning, buying again or exposing the parent to manual actions', function (): void {
+    Log::spy();
+    config()->set('telegram_notifications.operational_alerts_enabled', false);
     fip02Fake();
     $actor = fip02Root();
     $other = fip02Root(996502);
@@ -410,6 +413,13 @@ it('FIP-05A records a purchased duplicate and its bank evidence without assignin
         ->and(fip02Mutations())->toBe(1)
         ->and(fn () => $ops->status($actor->id, $id))->toThrow(RuntimeException::class)
         ->and(array_column($ops->history($actor->id), 'id'))->not->toContain($id);
+    Log::shouldHaveReceived('warning')->once()->with('denagate.operation.floating_ip_duplicate', [
+        'stage' => 'preflight',
+        'reason_code' => 'floating_ip_duplicate',
+        'operation_id' => $id,
+        'server_id' => 90,
+    ]);
+    Log::shouldNotHaveReceived('error');
 });
 
 it('FIP-05A does not replay a prepared or uncertain purchase checkpoint after interruption', function (bool $dispatch): void {

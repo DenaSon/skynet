@@ -37,7 +37,7 @@ final class StartHandler
         if (! $bot->isCallbackQuery() && $payload !== null && str_starts_with($payload, 'ops_')) {
             $errorId = LogSanitizer::errorId(substr($payload, 4));
             if ($errorId !== null) {
-                app(AdminSystemLogsUi::class)->show($bot, 'error', '1', $errorId);
+                app(AdminSystemLogsUi::class)->show($bot, 'all', '1', $errorId);
             }
 
             return;

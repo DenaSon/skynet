@@ -674,7 +674,7 @@ final readonly class ManageSmartFloatingIpRotation
         }
         $state['duplicate'] = $detail;
         $this->save($id, $stage, 'duplicate', $state);
-        CriticalOperationLog::failure('ipv4_change', 'preflight', ['operation_id' => $id, 'server_id' => $state['serverId']], new RuntimeException('Floating IPv4 already belongs to the IP bank.'));
+        CriticalOperationLog::floatingIpDuplicate($id, $state['serverId']);
 
         return true;
     }

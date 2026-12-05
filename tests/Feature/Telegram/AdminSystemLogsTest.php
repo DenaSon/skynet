@@ -271,3 +271,39 @@ it('opens an exact operational alert from a private Admin deep link only for tru
         unlink($path);
     }
 });
+
+it('opens a duplicate floating IPv4 warning by its private operational link and preserves warning severity', function (): void {
+    $root = systemLogsRoot();
+    $path = tempnam(sys_get_temp_dir(), 'denalog');
+    expect($path)->not->toBeFalse();
+    config()->set('logging.channels.single.path', $path);
+
+    try {
+        $id = 'ERR-1234567890ABCDEF';
+        file_put_contents($path, "[2026-12-05 04:05:21] production.WARNING: denagate.operation.floating_ip_duplicate {\"stage\":\"preflight\",\"reason_code\":\"floating_ip_duplicate\",\"operation_id\":17,\"server_id\":1245,\"error_id\":\"{$id}\"} []\n");
+        $entry = app(SystemLogReader::class)->handle($root->id)['entries'][0];
+        expect($entry['id'])->toBe($id)
+            ->and($entry['level'])->toBe('WARNING')
+            ->and($entry['message'])->toBe('آی‌پی تکراری دریافت شد')
+            ->and($entry['detail'])->toContain('تخصیص متوقف شد', '#17')
+            ->not->toContain('خطای غیرمنتظره');
+
+        $bot = Nutgram::fake();
+        require base_path('app/Interfaces/Telegram/routes/shared.php');
+        require base_path('app/Interfaces/Telegram/routes/admin.php');
+        $bot->setCommonUser(TelegramUser::make(994801, false, 'Root'));
+        $bot->setCommonChat(Chat::make(994801, ChatType::PRIVATE));
+        $bot->hearText('/start ops_'.$id)->reply()
+            ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
+                $payload = json_encode(FakeNutgram::getActualData($request), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+                return str_contains($payload, $id) && str_contains($payload, 'آی‌پی تکراری دریافت شد')
+                    && str_contains($payload, 'هشدار') && str_contains($payload, '#17');
+            });
+        $root->syncRoles(['member']);
+        $bot->hearText('/start ops_'.$id)->reply()->assertReply('sendMessage', ['text' => 'دسترسی مجاز نیست.']);
+    } finally {
+        unlink($path);
+    }
+});
+
