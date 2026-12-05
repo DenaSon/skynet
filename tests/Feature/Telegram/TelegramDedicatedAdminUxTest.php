@@ -193,7 +193,7 @@ it('keeps in-place Admin text menu edits for ordinary callbacks', function (): v
     app(MenuRenderer::class)->showAdmin($bot, $actor);
 });
 
-it('keeps the stats entry in the persistent root Admin keyboard and denies stale or ordinary-admin taps', function (): void {
+it('opens Network from the persistent root keyboard and preserves old report taps', function (): void {
     config()->set('telegram.hybrid_menu_enabled', true);
     config()->set('super_admin.telegram_ids', ['984201', '984299']);
     Http::fake(['*' => Http::response([], 503)]);
@@ -208,6 +208,11 @@ it('keeps the stats entry in the persistent root Admin keyboard and denies stale
     $rootBot->hearText(ReplyMenuLabels::REPORTS)->reply()->assertCalled('sendRichMessage');
     // Previously delivered text buttons remain valid.
     $rootBot->hearText(ReplyMenuLabels::STATS)->reply()->assertCalled('sendRichMessage');
+
+    config()->set('services.remnawave.url', null);
+    config()->set('services.remnawave.token', null);
+    $rootBot->hearText(ReplyMenuLabels::NETWORK)->reply()
+        ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
 
     $ordinary = User::factory()->admin()->create();
     $ordinaryBot = mb04Bot(984202, $ordinary);
@@ -326,5 +331,6 @@ it('shows root-only control panel routes in Inline and persistent menus without 
     $bot->hearCallbackQueryData('menu:admin:control')->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
     $ordinaryBot->setCommonChat(Chat::make(-984312, ChatType::GROUP));
+    $ordinaryBot->hearText(ReplyMenuLabels::NETWORK)->reply()->assertNoReply();
     $ordinaryBot->hearCallbackQueryData('menu:admin:control')->reply()->assertNoReply();
 });
