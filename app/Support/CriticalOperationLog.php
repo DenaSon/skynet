@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Interfaces\Telegram\Notifications\DispatchOperationalAlert;
+use App\Modules\Provisioning\Application\ArianetIpv4ReviewRequired;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -451,6 +452,11 @@ final class CriticalOperationLog
     public static function infrastructureFailureDetails(Throwable $exception): array
     {
         $details = ['reason_code' => self::reason($exception)] + self::infrastructureDetails($exception);
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof ArianetIpv4ReviewRequired) {
+                $details['blocking_server_id'] = $cause->serverId;
+            }
+        }
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
             $status = self::providerHttpStatus($cause);
             if ($status === null && $cause instanceof ArianetCloudWriteRejected

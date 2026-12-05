@@ -207,6 +207,7 @@ final readonly class AdminArianetFloatingIpUi
             $keyboard->addRow(InlineKeyboardButton::make('مشاهده آی‌پی خریداری‌شده', callback_data: 'fip:view:'.$state['newFloatingId'].':1'));
         }
         if (in_array($status, ['review', 'retained', 'failed', 'reviewed'], true)) {
+            self::addBlockingIpv4Review($keyboard, $state['lastFailure'] ?? null);
             $keyboard->addRow(InlineKeyboardButton::make('گزارش‌های سیستم', callback_data: 'syslog:list:all:1'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$state['uuid']));
@@ -215,7 +216,7 @@ final readonly class AdminArianetFloatingIpUi
 
     private function rotationFailure(Nutgram $bot, Throwable $exception, string $stage, ?string $uuid = null, ?int $id = null): void
     {
-        $details = CriticalOperationLog::infrastructureDetails($exception);
+        $details = CriticalOperationLog::infrastructureFailureDetails($exception);
         $diagnostic = $details['diagnostic'] ?? '';
         [$reason, $action] = match ($diagnostic) {
             'Floating IPv4 quota is exhausted.' => ['سهمیه آی‌پی شناور این دیتاسنتر پر شده است.', 'فهرست آی‌پی‌های شناور را بررسی کنید. فقط پس از اطمینان از آزاد و بدون استفاده بودن آی‌پی اضافی، آن را با تأیید جداگانه حذف کنید؛ یا سهمیه را افزایش دهید.'],
@@ -267,6 +268,7 @@ final readonly class AdminArianetFloatingIpUi
             $keyboard->addRow(InlineKeyboardButton::make('بررسی دوباره', callback_data: 'f5:begin:'.$uuid))
                 ->addRow(InlineKeyboardButton::make('بازگشت به نود', callback_data: 'node1:view:'.$uuid));
         }
+        self::addBlockingIpv4Review($keyboard, $details);
         $keyboard->addRow(InlineKeyboardButton::make('آی‌پی‌های شناور', callback_data: 'fip:list:1'))
             ->addRow(InlineKeyboardButton::make('هزینه‌ها و سهمیه', callback_data: 'fip:catalog:1'))
             ->addRow(InlineKeyboardButton::make('سوابق عملیات آی‌پی', callback_data: 'fip2:history:0'))
@@ -713,6 +715,13 @@ final readonly class AdminArianetFloatingIpUi
         }
 
         return $fields;
+    }
+
+    private static function addBlockingIpv4Review(InlineKeyboardMarkup $keyboard, mixed $failure): void
+    {
+        if (is_array($failure) && is_int($failure['blocking_server_id'] ?? null) && $failure['blocking_server_id'] > 0) {
+            $keyboard->addRow(InlineKeyboardButton::make('بررسی عملیات قبلی آی‌پی', callback_data: 'ari7:status:'.$failure['blocking_server_id'].':1'));
+        }
     }
 
     /** @return array<string,string> */

@@ -106,6 +106,9 @@ final readonly class AdminArianetIpv4CoordinationUi
                 'uncertain' => '⚠️ نیازمند بررسی نتیجه',
                 default => 'در انتظار اجرا',
             };
+            if (($state['historicalReviewedStep'] ?? null) === $index) {
+                $status = 'آدرس مشاهده شد؛ نتیجه قبلی نامشخص';
+            }
             $rows .= self::row(($index + 1).'. '.$kind.' · '.$step['name'], $status);
             $plain .= "\n".TelegramUi::escape($kind.' · '.$step['name']).': '.TelegramUi::escape($status);
         }

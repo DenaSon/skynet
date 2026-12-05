@@ -93,6 +93,7 @@ final readonly class CoordinateAdminArianetIpv4
             'next' => $this->next($state),
             'priorIpHistory' => $state['priorIpHistory'] ?? null,
             'lastFailure' => $state['lastFailure'] ?? null,
+            'historicalReviewedStep' => $state['historicalReviewedStep'] ?? null,
         ];
     }
 

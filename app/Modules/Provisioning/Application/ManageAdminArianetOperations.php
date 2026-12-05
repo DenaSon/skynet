@@ -150,7 +150,7 @@ final readonly class ManageAdminArianetOperations
                 continue;
             }
 
-            throw new RuntimeException('A Cloud IPv4 change is awaiting review.');
+            throw new ArianetIpv4ReviewRequired((int) $change->cloud_server_id);
         }
     }
 
