@@ -641,3 +641,73 @@ it('NW-SSH-KEY-02 preserves the private Admin wizard password route and rejects 
     $ui->stepBack($bot);
     expect(Cache::get($key)['stage'])->toBe('username');
 });
+
+it('NW-02 handles package readiness safely without touching a real host', function (string $scenario): void {
+    $process = new Process([
+        'sh',
+        base_path('tests/Fixtures/nw02-installer-scenarios.sh'),
+        base_path('resources/scripts/nw02-install-remote.sh'),
+        $scenario,
+    ]);
+    $process->setTimeout(20);
+    $process->mustRun();
+})->with([
+    'clean', 'debian', 'preinstalled', 'cloud-ok', 'cloud-degraded',
+    'cloud-timeout', 'cloud-failed', 'incomplete', 'audit-busy',
+    'lists-transient', 'lists-permanent', 'update-failed', 'install-lock',
+]);
+
+it('NW-02 reads only known remote failure reasons and preserves legacy status', function (string $reply, string $expected): void {
+    nw02WithFakeSsh($reply, function (string $capture) use ($expected): void {
+        $installer = app(NodeSshInstaller::class);
+        $identifier = str_repeat('a', 32);
+        expect($installer->status('194.5.192.133', 22, 'root', 'not-a-real-password', '194.5.192.133 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFAKE', $identifier))->toBe($expected);
+        expect(file_get_contents($capture))->toContain('/opt/parsa-node-install/installation-id')
+            ->toContain($identifier)
+            ->toContain('/opt/parsa-node-install/failure-reason');
+    });
+})->with([
+    ['failed:apt_lock_timeout', 'failed:apt_lock_timeout'],
+    ['failed:cloud_init_timeout', 'failed:cloud_init_timeout'],
+    ['failed:private-payload', 'failed'],
+    ['failed', 'failed'],
+    ['running', 'running'],
+    ['unrecognized', 'unknown'],
+]);
+
+it('NW-02 persists a known terminal failure without replaying SSH and logs it once', function (): void {
+    $fixture = nw02Fixture();
+    Queue::fake();
+    Http::preventStrayRequests();
+    $manager = app(ManageNodeInstallation::class);
+    $identifier = $manager->enqueue($fixture['actor']->id, $fixture['ready']);
+    $state = Cache::get('nw02:status:'.$identifier);
+    $state['state'] = 'started';
+    Cache::put('nw02:status:'.$identifier, $state, now()->addHour());
+
+    $fake = Mockery::mock(NodeSshInstaller::class);
+    $fake->shouldNotReceive('start');
+    $fake->shouldReceive('status')->once()->andReturn('failed:cloud_init_timeout');
+    app()->instance(NodeSshInstaller::class, $fake);
+    $manager = app(ManageNodeInstallation::class);
+    Log::spy();
+
+    $status = $manager->status($fixture['actor']->id, $identifier);
+    expect($status['state'])->toBe('failed')
+        ->and($status['failureReason'])->toBe('cloud_init_timeout')
+        ->and(Cache::get('nw02:active-host:'.$fixture['ready']['ip']))->toBeNull();
+    expect($manager->status($fixture['actor']->id, $identifier))->toBe($status);
+    Log::shouldHaveReceived('error')->once()->with('denagate.operation.node_installation', Mockery::on(static fn (array $context): bool => $context['stage'] === 'install_result'
+        && $context['reason_code'] === 'cloud_init_timeout'));
+    Http::assertNothingSent();
+});
+
+it('NW-02 releases only verified first-boot firewall dialogs and retains bounded readiness', function (): void {
+    $process = new Process([
+        'python3',
+        base_path('tests/Fixtures/nw02-cloud-init-recovery.py'),
+        base_path('resources/scripts/nw02-install-remote.sh'),
+    ]);
+    $process->setTimeout(20);
+    $process->mustRun();
+});

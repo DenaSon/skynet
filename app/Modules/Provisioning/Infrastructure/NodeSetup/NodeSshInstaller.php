@@ -87,16 +87,40 @@ class NodeSshInstaller
             $shell .= "test -f /opt/parsa-node-install/installation-id\n"
                 ."test \"$(cat /opt/parsa-node-install/installation-id)\" = '".$expectedIdentifier."'\n";
         }
-        $shell .= "test -f /opt/parsa-node-install/status\n"
-            ."cat /opt/parsa-node-install/status\n";
+        $shell .= <<<'SH'
+test -f /opt/parsa-node-install/status
+status=$(cat /opt/parsa-node-install/status)
+if [ "$status" = failed ] && [ -f /opt/parsa-node-install/failure-reason ]; then
+    printf 'failed:%s\n' "$(cat /opt/parsa-node-install/failure-reason)"
+else
+    printf '%s\n' "$status"
+fi
+
+SH;
         // Status is normally polled by PHP-FPM; the launch is queue-only.
         // Both protected files hold the same bootstrap-verified identity.
         $keyPath = $authMode === 'key' && $this->keyAvailable(self::WEB_KEY) ? self::WEB_KEY : self::NODE_KEY;
         $result = trim($this->ssh($ip, $port, $user, $password, $knownHost, $shell, 15, $authMode, $keyPath));
 
+        if (str_starts_with($result, 'failed:')) {
+            return self::failureReason($result) !== null ? $result : 'failed';
+        }
+
         return in_array($result, ['pending', 'installing', 'starting', 'running', 'failed'], true)
             ? $result
             : 'unknown';
+    }
+
+    /** Only application-authored failure codes may leave the remote installer. */
+    public static function failureReason(string $status): ?string
+    {
+        return match ($status) {
+            'failed:cloud_init_timeout', 'failed:cloud_init_failed',
+            'failed:apt_lock_timeout', 'failed:dpkg_incomplete',
+            'failed:apt_update_failed', 'failed:docker_install_failed',
+            'failed:node_start_failed' => substr($status, 7),
+            default => null,
+        };
     }
 
     private function ssh(

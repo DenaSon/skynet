@@ -15,6 +15,7 @@ use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\NodeSetupReadiness;
 use App\Modules\Provisioning\Application\PurchaseAdminArianetCloud;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
@@ -1091,6 +1092,9 @@ final readonly class AdminNodeSetupUi
             'failed' => '❌ نصب کامل نشد. ابتدا وضعیت سرویس را روی سرور بررسی کنید؛ درخواست نصب جدید را بدون بررسی تکرار نکنید.',
             default => '⚠️ نتیجه نصب هنوز روشن نیست. وضعیت سرور را بررسی کنید؛ شروع دوباره ممکن است نصب قبلی را تکرار کند.',
         };
+        if ($status['state'] === 'failed' && isset($status['failureReason'], CriticalOperationLog::REASONS[$status['failureReason']])) {
+            $description .= "\nعلت: ".CriticalOperationLog::REASONS[$status['failureReason']];
+        }
         $keyboard = $this->statusKeyboard($identifier);
         if (in_array($status['state'], ['running', 'failed', 'uncertain'], true)
             && $this->installer->recent($root) === $identifier) {
