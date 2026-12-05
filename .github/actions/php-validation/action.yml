@@ -82,9 +82,47 @@ runs:
         echo "PHP test workers: ${TEST_PROCESSES}; available CPUs: $(nproc)"
         case "${TEST_PROCESSES}" in
           1) php artisan test ;;
-          4) php artisan test --parallel --processes=4 ;;
+          4) php artisan test --parallel --processes=4 --log-junit "${RUNNER_TEMP}/ci-perf-parallel.xml" ;;
           *) echo 'Unsupported test worker count'; exit 1 ;;
         esac
+      shell: bash
+
+    # Temporary CI-PERF-01 acceptance diagnostic; remove before merging.
+    - name: Compare serial and parallel assertions on the same revision
+      if: ${{ inputs.test-processes == '4' && github.event_name == 'pull_request' && github.event.pull_request.number == 755 }}
+      run: |
+        set -euo pipefail
+        php artisan test --log-junit "${RUNNER_TEMP}/ci-perf-serial.xml"
+        python3 - <<'PY'
+        import os
+        import xml.etree.ElementTree as ET
+        from collections import Counter, defaultdict
+        from pathlib import Path
+
+        def results(mode):
+            path = Path(os.environ["RUNNER_TEMP"]) / f"ci-perf-{mode}.xml"
+            cases = defaultdict(Counter)
+            for case in ET.parse(path).getroot().iter("testcase"):
+                key = (case.get("classname") or case.get("class") or case.get("file"), case.get("name"))
+                count = case.get("assertions")
+                if not all(key) or count is None:
+                    raise SystemExit(f"Missing test identity or assertion count in {mode} report")
+                status = next((child.tag for child in case if child.tag in ("failure", "error", "skipped")), "completed")
+                cases[key][(int(count), status)] += 1
+            if not cases:
+                raise SystemExit(f"No test cases in {mode} report")
+            print(f"{mode}: {sum(sum(c.values()) for c in cases.values())} cases, "
+                  f"{sum(n * amount for c in cases.values() for (n, _), amount in c.items())} assertions")
+            return cases
+
+        serial, parallel = results("serial"), results("parallel")
+        differences = [key for key in sorted(serial.keys() | parallel.keys()) if serial.get(key) != parallel.get(key)]
+        for key in differences[:100]:
+            print(f"{key}: serial={serial.get(key)} parallel={parallel.get(key)}")
+        print(f"Cases with differences: {len(differences)}")
+        if differences:
+            raise SystemExit("CI-PERF-01 assertion parity has not been established")
+        PY
       shell: bash
 
     - name: Setup Node
