@@ -372,7 +372,7 @@ final class CriticalOperationLog
 
         $context = ['stage' => $stage, 'reason_code' => self::reason($exception)];
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
-            $status = self::providerHttpStatus($cause);
+            $status = self::diagnosticHttpStatus($cause);
             if ($status !== null) {
                 $context['http_status'] = $status;
                 break;
@@ -458,7 +458,7 @@ final class CriticalOperationLog
             }
         }
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
-            $status = self::providerHttpStatus($cause);
+            $status = self::diagnosticHttpStatus($cause);
             if ($status === null && $cause instanceof ArianetCloudWriteRejected
                 && preg_match('/\AArianet Cloud write was rejected \(HTTP ([45][0-9]{2})\)\.\z/D', $cause->getMessage(), $match) === 1) {
                 $status = (int) $match[1];
@@ -508,6 +508,18 @@ final class CriticalOperationLog
     {
         return is_string($value) && strlen($value) <= 240
             && preg_match('~\\A(?:app|vendor|tests)/[A-Za-z0-9_/-]+\\.php:[1-9][0-9]{0,6}\\z~D', $value) === 1;
+    }
+
+    /** Unknown write status is diagnostic evidence, never a read retry signal. */
+    private static function diagnosticHttpStatus(Throwable $exception): ?int
+    {
+        if ($exception instanceof ArianetCloudWriteUncertain) {
+            $status = $exception->getCode();
+
+            return $status >= 400 && $status <= 599 ? $status : null;
+        }
+
+        return self::providerHttpStatus($exception);
     }
 
     /** Return a verified HTTP status from existing provider transport exceptions only. */

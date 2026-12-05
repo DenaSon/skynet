@@ -128,7 +128,7 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         'node' => $node, 'hosts' => $hosts, 'record' => $record, 'mutations' => [],
         'failDns' => false, 'failNode' => false, 'nodeWriteApplied' => false,
         'nodeReadStatus' => null, 'dnsReadStatus' => null, 'dnsDiscoveryStatus' => null,
-        'cloudActionReadStatus' => null, 'cloudMissing' => false,
+        'cloudActionReadStatus' => null, 'cloudMissing' => false, 'cloudServerReadStatus' => null,
         'extraDnsRecords' => [], 'peerCollision' => $peerCollision,
         'peerAddress' => 'nl01.coreflare.ir',
         'cloudIp' => ARI8_NEW, 'cloudActionStatus' => 'running', 'cloudPosts' => 0,
@@ -141,6 +141,9 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         $cf = 'https://api.cloudflare.com/client/v4';
 
         if ($method === 'GET' && $url === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI8_SERVER) {
+            if ($shared->cloudServerReadStatus !== null) {
+                return Http::response(['error' => 'private cloud body'], $shared->cloudServerReadStatus);
+            }
             if ($shared->cloudMissing) {
                 return Http::response(['code' => 'not_found'], 404);
             }
@@ -1014,6 +1017,12 @@ it('reviews only the verified historical claim after a missing former server wit
     $api->cloudMissing = true;
     expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class);
     $this->travel(11)->minutes();
+    foreach ([503, 404] as $status) {
+        $api->cloudServerReadStatus = $status;
+        expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class)
+            ->and($service->status($actor, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain');
+    }
+    $api->cloudServerReadStatus = null;
     $api->node['address'] = ARI8_OLD;
     expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class)
         ->and(fn () => ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW, verifiedServerId: ARI8_SERVER + 1))->toThrow(RuntimeException::class);
@@ -1027,6 +1036,10 @@ it('reviews only the verified historical claim after a missing former server wit
         ->and(fn () => $service->continueDns($actor, ARI8_SERVER))->toThrow(RuntimeException::class)
         ->and(fn () => ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW))->toThrow(RuntimeException::class);
 
+    $api->cloudMissing = false;
+    expect(fn () => ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW, verifiedServerId: ARI8_SERVER + 1))->toThrow(RuntimeException::class)
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->not->toBeNull();
+    $api->cloudMissing = true;
     ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW, verifiedServerId: ARI8_SERVER + 1);
 
     expect(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('superseded')

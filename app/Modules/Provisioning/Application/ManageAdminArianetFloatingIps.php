@@ -540,12 +540,17 @@ final readonly class ManageAdminArianetFloatingIps
                 'action_id' => $receipt['action_id'], 'updated_at' => now(),
             ]);
         } catch (ArianetCloudWriteRejected $exception) {
+            $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_write'];
             DB::table(self::TABLE)->where('id', $id)->where('status', 'reserved')->update([
-                'status' => 'failed', 'active_key' => null, 'failure_code' => $exception->providerCode ?? 'provider_rejected', 'updated_at' => now(),
+                'status' => 'failed', 'active_key' => null, 'failure_code' => $exception->providerCode ?? 'provider_rejected',
+                'snapshot' => self::encode($snapshot), 'updated_at' => now(),
             ]);
             CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
         } catch (Throwable $exception) {
-            $this->transition($id, 'reserved', 'uncertain', false);
+            $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_write'];
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'reserved')->update([
+                'status' => 'uncertain', 'snapshot' => self::encode($snapshot), 'updated_at' => now(),
+            ]);
             CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
         }
     }
@@ -939,7 +944,10 @@ final readonly class ManageAdminArianetFloatingIps
                     $snapshot['knownHost'], $snapshot['fingerprint'], $row->operation);
                 $this->recordGuestResult($id, 'reserved', $row->operation, $snapshot, $result);
             } catch (Throwable $exception) {
-                $this->transition($id, 'reserved', 'uncertain', false);
+                $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_write'];
+                DB::table(self::TABLE)->where('id', $id)->where('status', 'reserved')->update([
+                    'status' => 'uncertain', 'snapshot' => self::encode($snapshot), 'updated_at' => now(),
+                ]);
                 CriticalOperationLog::failure('cloud_operation', 'cloud_write', ['operation_id' => $id], $exception);
             }
         });
@@ -1063,8 +1071,13 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $action = $this->verifiedAction($row);
         if (($action['status'] ?? null) === 'error') {
-            $this->transition($id, 'accepted', 'failed', true);
-            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], new RuntimeException('Cloud action reported failure.'));
+            $exception = new RuntimeException('Cloud action reported failure.');
+            $snapshot = self::decode($row->snapshot);
+            $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_result'];
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'accepted')->update([
+                'status' => 'failed', 'active_key' => null, 'snapshot' => self::encode($snapshot), 'updated_at' => now(),
+            ]);
+            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], $exception);
 
             return;
         }

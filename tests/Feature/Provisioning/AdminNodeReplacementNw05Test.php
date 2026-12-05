@@ -2105,6 +2105,8 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
     $status = $rotation->status($actor, $intent['id']);
     if ($failDnsWrite) {
         expect($status['status'])->toBe('review')
+            ->and($status['snapshot']['lastFailure']['stage'])->toBe('dns_update')
+            ->and($status['snapshot']['lastFailure']['http_status'])->toBe(503)
             ->and($remote->node['address'])->toBe('fr.coreflare.ir')
             ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe(NW05_OLD_IP)
             ->and($registry->nodeHistory('208.67.220.220'))->toBeNull()
@@ -2119,6 +2121,7 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
         return;
     }
     expect($status['status'])->toBe('switched')
+        ->and($status['snapshot']['childStatus'])->toBe('completed')
         ->and($status['snapshot']['bankRecorded'])->toBeTrue()
         ->and($remote->node['address'])->toBe('208.67.220.220')
         ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe('208.67.220.220')

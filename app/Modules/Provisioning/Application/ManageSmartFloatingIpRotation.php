@@ -378,6 +378,7 @@ final readonly class ManageSmartFloatingIpRotation
         $child = DB::transaction(function () use ($id, $from, $to, $state, $prepare): array {
             $child = $prepare();
             $state['childId'] = $child['id'];
+            unset($state['childStatus']);
             $state['receipts'][$to] = $child['id'];
             $this->save($id, $from, $to, $state);
 
@@ -410,12 +411,17 @@ final readonly class ManageSmartFloatingIpRotation
         if ($child['status'] !== 'completed') {
             $state['reviewStage'] = $stage;
             $state['childStatus'] = $child['status'];
+            $failure = $child['snapshot']['lastFailure'] ?? $child['snapshot']['transferState']['lastFailure'] ?? null;
+            if (is_array($failure)) {
+                $state['lastFailure'] = $failure;
+            }
             $this->stop($id, $stage, $state);
 
             return true;
         }
 
         $delay = 1;
+        $state['childStatus'] = 'completed';
         if ($stage === 'purchasing') {
             $floatingId = $child['floatingId'];
             if (! is_int($floatingId) || $floatingId < 1) {
@@ -568,6 +574,7 @@ final readonly class ManageSmartFloatingIpRotation
             }
         }
         $state['cutoverResult'] = $result;
+        $state['childStatus'] = 'completed';
         $state['bankRecorded'] = true;
         $state['switchedAt'] = now()->timestamp;
         if (isset($state['retirement'], $state['retireDelay'])) {
