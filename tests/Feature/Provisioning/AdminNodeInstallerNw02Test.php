@@ -701,3 +701,13 @@ it('NW-02 persists a known terminal failure without replaying SSH and logs it on
         && $context['reason_code'] === 'cloud_init_timeout'));
     Http::assertNothingSent();
 });
+
+it('NW-02 releases only verified first-boot firewall dialogs and retains bounded readiness', function (): void {
+    $process = new Process([
+        'python3',
+        base_path('tests/Fixtures/nw02-cloud-init-recovery.py'),
+        base_path('resources/scripts/nw02-install-remote.sh'),
+    ]);
+    $process->setTimeout(20);
+    $process->mustRun();
+});
