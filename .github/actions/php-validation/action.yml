@@ -5,6 +5,10 @@ inputs:
   php-version:
     description: PHP version used for the complete Pest suite.
     required: true
+  test-processes:
+    description: Number of isolated Pest workers; 1 retains the serial reference suite.
+    required: false
+    default: '1'
   run-frontend:
     description: Whether to build and verify the Livewire production assets.
     required: false
@@ -71,7 +75,16 @@ runs:
       shell: bash
 
     - name: Execute tests
-      run: php artisan test
+      env:
+        TEST_PROCESSES: ${{ inputs.test-processes }}
+      run: |
+        set -euo pipefail
+        echo "PHP test workers: ${TEST_PROCESSES}; available CPUs: $(nproc)"
+        case "${TEST_PROCESSES}" in
+          1) php artisan test ;;
+          4) php artisan test --parallel --processes=4 ;;
+          *) echo 'Unsupported test worker count'; exit 1 ;;
+        esac
       shell: bash
 
     - name: Setup Node
