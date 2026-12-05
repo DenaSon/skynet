@@ -196,16 +196,29 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** Record a bounded worker failure; never dispatch another child here. */
-    public function workerFailed(int $actor, int $id): void
+    public function workerFailed(int $actor, int $id, ?Throwable $exception = null): void
     {
-        Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id): void {
+        Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id, $exception): void {
             $row = $this->row($actor, $id);
             if (! in_array($row->status, self::RUNNING, true)) {
                 return;
             }
             $state = self::decode($row->snapshot);
             $state['reviewStage'] = $row->status;
+            if ($exception !== null) {
+                $state['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception);
+            }
             $this->stop($id, $row->status, $state);
+            if ($exception !== null) {
+                $ids = ['operation_id' => $id];
+                if (is_int($state['serverId'] ?? null)) {
+                    $ids['server_id'] = $state['serverId'];
+                }
+                if (is_int($state['childId'] ?? null)) {
+                    $ids['child_id'] = $state['childId'];
+                }
+                CriticalOperationLog::failure('cloud_operation', 'continuation', $ids, $exception, checkpoint: $row->status);
+            }
         });
     }
 
@@ -330,6 +343,7 @@ final readonly class ManageSmartFloatingIpRotation
                     return true;
                 }
                 $currentState['reviewStage'] = $current->status;
+                $currentState['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception);
                 // A failed preflight before dispatch must not leave the Node
                 // reserved indefinitely. Retain the old address and report it.
                 $this->stop($id, $current->status, $currentState);

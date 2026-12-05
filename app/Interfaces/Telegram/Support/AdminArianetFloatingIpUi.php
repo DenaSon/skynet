@@ -143,6 +143,14 @@ final readonly class AdminArianetFloatingIpUi
             'نودهای مشمول' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')),
             ...(! empty($state['plan']['ingressNodes']) ? ['نودهای مشمول فقط از سمت هاست' => implode('، ', array_column($state['plan']['ingressNodes'], 'name'))] : []),
         ];
+        $fields['شناسه درخواست'] = '#'.$id;
+        if (isset($state['reviewStage'])) {
+            $fields['مرحله آخر ثبت‌شده'] = $labels[$state['reviewStage']] ?? 'نامشخص';
+        }
+        if (isset($state['childStatus'])) {
+            $fields['نتیجه مرحله آخر'] = self::state($state['childStatus']);
+        }
+        $fields += self::failureFields($state['lastFailure'] ?? null);
         if (isset($state['duplicate'])) {
             $detail = $state['duplicate'];
             $fields['وضعیت بانک آی‌پی'] = match ($detail['ip']['health']) {
@@ -197,6 +205,9 @@ final readonly class AdminArianetFloatingIpUi
         }
         if ($status === 'duplicate' && isset($state['newFloatingId'])) {
             $keyboard->addRow(InlineKeyboardButton::make('مشاهده آی‌پی خریداری‌شده', callback_data: 'fip:view:'.$state['newFloatingId'].':1'));
+        }
+        if (in_array($status, ['review', 'retained', 'failed', 'reviewed'], true)) {
+            $keyboard->addRow(InlineKeyboardButton::make('گزارش‌های سیستم', callback_data: 'syslog:list:all:1'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$state['uuid']));
         $this->render($bot, '⚡ وضعیت تعویض هوشمند', $fields, $keyboard, $note);
@@ -536,6 +547,7 @@ final readonly class AdminArianetFloatingIpUi
                 default => 'درخواست از سوی ارائه‌دهنده رد شد.',
             };
         }
+        $fields += self::failureFields($row['snapshot']['lastFailure'] ?? $row['snapshot']['transferState']['lastFailure'] ?? null);
         $fields['شناسه درخواست'] = (string) $id;
         $primaryReturn = $row['operation'] === 'activate' && ($row['snapshot']['destinationPrimary'] ?? false) === true;
         if (! $primaryReturn) {
@@ -559,6 +571,9 @@ final readonly class AdminArianetFloatingIpUi
         }
         if ($activation) {
             $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به نود', callback_data: 'node1:view:'.$row['snapshot']['cutover']['node']['uuid']));
+        }
+        if (is_int($row['snapshot']['rotationId'] ?? null)) {
+            $keyboard->addRow(InlineKeyboardButton::make('بازگشت به تعویض هوشمند', callback_data: 'f5:status:'.$row['snapshot']['rotationId']));
         }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ سوابق عملیات', callback_data: 'fip2:history:0'));
         $keyboard->addRow(InlineKeyboardButton::make('◀️ فهرست آی‌پی‌ها', callback_data: 'fip:list:1'));
@@ -632,6 +647,7 @@ final readonly class AdminArianetFloatingIpUi
         if (isset($snapshot['cutover']) && is_array($snapshot['cutover'])) {
             $plan = $snapshot['cutover'];
             $result = $snapshot['cutoverResult'] ?? null;
+            $progress = $snapshot['transferState'] ?? null;
             $fields = [
                 'نود' => (string) $plan['node']['name'],
                 'آی‌پی قبلی' => (string) $plan['oldIp'],
@@ -646,12 +662,18 @@ final readonly class AdminArianetFloatingIpUi
             foreach ($plan['dnsRecords'] as $index => $entry) {
                 $fields['دامنه '.($index + 1).' · '.$entry['hostname']] = is_array($result)
                     ? self::targetState($result['dnsRecords'][$index]['stage'] ?? 'unverified')
-                    : $entry['record']['content'].' ← '.$plan['newIp'];
+                    : (is_array($progress) ? self::targetState($progress['dnsRecords'][$index]['stage'] ?? 'ready') : $entry['record']['content'].' ← '.$plan['newIp']);
             }
             foreach ($plan['directHosts'] as $index => $host) {
                 $fields['هاست مستقیم '.($index + 1).' · '.$host['remark']] = is_array($result)
                     ? self::targetState($result['directHosts'][$index]['stage'] ?? 'unverified')
-                    : $host['address'].' ← '.$plan['newIp'];
+                    : (is_array($progress) ? self::targetState($progress['directHosts'][$index]['stage'] ?? 'ready') : $host['address'].' ← '.$plan['newIp']);
+            }
+
+            if (is_array($progress)) {
+                foreach ($progress['nodeTargets'] as $index => $node) {
+                    $fields['نود '.($index + 1).' · '.$node['name']] = self::targetState($node['stage']);
+                }
             }
 
             return $fields;
@@ -688,6 +710,26 @@ final readonly class AdminArianetFloatingIpUi
                 'unverified' => 'تأیید نشد',
                 default => 'انجام نشده',
             };
+        }
+
+        return $fields;
+    }
+
+    /** @return array<string,string> */
+    private static function failureFields(mixed $failure): array
+    {
+        if (! is_array($failure)) {
+            return [];
+        }
+        $fields = ['علت آخرین توقف' => CriticalOperationLog::REASONS[$failure['reason_code'] ?? ''] ?? 'نیازمند بررسی'];
+        if (in_array($failure['diagnostic'] ?? null, CriticalOperationLog::INFRASTRUCTURE_DETAILS, true)) {
+            $fields['جزئیات علت'] = $failure['diagnostic'];
+        }
+        if (is_int($failure['http_status'] ?? null) && $failure['http_status'] >= 400 && $failure['http_status'] <= 599) {
+            $fields['کد پاسخ'] = (string) $failure['http_status'];
+        }
+        if (isset(CriticalOperationLog::STAGES[$failure['stage'] ?? ''])) {
+            $fields['مرحله خطا'] = CriticalOperationLog::STAGES[$failure['stage']];
         }
 
         return $fields;

@@ -444,6 +444,28 @@ final class CriticalOperationLog
         }
     }
 
+    /** Safe diagnostic evidence for an existing private operation receipt.
+     *
+     * @return array<string,int|string>
+     */
+    public static function infrastructureFailureDetails(Throwable $exception): array
+    {
+        $details = ['reason_code' => self::reason($exception)] + self::infrastructureDetails($exception);
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            $status = self::providerHttpStatus($cause);
+            if ($status === null && $cause instanceof ArianetCloudWriteRejected
+                && preg_match('/\AArianet Cloud write was rejected \(HTTP ([45][0-9]{2})\)\.\z/D', $cause->getMessage(), $match) === 1) {
+                $status = (int) $match[1];
+            }
+            if ($status !== null) {
+                $details['http_status'] = $status;
+                break;
+            }
+        }
+
+        return $details;
+    }
+
     /** @return array<string,string> */
     public static function infrastructureDetails(Throwable $exception): array
     {

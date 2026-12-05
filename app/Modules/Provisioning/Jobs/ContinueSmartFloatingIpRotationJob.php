@@ -56,9 +56,12 @@ final class ContinueSmartFloatingIpRotationJob implements ShouldBeUnique, Should
 
     public function failed(?Throwable $exception): void
     {
-        if ($exception !== null) {
-            CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $this->operationId], $exception);
+        try {
+            app(ManageSmartFloatingIpRotation::class)->workerFailed($this->actorId, $this->operationId, $exception);
+        } finally {
+            if ($exception !== null) {
+                CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $this->operationId], $exception);
+            }
         }
-        app(ManageSmartFloatingIpRotation::class)->workerFailed($this->actorId, $this->operationId);
     }
 }

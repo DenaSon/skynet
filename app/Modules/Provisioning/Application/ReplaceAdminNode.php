@@ -611,8 +611,11 @@ final readonly class ReplaceAdminNode
                         throw $exception;
                     }
                     $state['stage'] = 'partial';
+                    if ($rotationId !== null) {
+                        $state['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => $stage];
+                    }
                     $persist($state);
-                    CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
+                    CriticalOperationLog::failure('node_replacement', $stage, $rotationId === null ? [] : ['operation_id' => $rotationId], $exception, $target);
 
                     return $state;
                 }
