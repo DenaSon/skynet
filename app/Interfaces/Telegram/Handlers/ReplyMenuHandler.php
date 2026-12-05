@@ -187,6 +187,7 @@ final class ReplyMenuHandler
                 return true;
 
             case ReplyMenuLabels::NETWORK:
+            case ReplyMenuLabels::PREVIOUS_NETWORK:
                 if (! $actor->canManageRoles()) {
                     $this->deny($bot, $actor);
 

@@ -75,7 +75,10 @@ final class ReplyMenuLabels
 
     public const SERVERS = '🖥️ وضعیت سرورها';
 
-    public const NETWORK = '🖧 شبکه';
+    public const NETWORK = '🌐 شبکه';
+
+    /** Previously delivered Network reply keyboards remain routable. */
+    public const PREVIOUS_NETWORK = '🖧 شبکه';
 
     public const STATS = '📊 آمار و گزارش‌ها';
 
@@ -114,7 +117,7 @@ final class ReplyMenuLabels
             self::OLD_WALLET_PANEL, self::OLD_BUILDER_PANEL, self::PREVIOUS_BUILDER, self::USERS,
             self::ROLES, self::PLANS, self::PRODUCTS, self::SALES_SECTION,
             self::FINANCE_SECTION, self::SERVERS, self::STATS, self::DENABAN, self::MANAGEMENT_KPIS, self::TOPUPS, self::RECEIPTS, self::HOME,
-            self::DENABAN_RADAR, self::DASHBOARD, self::REPORTS, self::CONTROL_PANEL, self::FILTERING, self::NETWORK,
+            self::DENABAN_RADAR, self::DASHBOARD, self::REPORTS, self::CONTROL_PANEL, self::FILTERING, self::NETWORK, self::PREVIOUS_NETWORK,
         ];
     }
 }

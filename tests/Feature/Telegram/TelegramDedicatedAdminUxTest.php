@@ -193,7 +193,7 @@ it('keeps in-place Admin text menu edits for ordinary callbacks', function (): v
     app(MenuRenderer::class)->showAdmin($bot, $actor);
 });
 
-it('opens Network from the persistent root keyboard and preserves old report taps', function (): void {
+it('opens Network with the new globe label and preserves old Network and report taps', function (): void {
     config()->set('telegram.hybrid_menu_enabled', true);
     config()->set('super_admin.telegram_ids', ['984201', '984299']);
     Http::fake(['*' => Http::response([], 503)]);
@@ -203,7 +203,7 @@ it('opens Network from the persistent root keyboard and preserves old report tap
     $rootBot = mb04Bot(984201, $root);
     expect(mb04Labels(app(ReplyMenuRenderer::class)->adminKeyboard(
         app(ResolveTelegramActor::class)->handle(984201),
-    )))->toContain(ReplyMenuLabels::NETWORK);
+    )))->toContain('🌐 شبکه')->not->toContain(ReplyMenuLabels::PREVIOUS_NETWORK);
 
     $rootBot->hearText(ReplyMenuLabels::REPORTS)->reply()->assertCalled('sendRichMessage');
     // Previously delivered text buttons remain valid.
@@ -212,6 +212,8 @@ it('opens Network from the persistent root keyboard and preserves old report tap
     config()->set('services.remnawave.url', null);
     config()->set('services.remnawave.token', null);
     $rootBot->hearText(ReplyMenuLabels::NETWORK)->reply()
+        ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
+    $rootBot->hearText('🖧 شبکه')->reply()
         ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
 
     $ordinary = User::factory()->admin()->create();
@@ -320,6 +322,8 @@ it('shows root-only control panel routes in Inline and persistent menus without 
     $ordinaryBot = mb04Bot(984312, $ordinary);
     $ordinaryBot->hearText(ReplyMenuLabels::NETWORK)->reply()
         ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
+    $ordinaryBot->hearText(ReplyMenuLabels::PREVIOUS_NETWORK)->reply()
+        ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     $ordinaryBot->hearText(ReplyMenuLabels::CONTROL_PANEL)->reply()
         ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     $ordinaryBot->hearCallbackQueryData('menu:admin:control')->reply()
@@ -332,5 +336,6 @@ it('shows root-only control panel routes in Inline and persistent menus without 
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
     $ordinaryBot->setCommonChat(Chat::make(-984312, ChatType::GROUP));
     $ordinaryBot->hearText(ReplyMenuLabels::NETWORK)->reply()->assertNoReply();
+    $ordinaryBot->hearText(ReplyMenuLabels::PREVIOUS_NETWORK)->reply()->assertNoReply();
     $ordinaryBot->hearCallbackQueryData('menu:admin:control')->reply()->assertNoReply();
 });
