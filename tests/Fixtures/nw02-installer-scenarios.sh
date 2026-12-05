@@ -114,7 +114,13 @@ esac
 STUB
         ;;
 esac
-chmod +x "$work/bin/"* "$work/docker-stub"
+# Never chmod symlinks to host executables (GNU chmod follows them).
+for stub in "$work/bin/"*; do
+    if [ ! -L "$stub" ]; then
+        chmod +x "$stub"
+    fi
+done
+chmod +x "$work/docker-stub"
 if [ "$scenario" = preinstalled ]; then
     cp "$work/docker-stub" "$work/bin/docker"
 fi
