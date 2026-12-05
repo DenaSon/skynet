@@ -306,4 +306,3 @@ it('opens a duplicate floating IPv4 warning by its private operational link and 
         unlink($path);
     }
 });
-
