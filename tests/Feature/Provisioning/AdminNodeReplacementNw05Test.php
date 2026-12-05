@@ -21,6 +21,7 @@ use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueSmartFloatingIpRotationJob;
 use Closure;
+use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -38,7 +39,6 @@ use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
 use SergiX44\Nutgram\Testing\FakeNutgram;
-use GuzzleHttp\Psr7\Request as NutgramRequest;
 
 uses(RefreshDatabase::class);
 
@@ -2340,4 +2340,3 @@ it('shows the specific smart rotation preflight failure and recovery actions wit
         && ($context['diagnostic'] ?? null) === ($quota ? 'Floating IPv4 quota is exhausted.' : 'Cloudflare writes are disabled.'))
         ->once();
 })->with([true, false]);
-
