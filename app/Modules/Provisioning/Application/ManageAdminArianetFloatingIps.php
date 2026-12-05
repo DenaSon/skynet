@@ -862,7 +862,7 @@ final readonly class ManageAdminArianetFloatingIps
             return;
         }
         $snapshot = self::decode($row->snapshot);
-        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $snapshot): void {
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id): void {
             $row = $this->journalRow($id);
             if (! in_array($row->status, ['reserved', 'uncertain'], true)) {
                 return;
