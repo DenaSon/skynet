@@ -227,11 +227,12 @@ final readonly class ManageSmartFloatingIpRotation
      * Execute at most one checkpoint. False means the worker may poll again.
      * The child intent is stored atomically before its one-shot confirmation.
      */
-    public function advance(int $actor, int $id): bool
+    public function advance(int $actor, int $id, ?int &$delay = null): bool
     {
+        $delay = 10;
         $this->guard($actor);
 
-        return Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id): bool {
+        return Cache::lock('arianet:fip:rotation:'.$id, 120)->block(2, function () use ($actor, $id, &$delay): bool {
             $row = $this->row($actor, $id);
             $state = self::decode($row->snapshot);
             $stage = $row->status;
@@ -241,14 +242,19 @@ final readonly class ManageSmartFloatingIpRotation
 
             try {
                 if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating', ...self::RETIRE_PENDING], true)) {
-                    return $this->poll($actor, $id, $stage, $state);
+                    return $this->poll($actor, $id, $stage, $state, $delay);
                 }
                 if (in_array($stage, self::RETIRE_READY, true)) {
                     $this->retire($actor, $id, $stage, $state);
+                    $delay = 1;
 
                     return false;
                 }
-                $this->assertSource($actor, $state, $id);
+                // The ready stage only prepares a child. That child audits the
+                // exact approved target and revalidates it before any cutover.
+                if ($stage !== 'ready') {
+                    $this->assertSource($actor, $state, $id);
+                }
                 if ($stage === 'queued') {
                     $this->startChild($actor, $id, $stage, 'purchasing', $state, function () use ($actor, $state, $id): array {
                         $child = $this->floating->preparePurchase($actor, $state['datacenter'], rotationId: $id);
@@ -301,13 +307,17 @@ final readonly class ManageSmartFloatingIpRotation
                     });
                 }
 
+                $delay = 1;
+
                 return false;
             } catch (Throwable $exception) {
                 // In particular, do not replay a provider call after an unknown outcome.
                 $current = $this->row($actor, $id);
                 $currentState = self::decode($current->snapshot);
-                if (in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating', ...self::RETIRE_PENDING], true)
+                if (($current->status === $stage || in_array($stage, ['purchasing', 'assigning', 'configuring', 'activating', ...self::RETIRE_PENDING], true))
                     && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    $delay = 10;
+
                     return false;
                 }
                 // A duplicate may be entered in the bank after the initial check
@@ -365,10 +375,16 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @param array<string,mixed> $state */
-    private function poll(int $actor, int $id, string $stage, array $state): bool
+    private function poll(int $actor, int $id, string $stage, array $state, ?int &$delay = null): bool
     {
         $childId = $state['childId'];
         $child = $this->floating->status($actor, $childId);
+        if ($stage === 'activating' && $child['status'] === 'reserved' && ($child['snapshot']['stepwiseActivation'] ?? false) === true) {
+            $this->floating->advanceSmartActivation($actor, $childId, $id);
+            $delay = 1;
+
+            return false;
+        }
         if ($child['status'] === 'accepted'
             || (in_array($stage, ['configuring', 'activating', 'retiring_guest'], true) && in_array($child['status'], ['reserved', 'uncertain'], true))) {
             $this->floating->reconcile($actor, $childId);
@@ -385,6 +401,7 @@ final readonly class ManageSmartFloatingIpRotation
             return true;
         }
 
+        $delay = 1;
         if ($stage === 'purchasing') {
             $floatingId = $child['floatingId'];
             if (! is_int($floatingId) || $floatingId < 1) {
@@ -685,8 +702,7 @@ final readonly class ManageSmartFloatingIpRotation
     /** @return array<string,mixed> */
     private function source(int $actor, string $uuid, ?int $rotationId = null): array
     {
-        $plan = $this->replacement->previewSource($actor, $uuid, shared: true);
-        $match = $this->floating->activationCandidates($actor, $uuid, array_column($plan['nodes'] ?? [], 'uuid'));
+        ['plan' => $plan, 'match' => $match] = $this->floating->rotationSource($actor, $uuid);
         $server = $this->cloud->server($match['serverId'])['data'] ?? null;
         if (! is_array($server) || ($server['id'] ?? null) !== $match['serverId']
             || ($server['ipv4'] ?? null) !== $match['primaryIp']

@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Support\CriticalOperationLog;
+use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -150,7 +151,7 @@ final readonly class ManageAdminHosts
      *
      * @param  array<string,mixed>  $expected
      */
-    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false, ?int $rotationId = null): void
+    public function updateReplacementAddress(int $actorId, array $expected, string $address, bool $addressOnly = false, ?int $rotationId = null, ?Closure $beforeChange = null): void
     {
         $this->authorizeWrite($actorId);
         $uuid = self::uuid($expected['uuid'] ?? '');
@@ -164,7 +165,7 @@ final readonly class ManageAdminHosts
             throw ValidationException::withMessages(['host' => 'Invalid Host port.']);
         }
 
-        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address, $addressOnly, $rotationId): void {
+        Cache::lock('hosts:mutation', 60)->block(1, function () use ($actorId, $uuid, $expected, $address, $addressOnly, $rotationId, $beforeChange): void {
             SmartFloatingIpRotationGuard::assertFree(hostUuid: $uuid, address: $address, except: $rotationId);
             $current = $this->one($actorId, $uuid);
             $identity = array_intersect_key($expected, array_flip([
@@ -174,6 +175,7 @@ final readonly class ManageAdminHosts
                 throw ValidationException::withMessages(['host' => 'Host changed since replacement preview.']);
             }
             $this->authorizeWrite($actorId);
+            $beforeChange?->__invoke();
             $response = $this->factory->make()->call('HostsController_updateHost', body: [
                 'uuid' => $uuid,
                 'address' => $address,

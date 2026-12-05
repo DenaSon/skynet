@@ -504,60 +504,149 @@ final readonly class ReplaceAdminNode
         $state = $this->transferState($actorId, $current);
         $this->save($identifier, $state);
 
-        // Preserve the established DNS/Host/Node order. Stop after the first
-        // unverified outcome; never replay a write or hold a persistent IP lock.
-        $stage = 'dns_update';
-        $target = null;
-        try {
-            foreach ($state['dnsRecords'] as $index => $entry) {
-                $target = $entry['record']['id'];
-                $state['dnsRecords'][$index]['stage'] = 'uncertain';
-                $this->save($identifier, $state);
-                $this->dns->changeA(
-                    $actorId, $entry['zoneId'], $entry['zone'], $entry['record'],
-                    $state['newIp'], $entry['record']['proxied'],
-                    requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false, rotationId: $rotationId,
-                );
-                $state['dnsRecords'][$index]['stage'] = 'verified';
-                $this->save($identifier, $state);
-            }
+        do {
+            $state = $this->transferStep($actorId, $state, fn (array $next) => $this->save($identifier, $next), $rotationId);
+        } while ($state['stage'] === 'applying');
+        $this->closeCompleted($actorId, $identifier, $state);
+    }
 
-            foreach ($state['directHosts'] as $index => $host) {
-                $stage = 'host_address';
-                $target = $host['uuid'];
-                $state['directHosts'][$index]['stage'] = 'uncertain';
-                $this->save($identifier, $state);
-                $this->hosts->updateReplacementAddress($actorId, $host, $state['newIp'], addressOnly: true, rotationId: $rotationId);
-                $state['directHosts'][$index]['stage'] = 'verified';
-                $this->save($identifier, $state);
-            }
-
-            $stage = 'node_address';
-            $state['nodeAddressStage'] = 'uncertain';
-            $this->save($identifier, $state);
-            foreach ($state['nodeTargets'] as $index => $member) {
-                $target = $member['uuid'];
-                $state['nodeTargets'][$index]['stage'] = 'uncertain';
-                $this->save($identifier, $state);
-                if ($member['targetAddress'] !== $member['address']) {
-                    $this->nodes->updateReplacementAddress($actorId, $member, $member['targetAddress'], addressOnly: true, rotationId: $rotationId);
-                }
-                if (count($state['nodeTargets']) > 1 && ! $this->verifiedNodeTarget($actorId, $member, $state['newIp'])) {
-                    throw new RuntimeException('Shared Node endpoint is not verified.');
-                }
-                app(NetworkIpRegistry::class)->capturePrimary('node_management', $member['uuid'], $state['newIp'], $state['oldIp']);
-                $state['nodeTargets'][$index]['stage'] = 'verified';
-                $this->save($identifier, $state);
-            }
-            $state['nodeAddressStage'] = 'verified';
-            $state['stage'] = 'completed';
-        } catch (Throwable $exception) {
-            $state['stage'] = 'partial';
-            CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
+    /**
+     * Initialize a durable ready-address receipt from the fresh, verified plan.
+     *
+     * @param  array<string,mixed>  $expected
+     * @param  array<string,mixed>  $current
+     * @return array<string,mixed>
+     */
+    public function beginReadyTransfer(int $actorId, array $expected, array $current): array
+    {
+        $this->access->handle($actorId);
+        if ($this->transferTargets($current) !== $this->transferTargets($expected)) {
+            throw new NodeReplacementPreflightFailed('Replacement inventory changed after confirmation; review it again.');
         }
 
-        $this->save($identifier, $state);
-        $this->closeCompleted($actorId, $identifier, $state);
+        return $this->transferState($actorId, $current);
+    }
+
+    /**
+     * Execute one target using the existing address leases and shared writers.
+     * The caller persists the receipt in its existing durable child journal.
+     *
+     * @param  array<string,mixed>  $state
+     * @param  Closure(array<string,mixed>):void  $persist
+     * @return array<string,mixed>
+     */
+    public function advanceReadyTransfer(int $actorId, string $identifier, array $state, Closure $persist, int $rotationId): array
+    {
+        $this->access->handle($actorId);
+        $this->key($identifier);
+        if (($state['owner'] ?? null) !== $actorId || $state['stage'] !== 'applying') {
+            throw new RuntimeException('Replacement checkpoint is not executable.');
+        }
+        $ips = [$state['oldIp'], $state['newIp']];
+        sort($ips, SORT_STRING);
+
+        return Cache::lock('nw05:replace:'.$identifier, 300)->block(2, fn (): array => Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, fn (): array => Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $state, $persist, $rotationId): array {
+            SmartFloatingIpRotationGuard::assertFree(address: $state['oldIp'], except: $rotationId);
+            SmartFloatingIpRotationGuard::assertFree(address: $state['newIp'], except: $rotationId);
+
+            return $this->transferStep($actorId, $state, $persist, $rotationId);
+        })));
+    }
+
+    /**
+     * Shared transfer executor: claim the exact target before its PATCH, then
+     * persist verification. A claimed target is never replayed after interruption.
+     *
+     * @param  array<string,mixed>  $state
+     * @param  Closure(array<string,mixed>):void  $persist
+     * @return array<string,mixed>
+     */
+    private function transferStep(int $actorId, array $state, Closure $persist, ?int $rotationId): array
+    {
+        foreach (['dnsRecords', 'directHosts', 'nodeTargets'] as $collection) {
+            foreach ($state[$collection] as $entry) {
+                if (! in_array($entry['stage'], ['ready', 'verified'], true)) {
+                    $state['stage'] = 'partial';
+                    $persist($state);
+
+                    return $state;
+                }
+            }
+        }
+
+        foreach (['dnsRecords' => 'dns_update', 'directHosts' => 'host_address', 'nodeTargets' => 'node_address'] as $collection => $stage) {
+            foreach ($state[$collection] as $index => $entry) {
+                if ($entry['stage'] === 'verified') {
+                    continue;
+                }
+                $target = $collection === 'dnsRecords' ? $entry['record']['id'] : $entry['uuid'];
+                $claim = function () use (&$state, $collection, $index, $persist): void {
+                    $state[$collection][$index]['stage'] = 'uncertain';
+                    if ($collection === 'nodeTargets') {
+                        $state['nodeAddressStage'] = 'uncertain';
+                    }
+                    $persist($state);
+                };
+                try {
+                    if ($collection === 'dnsRecords') {
+                        $this->dns->changeA($actorId, $entry['zoneId'], $entry['zone'], $entry['record'],
+                            $state['newIp'], $entry['record']['proxied'], beforeChange: $claim,
+                            requireUniqueHostname: true, compareTargetOnly: true, reportFailure: false, rotationId: $rotationId);
+                    } elseif ($collection === 'directHosts') {
+                        $this->hosts->updateReplacementAddress($actorId, $entry, $state['newIp'],
+                            addressOnly: true, rotationId: $rotationId, beforeChange: $claim);
+                    } else {
+                        if ($entry['targetAddress'] !== $entry['address']) {
+                            $this->nodes->updateReplacementAddress($actorId, $entry, $entry['targetAddress'],
+                                addressOnly: true, beforeChange: $claim, rotationId: $rotationId);
+                        }
+                        if (count($state['nodeTargets']) > 1 && ! $this->verifiedNodeTarget($actorId, $entry, $state['newIp'])) {
+                            throw new RuntimeException('Shared Node endpoint is not verified.');
+                        }
+                        app(NetworkIpRegistry::class)->capturePrimary('node_management', $entry['uuid'], $state['newIp'], $state['oldIp']);
+                    }
+                } catch (Throwable $exception) {
+                    if ($rotationId !== null && $state[$collection][$index]['stage'] === 'ready'
+                        && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                        throw $exception;
+                    }
+                    $state['stage'] = 'partial';
+                    $persist($state);
+                    CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
+
+                    return $state;
+                }
+
+                $state[$collection][$index]['stage'] = 'verified';
+                $persist($state);
+
+                return $state;
+            }
+        }
+
+        $state['nodeAddressStage'] = 'verified';
+        $state['stage'] = 'completed';
+        $persist($state);
+
+        return $state;
+    }
+
+    /** @param array<string,mixed> $state
+     * @return array<string,mixed>
+     */
+    public function readyTransferResult(int $actorId, array $state): array
+    {
+        $this->access->handle($actorId);
+        if (($state['owner'] ?? null) !== $actorId) {
+            throw new RuntimeException('Replacement checkpoint belongs to another operator.');
+        }
+        try {
+            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
+        } catch (Throwable) {
+            $node = ['connected' => false, 'disabled' => false, 'name' => $state['node']['name'], 'address' => '—'];
+        }
+
+        return $this->progressResult($state, $node);
     }
 
     /**

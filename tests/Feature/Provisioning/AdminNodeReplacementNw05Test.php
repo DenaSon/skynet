@@ -2040,7 +2040,23 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
     $ready = fip04aReady(false);
     config()->set('services.arianet_cloud.smart_rotation_enabled', true);
     Queue::fake();
-    $remote = nw05ReplacementApi(failDnsWrite: $failDnsWrite, cloud: fip05bCloud());
+    $remote = nw05ReplacementApi(failDnsWrite: $failDnsWrite, beforeMutation: static function (Request $request): void {
+        if ($request->method() !== 'PATCH') {
+            return;
+        }
+        $row = DB::table('arianet_cloud_floating_operations')->where('operation', 'activate')->where('status', 'reserved')->first();
+        expect($row)->not->toBeNull();
+        $transfer = json_decode($row->snapshot, true, flags: JSON_THROW_ON_ERROR)['transferState'];
+        $claimed = collect([...$transfer['dnsRecords'], ...$transfer['directHosts'], ...$transfer['nodeTargets']])
+            ->where('stage', 'uncertain')->values();
+        expect($claimed)->toHaveCount(1);
+        $target = $claimed[0];
+        if (isset($target['record'])) {
+            expect($request->url())->toEndWith('/dns_records/'.$target['record']['id']);
+        } else {
+            expect($request['uuid'])->toBe($target['uuid']);
+        }
+    }, cloud: fip05bCloud());
     $guest = Mockery::mock(FloatingIpv4Guest::class);
     $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
     foreach (['configure', 'inspect'] as $mode) {
@@ -2060,6 +2076,7 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
     $intent = $rotation->prepare($actor, NW05_NODE);
     expect(array_column($intent['snapshot']['plan']['dnsRecords'], 'hostname'))->toBe(['fr.coreflare.ir', 'xhttp.coreflare.ir'])
         ->and(nw05MutationCount())->toBe(0);
+    expect(collect(Http::recorded())->filter(static fn (array $pair): bool => $pair[0]->method() === 'GET' && $pair[0]->url() === 'https://rw.nw05.test/api/nodes/'.NW05_NODE))->toHaveCount(1);
     $rotation->confirm($actor, $intent['id'], $intent['token']);
     Queue::assertPushed(ContinueSmartFloatingIpRotationJob::class);
     expect(nw05MutationCount())->toBe(0)
@@ -2071,8 +2088,16 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
     expect($rotation->advance($actor, $intent['id']))->toBeFalse();
     expect(fn () => SmartFloatingIpRotationGuard::assertFree(floatingId: 85))->toThrow(RuntimeException::class)
         ->and($registry->nodeHistory('208.67.220.220'))->toBeNull();
-    for ($i = 0; $i < 9; $i++) {
-        if ($rotation->advance($actor, $intent['id'])) {
+    for ($i = 0; $i < 25; $i++) {
+        $before = nw05MutationCount();
+        $done = $rotation->advance($actor, $intent['id']);
+        expect(nw05MutationCount() - $before)->toBeLessThanOrEqual(1);
+        $state = $rotation->status($actor, $intent['id']);
+        if ($state['status'] === 'activating') {
+            $child = app(ManageAdminArianetFloatingIps::class)->status($actor, $state['snapshot']['childId']);
+            Cache::forget('nw05:state:'.$child['snapshot']['cutoverId']);
+        }
+        if ($done) {
             break;
         }
     }
@@ -2139,7 +2164,7 @@ it('FIP-05C retires only the approved old floating resource after TTL and a real
     $intent = $rotation->prepare($actor, NW05_NODE);
     expect($intent['snapshot']['retirement']['id'])->toBe(81);
     $rotation->confirm($actor, $intent['id'], $intent['token']);
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 25; $i++) {
         if ($rotation->advance($actor, $intent['id'])) {
             break;
         }
@@ -2242,7 +2267,7 @@ it('rotates a shared ingress once and preserves separate management endpoints', 
     $rotation->confirm($actor, $intent['id'], $intent['token']);
     expect($rotation->recent($actor, NW05_OTHER_NODE))->toBe($intent['id'])
         ->and(fn () => SmartFloatingIpRotationGuard::assertFree(nodeUuid: NW05_OTHER_NODE))->toThrow(RuntimeException::class);
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 25; $i++) {
         if ($rotation->advance($actor, $intent['id'])) {
             break;
         }
@@ -2451,3 +2476,86 @@ it('replaces an abandoned unconfirmed smart rotation preview without another res
         ->and(nw05MutationCount())->toBe(0);
     Queue::assertNothingPushed();
 });
+
+it('continues a durable ready transfer after a transient read but never replays an interrupted claimed target', function (bool $claimed): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $cloud = fip05bCloud();
+    $failRead = false;
+    $remote = nw05ReplacementApi(cloud: static function (Request $request) use ($cloud, &$failRead) {
+        if ($failRead && $request->method() === 'GET' && str_ends_with($request->url(), '/floating-ips/85')) {
+            return Http::response([], 503);
+        }
+
+        return $cloud($request);
+    });
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn([
+        'knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture',
+    ]);
+    foreach (['configure', 'inspect'] as $mode) {
+        $guest->shouldReceive('run')->once()->with(NW05_OLD_IP, '208.67.220.220', 85, NW05_OLD_IP.' ssh-ed25519 fixture', 'SHA256:fixture', $mode)
+            ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    }
+    $guest->shouldReceive('assertTcpReady')->once();
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $rotation->prepare($actor, NW05_NODE);
+    $rotation->confirm($actor, $intent['id'], $intent['token']);
+    $childId = null;
+    $snapshot = [];
+    for ($i = 0; $i < 25; $i++) {
+        expect($rotation->advance($actor, $intent['id']))->toBeFalse();
+        $parent = $rotation->status($actor, $intent['id']);
+        if ($parent['status'] !== 'activating') {
+            continue;
+        }
+        $childId = $parent['snapshot']['childId'];
+        $snapshot = $ops->status($actor, $childId)['snapshot'];
+        if (($snapshot['transferState']['dnsRecords'][0]['stage'] ?? null) === 'verified') {
+            break;
+        }
+    }
+    expect($childId)->not->toBeNull()
+        ->and(array_column($snapshot['transferState']['dnsRecords'], 'stage'))->toBe(['verified', 'ready'])
+        ->and(nw05MutationCount())->toBe(3);
+    Cache::forget('nw05:state:'.$snapshot['cutoverId']);
+
+    if ($claimed) {
+        // Simulate process death after the next target was durably claimed.
+        // Even a still-old GET value must not authorize repeating its PATCH.
+        $snapshot['transferState']['dnsRecords'][1]['stage'] = 'uncertain';
+        DB::table('arianet_cloud_floating_operations')->where('id', $childId)->update([
+            'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+        ]);
+        expect($rotation->advance($actor, $intent['id']))->toBeFalse()
+            ->and($ops->status($actor, $childId)['status'])->toBe('uncertain');
+        expect($rotation->advance($actor, $intent['id']))->toBeTrue();
+        $rotation->inspect($actor, $intent['id']);
+        expect($rotation->status($actor, $intent['id'])['status'])->toBe('review')
+            ->and(nw05MutationCount())->toBe(3)
+            ->and($remote->records[NW05_RECORD_XHTTP]['content'])->toBe(NW05_OLD_IP);
+
+        return;
+    }
+
+    $failRead = true;
+    $delay = null;
+    expect($rotation->advance($actor, $intent['id'], $delay))->toBeFalse()
+        ->and($delay)->toBe(10)
+        ->and($ops->status($actor, $childId)['status'])->toBe('reserved')
+        ->and(array_column($ops->status($actor, $childId)['snapshot']['transferState']['dnsRecords'], 'stage'))->toBe(['verified', 'ready'])
+        ->and(nw05MutationCount())->toBe(3);
+    $failRead = false;
+    for ($i = 0; $i < 10; $i++) {
+        if ($rotation->advance($actor, $intent['id'], $delay)) {
+            break;
+        }
+        expect($delay)->toBe(1);
+    }
+    expect($rotation->status($actor, $intent['id'])['status'])->toBe('switched')
+        ->and(nw05MutationCount())->toBe(5);
+})->with([false, true]);
