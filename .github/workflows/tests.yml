@@ -150,6 +150,7 @@ jobs:
         uses: ./.github/actions/php-validation
         with:
           php-version: '8.4'
+          test-processes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '4' || '1' }}
           run-frontend: 'true'
 
   php85:

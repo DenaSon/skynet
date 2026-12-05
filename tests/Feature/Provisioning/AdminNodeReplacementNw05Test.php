@@ -20,7 +20,6 @@ use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueSmartFloatingIpRotationJob;
-use Closure;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
