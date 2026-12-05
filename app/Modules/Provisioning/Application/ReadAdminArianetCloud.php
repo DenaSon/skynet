@@ -161,9 +161,17 @@ final readonly class ReadAdminArianetCloud
         $this->access->handle($actorId);
         $dc = self::floatingDatacenter($datacenter);
         $row = $this->floatingCatalogRows()[$dc] ?? null;
-        if ($row === null || $row['supported'] !== true || $row['ipv4'] === null
-            || $row['used'] === null || $row['limit'] === null || $row['used'] >= $row['limit']) {
-            throw new RuntimeException('Floating IPv4 price, support or quota cannot be verified.');
+        if ($row === null || $row['supported'] !== true) {
+            throw new RuntimeException('Floating IPv4 support is unavailable or unverified.');
+        }
+        if ($row['ipv4'] === null) {
+            throw new RuntimeException('Floating IPv4 price cannot be verified.');
+        }
+        if ($row['used'] === null || $row['limit'] === null) {
+            throw new RuntimeException('Floating IPv4 quota cannot be verified.');
+        }
+        if ($row['used'] >= $row['limit']) {
+            throw new RuntimeException('Floating IPv4 quota is exhausted.');
         }
 
         return ['datacenter' => $dc, 'hourly' => $row['ipv4']['hourly'], 'monthly' => $row['ipv4']['monthly']];

@@ -21,6 +21,7 @@ use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueSmartFloatingIpRotationJob;
 use Closure;
+use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -37,6 +38,7 @@ use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
+use SergiX44\Nutgram\Testing\FakeNutgram;
 
 uses(RefreshDatabase::class);
 
@@ -2291,3 +2293,50 @@ it('does not buy an address if the approved shared ingress changed before confir
         ->and(nw05MutationCount())->toBe(0);
     Queue::assertNothingPushed();
 });
+
+it('shows the specific smart rotation preflight failure and recovery actions without a purchase', function (bool $quota): void {
+    fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    config()->set('telegram_notifications.operational_alerts_enabled', false);
+    Log::spy();
+    $cloud = fip05bCloud();
+    nw05ReplacementApi(cloud: static function (Request $request) use ($cloud) {
+        if (str_ends_with($request->url(), '/limits')) {
+            return Http::response(['data' => [['datacenter' => 'ovh', 'limits' => [
+                ['resource' => 'floating_ips', 'used' => 5, 'limit' => 5],
+            ]]]]);
+        }
+
+        return $cloud($request);
+    });
+    if (! $quota) {
+        config()->set('services.cloudflare.dns_writes_enabled', false);
+    }
+    $bot = Nutgram::fake();
+    require base_path('app/Interfaces/Telegram/routes/admin.php');
+    $bot->setCommonUser(TelegramUser::make(985501, false, 'Root'));
+    $bot->setCommonChat(Chat::make(985501, ChatType::PRIVATE));
+    $bot->hearCallbackQueryData('f5:begin:'.NW05_NODE)->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($quota): bool {
+            $payload = FakeNutgram::getActualData($request);
+            $rich = is_string($payload['rich_message'] ?? null)
+                ? json_decode($payload['rich_message'], true, flags: JSON_THROW_ON_ERROR)
+                : ($payload['rich_message'] ?? []);
+            $html = (string) ($rich['html'] ?? $payload['text'] ?? '');
+            $buttons = json_encode($payload['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+
+            return str_contains($html, $quota ? 'Floating IPv4 quota is exhausted.' : 'Cloudflare writes are disabled.')
+                && str_contains($html, $quota ? 'سهمیه آی‌پی شناور این دیتاسنتر پر شده است.' : 'مجوز تغییر DNS غیرفعال است.')
+                && str_contains($buttons, 'f5:begin:'.NW05_NODE)
+                && str_contains($buttons, 'fip:list:1')
+                && str_contains($buttons, 'syslog:list:all:1')
+                && ! str_contains($buttons, 'f5:confirm:')
+                && ! str_contains($html, 'fip04a-test-token');
+        }, index: 1);
+
+    expect(nw05MutationCount())->toBe(0)
+        ->and(DB::table('arianet_cloud_floating_operations')->where('operation', 'rotation')->count())->toBe(0);
+    Log::shouldHaveReceived('error')->withArgs(static fn (string $message, array $context): bool => $message === 'denagate.operation.cloud_operation'
+        && ($context['diagnostic'] ?? null) === ($quota ? 'Floating IPv4 quota is exhausted.' : 'Cloudflare writes are disabled.'))
+        ->once();
+})->with([true, false]);
