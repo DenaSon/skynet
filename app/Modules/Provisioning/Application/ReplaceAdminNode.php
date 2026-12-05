@@ -512,8 +512,9 @@ final readonly class ReplaceAdminNode
 
     /**
      * Initialize a durable ready-address receipt from the fresh, verified plan.
-     * @param array<string,mixed> $expected
-     * @param array<string,mixed> $current
+     *
+     * @param  array<string,mixed>  $expected
+     * @param  array<string,mixed>  $current
      * @return array<string,mixed>
      */
     public function beginReadyTransfer(int $actorId, array $expected, array $current): array
@@ -529,8 +530,9 @@ final readonly class ReplaceAdminNode
     /**
      * Execute one target using the existing address leases and shared writers.
      * The caller persists the receipt in its existing durable child journal.
-     * @param array<string,mixed> $state
-     * @param Closure(array<string,mixed>):void $persist
+     *
+     * @param  array<string,mixed>  $state
+     * @param  Closure(array<string,mixed>):void  $persist
      * @return array<string,mixed>
      */
     public function advanceReadyTransfer(int $actorId, string $identifier, array $state, Closure $persist, int $rotationId): array
@@ -543,21 +545,20 @@ final readonly class ReplaceAdminNode
         $ips = [$state['oldIp'], $state['newIp']];
         sort($ips, SORT_STRING);
 
-        return Cache::lock('nw05:replace:'.$identifier, 300)->block(2, fn (): array =>
-            Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, fn (): array =>
-                Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $state, $persist, $rotationId): array {
-                    SmartFloatingIpRotationGuard::assertFree(address: $state['oldIp'], except: $rotationId);
-                    SmartFloatingIpRotationGuard::assertFree(address: $state['newIp'], except: $rotationId);
+        return Cache::lock('nw05:replace:'.$identifier, 300)->block(2, fn (): array => Cache::lock(ManageAdminArianetOperations::hostLock($ips[0]), 300)->block(2, fn (): array => Cache::lock(ManageAdminArianetOperations::hostLock($ips[1]), 300)->block(2, function () use ($actorId, $state, $persist, $rotationId): array {
+            SmartFloatingIpRotationGuard::assertFree(address: $state['oldIp'], except: $rotationId);
+            SmartFloatingIpRotationGuard::assertFree(address: $state['newIp'], except: $rotationId);
 
-                    return $this->transferStep($actorId, $state, $persist, $rotationId);
-                })));
+            return $this->transferStep($actorId, $state, $persist, $rotationId);
+        })));
     }
 
     /**
      * Shared transfer executor: claim the exact target before its PATCH, then
      * persist verification. A claimed target is never replayed after interruption.
-     * @param array<string,mixed> $state
-     * @param Closure(array<string,mixed>):void $persist
+     *
+     * @param  array<string,mixed>  $state
+     * @param  Closure(array<string,mixed>):void  $persist
      * @return array<string,mixed>
      */
     private function transferStep(int $actorId, array $state, Closure $persist, ?int $rotationId): array

@@ -2076,8 +2076,7 @@ it('FIP-05B rotates one paid IPv4 through a durable queue and two domains, or re
     $intent = $rotation->prepare($actor, NW05_NODE);
     expect(array_column($intent['snapshot']['plan']['dnsRecords'], 'hostname'))->toBe(['fr.coreflare.ir', 'xhttp.coreflare.ir'])
         ->and(nw05MutationCount())->toBe(0);
-    expect(collect(Http::recorded())->filter(static fn (array $pair): bool =>
-        $pair[0]->method() === 'GET' && $pair[0]->url() === 'https://rw.nw05.test/api/nodes/'.NW05_NODE))->toHaveCount(1);
+    expect(collect(Http::recorded())->filter(static fn (array $pair): bool => $pair[0]->method() === 'GET' && $pair[0]->url() === 'https://rw.nw05.test/api/nodes/'.NW05_NODE))->toHaveCount(1);
     $rotation->confirm($actor, $intent['id'], $intent['token']);
     Queue::assertPushed(ContinueSmartFloatingIpRotationJob::class);
     expect(nw05MutationCount())->toBe(0)

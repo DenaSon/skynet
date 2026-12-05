@@ -85,7 +85,8 @@ final readonly class ManageAdminArianetFloatingIps
 
     /**
      * Reuse the already audited management endpoint within this execution.
-     * @param list<string> $sharedNodes
+     *
+     * @param  list<string>  $sharedNodes
      * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
      */
     private function matchActivation(int $actor, string $uuid, string $ip, array $sharedNodes): array
