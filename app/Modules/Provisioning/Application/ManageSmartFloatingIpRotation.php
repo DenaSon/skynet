@@ -803,7 +803,8 @@ final readonly class ManageSmartFloatingIpRotation
     /**
      * Release a failed intent only when its purchase provably never started
      * or was definitively rejected. All possible paid outcomes keep review.
-     * @param array<string,mixed> $state
+     *
+     * @param  array<string,mixed>  $state
      */
     private function stop(int $id, string $stage, array $state): void
     {
