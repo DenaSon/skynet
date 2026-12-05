@@ -68,7 +68,6 @@ import os
 import re
 import signal
 import subprocess
-import time
 from pathlib import Path
 
 
@@ -170,7 +169,11 @@ def main():
             return waiter.wait(timeout=2)
         except subprocess.TimeoutExpired:
             if len(seen) < 2:
-                recover(seen)
+                try:
+                    recover(seen)
+                except OSError:
+                    # If inspection is unavailable, retain the bounded wait.
+                    pass
 
 
 if __name__ == "__main__":
