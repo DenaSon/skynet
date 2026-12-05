@@ -351,10 +351,15 @@ final readonly class ManageNodeInstallation
                     $access['authMode'] ?? 'password',
                 );
                 if ($remote !== 'unknown') {
-                    $state['state'] = $remote;
+                    $reason = NodeSshInstaller::failureReason($remote);
+                    $state['state'] = $reason !== null ? 'failed' : $remote;
+                    if ($reason !== null) {
+                        $state['failureReason'] = $reason;
+                    }
                     $this->persist($identifier, $state);
-                    if ($remote === 'failed') {
-                        CriticalOperationLog::failure('node_installation', 'install_result', [], new RuntimeException('Node installation reported failure.'));
+                    if ($state['state'] === 'failed') {
+                        $message = $reason !== null ? 'Node installation failed: '.$reason : 'Node installation reported failure.';
+                        CriticalOperationLog::failure('node_installation', 'install_result', [], new RuntimeException($message));
                     }
                     if ($remote === 'running') {
                         Cache::forget('nw02:access:'.$identifier);
@@ -369,7 +374,7 @@ final readonly class ManageNodeInstallation
             'id' => $identifier,
             'name' => $state['name'],
             'state' => $state['state'],
-        ];
+        ] + (isset($state['failureReason']) ? ['failureReason' => $state['failureReason']] : []);
     }
 
     /**
