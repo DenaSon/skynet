@@ -124,7 +124,7 @@ final readonly class ManageAdminArianetOperations
     }
 
     /** Check the Cloud journal pointer when entering a Node workflow. */
-    public static function assertNoHostOperation(string $ip, ?int $rotationId = null): void
+    public static function assertNoHostOperation(string $ip, ?int $rotationId = null, ?int $verifiedServerId = null): void
     {
         SmartFloatingIpRotationGuard::assertFree(address: $ip, except: $rotationId);
         if (Schema::hasTable(self::TABLE)) {
@@ -136,14 +136,73 @@ final readonly class ManageAdminArianetOperations
                 throw new RuntimeException('A Cloud server operation is awaiting review.');
             }
         }
-        if (Schema::hasTable('arianet_cloud_ipv4_changes')
-            && DB::table('arianet_cloud_ipv4_changes')->whereNotNull('active_server_id')
-                ->where('status', '!=', 'prepared')
-                ->where(function (Builder $query) use ($ip): void {
-                    $query->where('old_ipv4', $ip)->orWhere('new_ipv4', $ip);
-                })->exists()) {
+        if (! Schema::hasTable('arianet_cloud_ipv4_changes')) {
+            return;
+        }
+        $changes = DB::table('arianet_cloud_ipv4_changes')->useWritePdo()->whereNotNull('active_server_id')
+            ->where('status', '!=', 'prepared')
+            ->where(function (Builder $query) use ($ip): void {
+                $query->where('old_ipv4', $ip)->orWhere('new_ipv4', $ip);
+            })->get();
+        foreach ($changes as $change) {
+            if ($verifiedServerId !== null && (int) $change->cloud_server_id !== $verifiedServerId
+                && self::retireMissingIpv4Coordination($change)) {
+                continue;
+            }
+
             throw new RuntimeException('A Cloud IPv4 change is awaiting review.');
         }
+    }
+
+    /**
+     * Only callers with a freshly verified current server may retire a
+     * historical address conflict. An authoritative missing-server response,
+     * not list absence or age alone, is required. Preserve every journal field
+     * and prevent a concurrent coordination claim from being superseded.
+     */
+    private static function retireMissingIpv4Coordination(object $change): bool
+    {
+        if ($change->status !== 'awaiting_coordination'
+            || (int) $change->active_server_id !== (int) $change->cloud_server_id) {
+            return false;
+        }
+        $checkpoint = $change->coordination_state;
+        if ($checkpoint !== null) {
+            $state = json_decode($checkpoint, true, flags: JSON_THROW_ON_ERROR);
+            if (! is_array($state)) {
+                return false;
+            }
+            $legacy = in_array($state['version'] ?? null, [1, 2], true);
+            $pending = ChangeAdminArianetIpv4::pendingAutomatic($checkpoint) !== null;
+            if (! $legacy && ! $pending && (! ChangeAdminArianetIpv4::isAutomatic($checkpoint)
+                || ! is_array($state['steps'] ?? null) || $state['steps'] === [])) {
+                return false;
+            }
+            if (isset($state['steps']) && ! is_array($state['steps'])) {
+                return false;
+            }
+            foreach ($state['steps'] ?? [] as $step) {
+                if (! is_array($step) || ! in_array($step['state'] ?? null, ['ready', 'verified'], true)) {
+                    // A claimed, ambiguous Node/DNS write still requires review.
+                    return false;
+                }
+            }
+        }
+        if (! app(ArianetCloudReadClient::class)->serverMissing((int) $change->cloud_server_id)) {
+            return false;
+        }
+        $query = DB::table('arianet_cloud_ipv4_changes')->where('id', $change->id)
+            ->where('status', 'awaiting_coordination')->where('active_server_id', $change->active_server_id)
+            ->where('updated_at', $change->updated_at);
+        if ($checkpoint === null) {
+            $query->whereNull('coordination_state');
+        } elseif (DB::connection()->getDriverName() === 'mysql') {
+            $query->whereRaw('coordination_state = CAST(? AS JSON)', [$checkpoint]);
+        } else {
+            $query->where('coordination_state', $checkpoint);
+        }
+
+        return $query->update(['status' => 'superseded', 'active_server_id' => null, 'updated_at' => now()]) === 1;
     }
 
     /** Original purchase stays immutable; only a completed upgrade can supersede its plan. */
@@ -243,7 +302,10 @@ final readonly class ManageAdminArianetOperations
                 try {
                     // Recheck the complete dependency snapshot after acquiring the IP lock.
                     $snapshot = $this->snapshot($actor, $serverId, $row->operation, $row->target ?? '');
-                    self::assertNoHostOperation($ip);
+                    if ($snapshot['ipv4'] !== $ip) {
+                        throw new RuntimeException('Cloud preflight changed; review a fresh request.');
+                    }
+                    self::assertNoHostOperation($ip, verifiedServerId: $serverId);
                 } catch (Throwable) {
                     $this->expirePrepared((int) $row->id);
                     throw new RuntimeException('Cloud preflight changed; review a fresh request.');

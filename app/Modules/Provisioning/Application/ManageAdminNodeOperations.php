@@ -59,7 +59,9 @@ final readonly class ManageAdminNodeOperations
         // One in-flight operation per Node, even if two Super Admins press
         // different confirmation buttons. Lock expiry covers the HTTP timeout.
         Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $mode, $expected, $changes): void {
-            SmartFloatingIpRotationGuard::assertFree(nodeUuid: $expected['uuid'], address: $changes['address'] ?? null);
+            if ($mode !== 'reset') {
+                SmartFloatingIpRotationGuard::assertFree(nodeUuid: $expected['uuid'], address: $changes['address'] ?? null);
+            }
             $actual = $this->nodes->one($actorId, $expected['uuid']);
             if ($actual !== $expected) {
                 throw ValidationException::withMessages(['node' => 'Node changed since confirmation.']);

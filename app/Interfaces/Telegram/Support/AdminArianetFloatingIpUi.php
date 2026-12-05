@@ -134,6 +134,7 @@ final readonly class AdminArianetFloatingIpUi
             'completed' => 'تعویض و حذف آی‌پی قبلی تأیید شد',
             'duplicate' => 'آی‌پی تکراری؛ متوقف شد', 'review' => 'نیازمند بررسی',
             'reviewed' => 'بررسی بسته شد', 'cancelled' => 'لغو شد', 'expired' => 'منقضی شد',
+            'failed' => 'متوقف شد؛ خرید انجام نشد',
         ];
         $fields = [
             'وضعیت' => $labels[$status] ?? 'نامشخص',
@@ -175,6 +176,7 @@ final readonly class AdminArianetFloatingIpUi
             'retained' => 'تعویض موفق است اما شرایط پاک‌سازی تأیید نشد. مرحله آخر را بررسی کنید؛ هزینه آی‌پی حذف‌نشده ممکن است ادامه داشته باشد.',
             'review' => 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
             'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. وضعیت منابع را در آخرین رسید بررسی کنید.',
+            'failed' => 'هیچ خریدی برای این عملیات ثبت نشده است و رزرو آزاد شد. پس از بررسی گزارش علت، می‌توانید پیش‌نمایش جدید بگیرید.',
             default => 'وضعیت از سوابق ثبت‌شده خوانده می‌شود. می‌توانید از این صفحه خارج شوید.',
         };
         if (in_array($status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating', 'retire_ready', 'retiring_guest', 'guest_retired', 'retiring_assignment', 'assignment_retired', 'retiring_resource'], true)

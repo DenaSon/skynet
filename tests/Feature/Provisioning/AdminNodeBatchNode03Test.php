@@ -12,6 +12,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
@@ -351,4 +352,21 @@ it('replaces older single-node and create drafts when starting bulk management',
         ->and(Cache::get('node02:draft:'.$root->id))->toBeNull()
         ->and(Cache::get('node03:draft:'.$root->id)['stage'])->toBe('select');
     expect(node03Writes())->toBe(0);
+});
+
+it('allows traffic resets and ordering during a rotation without releasing endpoint protection', function (): void {
+    $root = node03Root();
+    config()->set('services.remnawave.writes_enabled', true);
+    node03Fake();
+    DB::table('arianet_cloud_floating_operations')->insert([
+        'actor_user_id' => $root->id, 'active_key' => 'rotation:90',
+        'operation' => 'rotation', 'token_hash' => hash('sha256', 'node03-rotation'),
+        'snapshot' => json_encode(['serverId' => 90, 'uuid' => NODE03_A], JSON_THROW_ON_ERROR),
+        'status' => 'assigning', 'expires_at' => now()->addMinutes(10), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $action = app(ManageAdminNodeBatch::class);
+    $action->perform($root->id, 'reset', node03List(), [NODE03_A]);
+    $action->perform($root->id, 'reorder', node03List(), [NODE03_B, NODE03_A]);
+    expect(fn () => $action->perform($root->id, 'restart', node03List(), [NODE03_A]))->toThrow(RuntimeException::class)
+        ->and(node03Writes())->toBe(2);
 });

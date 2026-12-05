@@ -130,8 +130,6 @@ final readonly class ChangeAdminArianetIpv4
 
             return Cache::lock(ManageAdminArianetOperations::hostLock($row->old_ipv4), 600)->block(2, function () use ($actorId, $serverId, $row): array {
                 ManageAdminArianetOperations::assertHostAvailable($row->old_ipv4);
-                ManageAdminArianetOperations::assertNoHostOperation($row->old_ipv4);
-
                 // Re-read the complete dependency view under the IP lock.
                 $fresh = $this->verifiedPreview($actorId, $serverId);
                 if (self::isStandalone($row->coordination_state) !== $fresh['standalone']
@@ -142,6 +140,8 @@ final readonly class ChangeAdminArianetIpv4
                     ]);
                     throw new RuntimeException('Cloud or related records changed; review a new preview.');
                 }
+
+                ManageAdminArianetOperations::assertNoHostOperation($row->old_ipv4, verifiedServerId: $serverId);
 
                 return $this->dispatchConfirmed($actorId, $serverId, $row);
             });

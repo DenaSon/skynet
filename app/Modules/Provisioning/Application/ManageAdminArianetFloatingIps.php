@@ -597,7 +597,7 @@ final readonly class ManageAdminArianetFloatingIps
         }
         ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $snapshot['rotationId'] ?? null);
         foreach (array_unique([$snapshot['targetIp'], $old, $snapshot['ip']]) as $ip) {
-            ManageAdminArianetOperations::assertNoHostOperation($ip, $snapshot['rotationId'] ?? null);
+            ManageAdminArianetOperations::assertNoHostOperation($ip, $snapshot['rotationId'] ?? null, $snapshot['serverId']);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
         $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip'], shared: isset($snapshot['rotationId']));
@@ -710,7 +710,7 @@ final readonly class ManageAdminArianetFloatingIps
                 }
                 SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id'], except: $rotationId);
                 ManageAdminArianetOperations::assertNoActive($snapshot['serverId'], $rotationId);
-                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], $rotationId);
+                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], $rotationId, $snapshot['serverId']);
                 ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
             } catch (Throwable $exception) {
                 $this->transition($id, 'prepared', 'expired', true);

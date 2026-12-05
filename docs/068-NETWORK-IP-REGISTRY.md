@@ -51,3 +51,5 @@ Use the existing bank membership definition (manual entries or historical Node a
 ## Smart rotation retirement (FIP-05C)
 
 The old Node assignment remains historical after cutover and removal of the provider resource. Never erase bank history during retirement. Use the existing fresh per-IP regional observation (clear after switch, within 30 minutes) as reachability evidence, not client authentication or VPN connectivity. Actual client acceptance is distinct. A missing or unhealthy observation preserves the old IP without holding the server reservation.
+
+IP reliability phase 1 (2026-12-05): historical bank membership is never itself a Cloud ownership reservation. An authoritative former-server not-found result and a verified current ownership context may supersede an obsolete unclaimed IPv4 coordination checkpoint without deleting history. Smart rotation failures proven to precede a paid purchase release the local reservation; uncertain paid outcomes remain protected. Bank duplicate policy, membership, allocation dates and health evidence are unchanged.

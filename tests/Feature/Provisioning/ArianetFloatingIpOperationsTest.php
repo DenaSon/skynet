@@ -450,3 +450,31 @@ it('FIP-05A does not replay a prepared or uncertain purchase checkpoint after in
         ->and($rotation->status($actor->id, $id)['status'])->toBe('review')
         ->and(fip02Mutations())->toBe($dispatch ? 1 : 0);
 })->with([false, true]);
+
+it('expires only a bound undispatched child purchase and releases its parent after a worker interruption', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    $id = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
+        'actor_user_id' => $actor->id, 'active_key' => 'rotation:90',
+        'operation' => 'rotation', 'token_hash' => hash('sha256', 'undispatched-parent'),
+        'snapshot' => json_encode(['serverId' => 90], JSON_THROW_ON_ERROR),
+        'status' => 'queued', 'expires_at' => now()->addMinutes(10), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $child = $ops->preparePurchase($actor->id, 'ovh', rotationId: $id);
+    DB::table('arianet_cloud_floating_operations')->where('id', $id)->update([
+        'status' => 'purchasing',
+        'snapshot' => json_encode(['serverId' => 90, 'childId' => $child['id'], 'receipts' => ['purchasing' => $child['id']]], JSON_THROW_ON_ERROR),
+    ]);
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $rotation->workerFailed($actor->id, $id);
+
+    expect($rotation->status($actor->id, $id)['status'])->toBe('failed')
+        ->and($ops->status($actor->id, $child['id'])['status'])->toBe('expired')
+        ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(0)
+        ->and(fn () => $ops->confirm($actor->id, $child['id'], $child['token']))->toThrow(RuntimeException::class)
+        ->and($ops->preparePurchase($actor->id, 'ovh')['id'])->not->toBe($child['id'])
+        ->and(fip02Mutations())->toBe(0);
+});

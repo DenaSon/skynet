@@ -77,9 +77,12 @@ final readonly class ManageSmartFloatingIpRotation
         $token = bin2hex(random_bytes(12));
 
         $id = DB::transaction(function () use ($actor, $snapshot, $token, $key): int {
+            // An unconfirmed preview is not a paid operation. Allow the same
+            // operator to replace it; confirmation and expiry race by status CAS.
             DB::table(self::TABLE)->where('active_key', $key)->where('operation', self::OPERATION)
-                ->where('status', 'prepared')->where('expires_at', '<=', now())
-                ->update(['status' => 'expired', 'active_key' => null, 'updated_at' => now()]);
+                ->where('status', 'prepared')->where(function ($query) use ($actor): void {
+                    $query->where('expires_at', '<=', now())->orWhere('actor_user_id', $actor);
+                })->update(['status' => 'expired', 'active_key' => null, 'updated_at' => now()]);
             if (DB::table(self::TABLE)->where('active_key', $key)->exists()) {
                 throw new RuntimeException('A smart rotation already requires attention.');
             }
@@ -202,7 +205,7 @@ final readonly class ManageSmartFloatingIpRotation
             }
             $state = self::decode($row->snapshot);
             $state['reviewStage'] = $row->status;
-            $this->save($id, $row->status, in_array($row->status, self::RETIRE_READY, true) ? 'retained' : 'review', $state);
+            $this->stop($id, $row->status, $state);
         });
     }
 
@@ -319,7 +322,7 @@ final readonly class ManageSmartFloatingIpRotation
                 $currentState['reviewStage'] = $current->status;
                 // A failed preflight before dispatch must not leave the Node
                 // reserved indefinitely. Retain the old address and report it.
-                $this->save($id, $current->status, in_array($current->status, self::RETIRE_READY, true) ? 'retained' : 'review', $currentState);
+                $this->stop($id, $current->status, $currentState);
                 $ids = ['operation_id' => $id, 'server_id' => $currentState['serverId']];
                 if (is_int($currentState['childId'] ?? null)) {
                     $ids['child_id'] = $currentState['childId'];
@@ -377,7 +380,7 @@ final readonly class ManageSmartFloatingIpRotation
         if ($child['status'] !== 'completed') {
             $state['reviewStage'] = $stage;
             $state['childStatus'] = $child['status'];
-            $this->save($id, $stage, 'review', $state);
+            $this->stop($id, $stage, $state);
 
             return true;
         }
@@ -710,7 +713,7 @@ final readonly class ManageSmartFloatingIpRotation
             }
         }
         foreach (array_unique([$match['primaryIp'], $match['currentIp']]) as $ip) {
-            ManageAdminArianetOperations::assertNoHostOperation($ip, $rotationId);
+            ManageAdminArianetOperations::assertNoHostOperation($ip, $rotationId, $match['serverId']);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
         if ($plan['oldIp'] !== $match['currentIp'] || $plan['node']['disabled'] === true) {
@@ -797,11 +800,38 @@ final readonly class ManageSmartFloatingIpRotation
         return $row;
     }
 
+    /**
+     * Release a failed intent only when its purchase provably never started
+     * or was definitively rejected. All possible paid outcomes keep review.
+     *
+     * @param  array<string,mixed>  $state
+     */
+    private function stop(int $id, string $stage, array $state): void
+    {
+        $terminal = $stage === 'queued' && ! isset($state['childId']) && empty($state['receipts']) && ! isset($state['newFloatingId']);
+        if ($stage === 'purchasing' && isset($state['childId'], $state['receipts']['purchasing'])
+            && $state['childId'] === $state['receipts']['purchasing'] && ! isset($state['newFloatingId'])) {
+            $child = DB::table(self::TABLE)->where('id', $state['childId'])->where('operation', 'create')
+                ->where('snapshot->rotationId', $id)->whereNull('floating_id')->whereNull('action_id');
+            // A prepared child cannot have dispatched a provider POST. CAS
+            // against confirmation so only one of expiry or dispatch can win.
+            (clone $child)->where('status', 'prepared')->update([
+                'status' => 'expired', 'active_key' => null, 'updated_at' => now(),
+            ]);
+            $childStatus = (clone $child)->whereIn('status', ['expired', 'cancelled', 'failed'])->whereNull('active_key')->value('status');
+            $terminal = is_string($childStatus);
+            if ($terminal) {
+                $state['childStatus'] = $childStatus;
+            }
+        }
+        $this->save($id, $stage, $terminal ? 'failed' : (in_array($stage, self::RETIRE_READY, true) ? 'retained' : 'review'), $state);
+    }
+
     /** @param array<string,mixed> $state */
     private function save(int $id, string $from, string $to, array $state): void
     {
         $values = ['status' => $to, 'snapshot' => self::encode($state), 'updated_at' => now()];
-        if (in_array($to, ['switched', 'duplicate', 'reviewed', 'retained', 'completed'], true)
+        if (in_array($to, ['switched', 'duplicate', 'reviewed', 'retained', 'completed', 'failed'], true)
             || ($to === 'review' && in_array($state['reviewStage'] ?? null, self::RETIRE_PENDING, true))) {
             $values['active_key'] = null;
         }
