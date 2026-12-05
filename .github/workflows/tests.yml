@@ -135,7 +135,7 @@ jobs:
         run: git diff --check "${BASE_SHA}...${HEAD_SHA}"
 
   tests:
-    needs: [changes, formatting]
+    needs: changes
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: PHP 8.4
     runs-on: ubuntu-latest
@@ -154,7 +154,7 @@ jobs:
           run-frontend: 'true'
 
   php85:
-    needs: [changes, formatting]
+    needs: changes
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: PHP 8.5
     runs-on: ubuntu-latest
@@ -172,7 +172,7 @@ jobs:
           run-frontend: 'false'
 
   static-analysis:
-    needs: [changes, formatting]
+    needs: changes
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     name: Static analysis
     runs-on: ubuntu-latest
@@ -364,7 +364,7 @@ jobs:
           echo "Formatting correction committed. The new head must pass fresh PR CI."
 
   mysql-migration:
-    needs: [changes, formatting]
+    needs: changes
     if: ${{ needs.changes.outputs.mysql == 'true' }}
     name: MySQL migration and rollback
     runs-on: ubuntu-latest
