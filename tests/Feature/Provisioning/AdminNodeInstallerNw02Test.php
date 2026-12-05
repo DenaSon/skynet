@@ -650,7 +650,7 @@ it('NW-02 handles package readiness safely without touching a real host', functi
         $scenario,
     ]);
     $process->setTimeout(20);
-    $process->mustRun();
+    expect($process->mustRun()->getExitCode())->toBe(0);
 })->with([
     'clean', 'debian', 'preinstalled', 'cloud-ok', 'cloud-degraded',
     'cloud-timeout', 'cloud-failed', 'incomplete', 'audit-busy',
@@ -709,5 +709,5 @@ it('NW-02 releases only verified first-boot firewall dialogs and retains bounded
         base_path('resources/scripts/nw02-install-remote.sh'),
     ]);
     $process->setTimeout(20);
-    $process->mustRun();
+    expect($process->mustRun()->getExitCode())->toBe(0);
 });
