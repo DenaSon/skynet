@@ -295,10 +295,14 @@ it('opens a duplicate floating IPv4 warning by its private operational link and 
         $bot->setCommonChat(Chat::make(994801, ChatType::PRIVATE));
         $bot->hearText('/start ops_'.$id)->reply()
             ->assertRaw(static function (NutgramRequest $request) use ($id): bool {
-                $payload = json_encode(FakeNutgram::getActualData($request), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $payload = FakeNutgram::getActualData($request);
+                $rich = is_string($payload['rich_message'] ?? null)
+                    ? json_decode($payload['rich_message'], true, flags: JSON_THROW_ON_ERROR)
+                    : ($payload['rich_message'] ?? []);
+                $html = (string) ($rich['html'] ?? $payload['text'] ?? '');
 
-                return str_contains($payload, $id) && str_contains($payload, 'آی‌پی تکراری دریافت شد')
-                    && str_contains($payload, 'هشدار') && str_contains($payload, '#17');
+                return str_contains($html, $id) && str_contains($html, 'آی‌پی تکراری دریافت شد')
+                    && str_contains($html, 'هشدار') && str_contains($html, '#17');
             });
         $root->syncRoles(['member']);
         $bot->hearText('/start ops_'.$id)->reply()->assertReply('sendMessage', ['text' => 'دسترسی مجاز نیست.']);

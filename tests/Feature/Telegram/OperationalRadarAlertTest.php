@@ -176,7 +176,8 @@ it('reports a duplicate floating IPv4 as a warning with the same private correla
         ->and($job->context['reason_code'])->toBe('floating_ip_duplicate')
         ->and($job->context['error_id'])->toMatch('/^ERR-[A-F0-9]{16}$/D')
         ->and($job->context)->not->toHaveKeys(['exception_type', 'exception_location']);
-    Log::shouldHaveReceived('warning')->once()->with('denagate.operation.floating_ip_duplicate', $job->context);
+    Log::shouldHaveReceived('warning')->with('denagate.operation.floating_ip_duplicate', $job->context)->once();
+    Log::shouldHaveReceived('warning')->twice();
     Log::shouldNotHaveReceived('error');
 
     Http::fake(['*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]])]);
