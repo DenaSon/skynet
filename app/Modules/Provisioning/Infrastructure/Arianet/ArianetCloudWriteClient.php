@@ -264,7 +264,7 @@ final class ArianetCloudWriteClient
         // 5xx, 429, redirects and unexpected statuses can all be ambiguous.
         // Never include raw response bodies, headers or credential-bearing URLs.
         if ($response->redirect() || $response->status() >= 500 || $response->status() === 429) {
-            throw new ArianetCloudWriteUncertain('Arianet Cloud write outcome is unknown.');
+            throw new ArianetCloudWriteUncertain('Arianet Cloud write outcome is unknown.', $response->status());
         }
 
         if (in_array($response->status(), [400, 401, 402, 403, 404, 409, 422, 423], true)) {

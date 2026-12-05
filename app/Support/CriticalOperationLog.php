@@ -516,6 +516,8 @@ final class CriticalOperationLog
         $status = null;
         if ($exception instanceof RequestException) {
             $status = $exception->response->status();
+        } elseif ($exception instanceof ArianetCloudWriteUncertain) {
+            $status = $exception->getCode();
         } elseif ($exception instanceof RuntimeException && (
             in_array($exception->getMessage(), [
                 'Cloudflare request failed or returned an invalid response.',

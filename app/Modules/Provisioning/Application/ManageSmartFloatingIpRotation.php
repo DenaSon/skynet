@@ -378,6 +378,7 @@ final readonly class ManageSmartFloatingIpRotation
         $child = DB::transaction(function () use ($id, $from, $to, $state, $prepare): array {
             $child = $prepare();
             $state['childId'] = $child['id'];
+            unset($state['childStatus']);
             $state['receipts'][$to] = $child['id'];
             $this->save($id, $from, $to, $state);
 

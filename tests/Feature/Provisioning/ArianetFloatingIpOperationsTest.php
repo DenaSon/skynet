@@ -201,6 +201,7 @@ it('never resends uncertain purchases, permits explicit quiet review and disting
     expect($ops->status($actor->id, $intent['id'])['status'])->toBe('uncertain')
         ->and($ops->status($actor->id, $intent['id'])['snapshot']['lastFailure']['stage'])->toBe('cloud_write')
         ->and($ops->status($actor->id, $intent['id'])['snapshot']['lastFailure']['reason_code'])->toBe('provider_outcome_uncertain')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['lastFailure']['http_status'])->toBe(503)
         ->and(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class)
         ->and(fn () => $ops->reviewUnknown($actor->id, $intent['id']))->toThrow(RuntimeException::class);
     $ops->reconcile($actor->id, $intent['id']);
