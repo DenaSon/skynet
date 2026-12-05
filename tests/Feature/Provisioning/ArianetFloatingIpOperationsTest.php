@@ -199,6 +199,8 @@ it('never resends uncertain purchases, permits explicit quiet review and disting
     $intent = $ops->preparePurchase($actor->id, 'ovh');
     $ops->confirm($actor->id, $intent['id'], $intent['token']);
     expect($ops->status($actor->id, $intent['id'])['status'])->toBe('uncertain')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['lastFailure']['stage'])->toBe('cloud_write')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['lastFailure']['reason_code'])->toBe('provider_outcome_uncertain')
         ->and(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class)
         ->and(fn () => $ops->reviewUnknown($actor->id, $intent['id']))->toThrow(RuntimeException::class);
     $ops->reconcile($actor->id, $intent['id']);
@@ -212,6 +214,7 @@ it('never resends uncertain purchases, permits explicit quiet review and disting
     $ops->confirm($actor->id, $next['id'], $next['token']);
     expect($ops->status($actor->id, $next['id'])['status'])->toBe('failed')
         ->and($ops->status($actor->id, $next['id'])['failureCode'])->toBe('plan_sold_out')
+        ->and($ops->status($actor->id, $next['id'])['snapshot']['lastFailure']['reason_code'])->toBe('provider_rejected')
         ->and(fip02Mutations())->toBe(2);
 });
 
