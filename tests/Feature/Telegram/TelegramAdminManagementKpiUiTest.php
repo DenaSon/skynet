@@ -128,7 +128,8 @@ it('keeps root KPI accessible from Control Panel without replacing stats or othe
             $buttons = kpiUiPayload($request)['reply_markup']['inline_keyboard'];
 
             return ($buttons[0][0]['callback_data'] ?? null) === 'denaban:show'
-                && ($buttons[0][1]['callback_data'] ?? null) === 'stats:overview'
+                && ($buttons[0][1]['callback_data'] ?? null) === 'menu:admin:servers'
+                && ! str_contains(json_encode($buttons, JSON_THROW_ON_ERROR), 'stats:overview')
                 && ($buttons[2][0]['callback_data'] ?? null) === 'menu:admin:control'
                 && ! str_contains(json_encode($buttons, JSON_THROW_ON_ERROR), 'kpi:period:day')
                 && str_contains(json_encode($buttons, JSON_THROW_ON_ERROR), 'menu:admin:finance');
@@ -138,7 +139,9 @@ it('keeps root KPI accessible from Control Panel without replacing stats or othe
         ->assertRaw(static function (NutgramRequest $request): bool {
             $buttons = kpiUiPayload($request)['reply_markup']['inline_keyboard'] ?? [];
 
-            return ($buttons[0][0]['callback_data'] ?? null) === 'kpi:period:day';
+            return ($buttons[0][0]['callback_data'] ?? null) === 'kpi:period:day'
+                && ($buttons[1][1]['callback_data'] ?? null) === 'stats:overview'
+                && ! str_contains(json_encode($buttons, JSON_THROW_ON_ERROR), 'menu:admin:servers');
         }, index: 1);
 
     kpiUiBot(991903)->hearCallbackQueryData('menu:admin')->reply()
