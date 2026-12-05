@@ -181,9 +181,19 @@ final readonly class ManageAdminArianetOperations
             if (isset($state['steps']) && ! is_array($state['steps'])) {
                 return false;
             }
-            foreach ($state['steps'] ?? [] as $step) {
-                if (! is_array($step) || ! in_array($step['state'] ?? null, ['ready', 'verified'], true)) {
-                    // A claimed, ambiguous Node/DNS write still requires review.
+            foreach ($state['steps'] ?? [] as $index => $step) {
+                if (! is_array($step)) {
+                    return false;
+                }
+                if (($step['state'] ?? null) === 'uncertain'
+                    && ($state['stage'] ?? null) === 'historical_reviewed'
+                    && ($state['historicalReviewedStep'] ?? null) === $index
+                    && ChangeAdminArianetIpv4::isAutomatic($checkpoint)) {
+                    // Exact target observed by the owner after a confirmed
+                    // missing-server review; preserve the original claim.
+                    continue;
+                }
+                if (! in_array($step['state'] ?? null, ['ready', 'verified'], true)) {
                     return false;
                 }
             }

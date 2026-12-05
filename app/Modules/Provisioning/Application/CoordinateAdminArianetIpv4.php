@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
+use Carbon\CarbonImmutable;
 use App\Support\CriticalOperationLog;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Query\Builder;
@@ -77,7 +79,7 @@ final readonly class CoordinateAdminArianetIpv4
 
         return [
             'operationId' => (int) $row->id,
-            'stage' => $state['stage'],
+            'stage' => $row->status === 'superseded' ? 'superseded' : $state['stage'],
             'oldIp' => $state['oldIp'],
             'newIp' => $state['newIp'],
             'node' => is_string($state['node']['name'] ?? null) ? $state['node']['name'] : 'Node',
@@ -90,6 +92,7 @@ final readonly class CoordinateAdminArianetIpv4
             ], $state['steps']),
             'next' => $this->next($state),
             'priorIpHistory' => $state['priorIpHistory'] ?? null,
+            'lastFailure' => $state['lastFailure'] ?? null,
         ];
     }
 
@@ -368,12 +371,15 @@ final readonly class CoordinateAdminArianetIpv4
         return true;
     }
 
-    /** GET-only recovery for a step whose provider result was uncertain. */
+    /**
+     * GET-only recovery. False means a missing former server was reviewed:
+     * do not dispatch the historical plan again.
+     */
     public function reconcile(
         int $actorId,
         int $serverId,
         ?int $expectedOperationId = null,
-    ): void {
+    ): bool {
         $this->access->handle($actorId);
         if (! $this->readEnabled()) {
             throw new RuntimeException('Cloud coordination reads are unavailable.');
@@ -387,9 +393,32 @@ final readonly class CoordinateAdminArianetIpv4
             throw new RuntimeException('No ambiguous step is awaiting GET reconciliation.');
         }
 
-        $this->assertCloud($actorId, $serverId, $state);
+        try {
+            $this->assertCloud($actorId, $serverId, $state);
+        } catch (Throwable $exception) {
+            // An old missing server cannot satisfy normal reconciliation.
+            // Review the exact ambiguous target without claiming historical
+            // success or releasing the address before a verified new owner.
+            if (now()->lessThan(CarbonImmutable::parse($row->updated_at)->addMinutes(10))
+                || ! app(ArianetCloudReadClient::class)->serverMissing($serverId)) {
+                throw $exception;
+            }
+            $this->assertStepAtNewIp($actorId, $state, $index);
+            $state['stage'] = 'historical_reviewed';
+            $state['historicalReviewedStep'] = $index;
+            if ($this->checkpoint(DB::table(self::TABLE)->where('id', $row->id)
+                ->where('status', 'awaiting_coordination')->where('active_server_id', $serverId)
+                ->where('updated_at', $row->updated_at), $row->coordination_state)
+                ->update(['coordination_state' => self::encode($state), 'updated_at' => now()]) !== 1) {
+                throw new RuntimeException('Verified IPv4 step could not be committed to its journal.');
+            }
+
+            return false;
+        }
         $this->assertStepAtNewIp($actorId, $state, $index);
         $this->completeStep((int) $row->id, $serverId, $state, $index, $row->coordination_state);
+
+        return true;
     }
 
     /**
@@ -464,6 +493,14 @@ final readonly class CoordinateAdminArianetIpv4
         } catch (Throwable $exception) {
             if ($claimedJson === null && self::retryableReadFailure($exception)) {
                 throw $exception;
+            }
+            $saved = $claimedJson === null ? $state : $this->decode($claimedJson);
+            if ($saved !== null) {
+                $saved['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception)
+                    + ['stage' => $node ? 'node_address' : 'dns_update'];
+                $this->checkpoint(DB::table(self::TABLE)->where('id', $row->id)
+                    ->where('status', 'awaiting_coordination')->where('active_server_id', $serverId), $claimedJson ?? $row->coordination_state)
+                    ->update(['coordination_state' => self::encode($saved), 'updated_at' => now()]);
             }
             CriticalOperationLog::failure('ipv4_change', $node ? 'node_address' : 'dns_update', [
                 'operation_id' => (int) $row->id, 'server_id' => $serverId,

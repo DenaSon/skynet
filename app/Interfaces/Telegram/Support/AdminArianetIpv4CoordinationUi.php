@@ -86,6 +86,8 @@ final readonly class AdminArianetIpv4CoordinationUi
             'ready' => 'آماده اجرا',
             'applying' => 'در حال اجرا',
             'completed' => 'تکمیل‌شده',
+            'historical_reviewed' => 'نتیجه مرحله قدیمی بررسی شد',
+            'superseded' => 'عملیات قدیمی بسته شد',
         ];
         $stage = $stages[$state['stage']] ?? 'نیازمند بررسی نتیجه';
         $rows = self::row('وضعیت', $stage)
@@ -110,13 +112,13 @@ final readonly class AdminArianetIpv4CoordinationUi
 
         $buttons = InlineKeyboardMarkup::make();
         $index = $state['next'];
-        if ($state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'ready'
+        if (in_array($state['stage'], ['ready', 'applying'], true) && $state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'ready'
             && $this->coordination->enabled()) {
             $buttons->addRow(InlineKeyboardButton::make(
                 '🔄 اجرای خودکار مراحل',
                 callback_data: 'ari7:continue:'.$id.':'.$page.':'.$state['operationId'],
             ));
-        } elseif ($state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'uncertain'
+        } elseif ($state['stage'] === 'applying' && $state['owner'] && $index !== null && $state['steps'][$index]['state'] === 'uncertain'
             && $this->coordination->readEnabled()) {
             $buttons->addRow(InlineKeyboardButton::make(
                 '🔎 بررسی نتیجه (بدون تکرار)',
@@ -131,6 +133,16 @@ final readonly class AdminArianetIpv4CoordinationUi
 
         $notice = 'پس از تأیید IP نود و رکوردهای DNS، عملیات خودکار تکمیل می‌شود. '
             .'در نتیجه نامشخص، فقط وضعیت همان مرحله خوانده می‌شود و درخواست تکرار نخواهد شد.';
+        if (in_array($state['stage'], ['historical_reviewed', 'superseded'], true)) {
+            $notice = 'این عملیات دیگر اجرا نمی‌شود. نتیجه مشاهده‌شده، موفقیت درخواست قبلی یا تخصیص آی‌پی را ثابت نمی‌کند. رزرو قدیمی فقط با تأیید مالکیت سرور فعلی آزاد می‌شود.';
+        }
+        $failure = $state['lastFailure'] ?? null;
+        if (is_array($failure)) {
+            $reason = CriticalOperationLog::REASONS[$failure['reason_code'] ?? ''] ?? 'نیازمند بررسی';
+            $rows .= self::row('علت آخرین توقف', $reason);
+            $plain .= "\nعلت آخرین توقف: ".TelegramUi::escape($reason);
+            $buttons->addRow(InlineKeyboardButton::make('گزارش‌های سیستم', callback_data: 'syslog:list:all:1'));
+        }
         $history = $state['priorIpHistory'] ?? null;
         if (is_array($history)) {
             $notice .= "\n\n".NetworkIpWarning::format($history);
@@ -168,10 +180,9 @@ final readonly class AdminArianetIpv4CoordinationUi
 
                 return;
             }
-            if ($action === 'reconcile') {
-                $this->coordination->reconcile($actor, $id, $operationId);
+            if ($action !== 'reconcile' || $this->coordination->reconcile($actor, $id, $operationId)) {
+                $this->resumeAutomatic($actor, $id, $operationId);
             }
-            $this->resumeAutomatic($actor, $id, $operationId);
         } catch (Throwable $exception) {
             if ($action === 'reconcile' && ! CriticalOperationLog::expected($exception)) {
                 CriticalOperationLog::failure('ipv4_change', 'reconcile', [
