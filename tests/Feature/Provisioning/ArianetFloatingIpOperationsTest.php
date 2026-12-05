@@ -469,9 +469,13 @@ it('expires only a bound undispatched child purchase and releases its parent aft
         'snapshot' => json_encode(['serverId' => 90, 'childId' => $child['id'], 'receipts' => ['purchasing' => $child['id']]], JSON_THROW_ON_ERROR),
     ]);
     $rotation = app(ManageSmartFloatingIpRotation::class);
-    $rotation->workerFailed($actor->id, $id);
+    $rotation->workerFailed($actor->id, $id, new RuntimeException('secret provider payload must not be stored'));
+    $status = $rotation->status($actor->id, $id);
 
-    expect($rotation->status($actor->id, $id)['status'])->toBe('failed')
+    expect($status['status'])->toBe('failed')
+        ->and($status['snapshot']['reviewStage'])->toBe('purchasing')
+        ->and($status['snapshot']['lastFailure']['reason_code'])->toBe('unexpected_failure')
+        ->and(json_encode($status['snapshot'], JSON_THROW_ON_ERROR))->not->toContain('secret provider payload')
         ->and($ops->status($actor->id, $child['id'])['status'])->toBe('expired')
         ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(0)
         ->and(fn () => $ops->confirm($actor->id, $child['id'], $child['token']))->toThrow(RuntimeException::class)

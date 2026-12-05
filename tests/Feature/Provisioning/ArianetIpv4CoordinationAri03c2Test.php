@@ -7,6 +7,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ChangeAdminArianetIpv4;
 use App\Modules\Provisioning\Application\CoordinateAdminArianetIpv4;
 use App\Modules\Provisioning\Application\InspectAdminArianetIpv4Dependencies;
+use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Jobs\ContinueArianetIpv4ChangeJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
@@ -127,7 +128,7 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         'node' => $node, 'hosts' => $hosts, 'record' => $record, 'mutations' => [],
         'failDns' => false, 'failNode' => false, 'nodeWriteApplied' => false,
         'nodeReadStatus' => null, 'dnsReadStatus' => null, 'dnsDiscoveryStatus' => null,
-        'cloudActionReadStatus' => null,
+        'cloudActionReadStatus' => null, 'cloudMissing' => false,
         'extraDnsRecords' => [], 'peerCollision' => $peerCollision,
         'peerAddress' => 'nl01.coreflare.ir',
         'cloudIp' => ARI8_NEW, 'cloudActionStatus' => 'running', 'cloudPosts' => 0,
@@ -140,6 +141,10 @@ function ari8Provider(bool $shared = false, bool $legacy = false, bool $peerColl
         $cf = 'https://api.cloudflare.com/client/v4';
 
         if ($method === 'GET' && $url === 'https://api.ariaservice.net/cloud/v1/servers/'.ARI8_SERVER) {
+            if ($shared->cloudMissing) {
+                return Http::response(['code' => 'not_found'], 404);
+            }
+
             return Http::response(['data' => [
                 'id' => ARI8_SERVER, 'name' => 'Staging Germany', 'status' => 'running',
                 'datacenter' => 'ovh', 'ipv4' => $shared->cloudIp,
@@ -994,4 +999,38 @@ it('snapshots prior Node use before automatic coordination without counting the 
     expect($saved)->toBe($prior)
         ->and($registry->nodeHistory(ARI8_NEW)['count'])->toBe(2)
         ->and($api->mutations)->toBe(['node:'.ARI8_NODE, 'dns:fr.coreflare.ir']);
+});
+
+it('reviews only the verified historical claim after a missing former server without replay or fabricated bank capture', function (): void {
+    $root = ari8Ready();
+    $api = ari8Provider();
+    $api->failNode = true;
+    $api->nodeWriteApplied = true;
+    $actor = $root['user']->id;
+    $service = app(CoordinateAdminArianetIpv4::class);
+    $service->prepare($actor, ARI8_SERVER);
+    expect(fn () => $service->continueDns($actor, ARI8_SERVER))->toThrow(RuntimeException::class, 'reconciliation');
+
+    $api->cloudMissing = true;
+    expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class);
+    $this->travel(11)->minutes();
+    $api->node['address'] = ARI8_OLD;
+    expect(fn () => $service->reconcile($actor, ARI8_SERVER))->toThrow(RuntimeException::class)
+        ->and(fn () => ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW, verifiedServerId: ARI8_SERVER + 1))->toThrow(RuntimeException::class);
+
+    $api->node['address'] = ARI8_NEW;
+    expect($service->reconcile($actor, ARI8_SERVER))->toBeFalse()
+        ->and($service->status($actor, ARI8_SERVER)['stage'])->toBe('historical_reviewed')
+        ->and($service->status($actor, ARI8_SERVER)['steps'][0]['state'])->toBe('uncertain')
+        ->and($service->status($actor, ARI8_SERVER)['lastFailure']['reason_code'])->toBe('provider_unavailable')
+        ->and(app(NetworkIpRegistry::class)->findId(ARI8_NEW))->toBeNull()
+        ->and(fn () => $service->continueDns($actor, ARI8_SERVER))->toThrow(RuntimeException::class)
+        ->and(fn () => ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW))->toThrow(RuntimeException::class);
+
+    ManageAdminArianetOperations::assertNoHostOperation(ARI8_NEW, verifiedServerId: ARI8_SERVER + 1);
+
+    expect(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('superseded')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('active_server_id'))->toBeNull()
+        ->and($api->mutations)->toBe(['node:'.ARI8_NODE])
+        ->and($api->cloudPosts)->toBe(0);
 });

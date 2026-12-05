@@ -793,8 +793,13 @@ final readonly class ManageAdminArianetFloatingIps
                     // same checkpoint, never a provider write with unknown outcome.
                     throw $exception;
                 }
-                $this->transition($id, 'reserved', is_array($transfer) && self::transferStarted($transfer) ? 'uncertain' : 'expired',
-                    ! is_array($transfer) || ! self::transferStarted($transfer));
+                $saved['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception);
+                $started = is_array($transfer) && self::transferStarted($transfer);
+                $values = ['snapshot' => self::encode($saved), 'status' => $started ? 'uncertain' : 'expired', 'updated_at' => now()];
+                if (! $started) {
+                    $values['active_key'] = null;
+                }
+                DB::table(self::TABLE)->where('id', $id)->where('operation', 'activate')->where('status', 'reserved')->update($values);
                 CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id, 'server_id' => $snapshot['serverId']], $exception);
             }
         });

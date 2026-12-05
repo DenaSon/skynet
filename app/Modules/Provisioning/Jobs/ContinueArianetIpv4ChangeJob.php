@@ -74,7 +74,7 @@ final class ContinueArianetIpv4ChangeJob implements ShouldBeUnique, ShouldQueue
             if ($preparedNow) {
                 $state = $coordination->prepare($this->actorId, $this->serverId, $this->operationId);
             }
-            if ($state['stage'] === 'completed') {
+            if (in_array($state['stage'], ['completed', 'historical_reviewed', 'superseded'], true)) {
                 return;
             }
             if ($state['next'] !== null && $state['steps'][$state['next']]['state'] === 'uncertain') {
