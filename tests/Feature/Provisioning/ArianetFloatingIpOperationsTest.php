@@ -227,7 +227,7 @@ it('rejects unauthorized and disabled writes, exhausted quota and protected or b
     Http::assertNothingSent();
     config()->set('services.arianet_cloud.floating_operations_enabled', true);
     config()->set('fip02_fixture.used', 5);
-    expect(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class);
+    expect(fn () => $ops->preparePurchase($actor->id, 'ovh'))->toThrow(RuntimeException::class, 'Floating IPv4 quota is exhausted.');
     config()->set('fip02_fixture.running', true);
     expect(fn () => $ops->prepareOperation($actor->id, 81, 'assign', 90))->toThrow(RuntimeException::class)
         ->and(fip02Mutations())->toBe(0);

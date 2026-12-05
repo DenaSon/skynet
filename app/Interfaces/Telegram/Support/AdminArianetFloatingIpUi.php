@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
 use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
+use App\Support\CriticalOperationLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -60,7 +61,7 @@ final readonly class AdminArianetFloatingIpUi
                 'اثر انگشت را با کنسول و روش افزودن /32 را با راهنمای سرور تطبیق دهید. یک آی‌پی خریداری می‌شود؛ آی‌پی تکراری تخصیص نمی‌یابد. آی‌پی اصلی و مسیر خروجی حفظ می‌شوند. '
                 .(isset($state['retirement']) ? 'فقط آی‌پی شناور قبلی پس از تست واقعی اتصال، پایان مهلت کش و بررسی وابستگی‌ها حذف می‌شود. وابستگی‌های خارج از پنل و هاست‌های مستقیم را نیز بررسی کنید.' : 'آی‌پی قبلی حذف نخواهد شد.'));
         } catch (Throwable $exception) {
-            $this->rotationFailure($bot, $exception);
+            $this->rotationFailure($bot, $exception, 'پیش‌بررسی خرید و تعویض', uuid: $uuid);
         }
     }
 
@@ -79,7 +80,7 @@ final readonly class AdminArianetFloatingIpUi
             }
             $this->showRotation($bot, $actor, $id);
         } catch (Throwable $exception) {
-            $this->rotationFailure($bot, $exception);
+            $this->rotationFailure($bot, $exception, $cancel ? 'لغو پیش‌نمایش' : 'تأیید و ارسال به صف', id: $id ?? null);
         }
     }
 
@@ -102,7 +103,13 @@ final readonly class AdminArianetFloatingIpUi
             }
             $this->showRotation($bot, $actor, $id);
         } catch (Throwable $exception) {
-            $this->rotationFailure($bot, $exception);
+            $this->rotationFailure($bot, $exception, match ($mode) {
+                'resume' => 'ادامه عملیات',
+                'inspect' => 'بررسی نتیجه',
+                'close' => 'پایان بررسی',
+                'accept' => 'تأیید سلامت اتصال',
+                default => 'مشاهده وضعیت',
+            }, id: $id ?? null);
         }
     }
 
@@ -193,12 +200,66 @@ final readonly class AdminArianetFloatingIpUi
         $this->render($bot, '⚡ وضعیت تعویض هوشمند', $fields, $keyboard, $note);
     }
 
-    private function rotationFailure(Nutgram $bot, Throwable $exception): void
+    private function rotationFailure(Nutgram $bot, Throwable $exception, string $stage, ?string $uuid = null, ?int $id = null): void
     {
-        Log::warning('arianet.smart_rotation.unavailable', ['exception_type' => $exception::class]);
-        $this->render($bot, 'تعویض هوشمند قابل انجام یا بررسی نیست', [], InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('◀️ فهرست نودها', callback_data: 'node1:list:1')),
-            'وضعیت سرور، هزینه، سهمیه، دامنه‌ها و عملیات قبلی را بررسی کنید. اگر نتیجه نامشخص است خرید جدید انجام ندهید.');
+        $details = CriticalOperationLog::infrastructureDetails($exception);
+        $diagnostic = $details['diagnostic'] ?? '';
+        [$reason, $action] = match ($diagnostic) {
+            'Floating IPv4 quota is exhausted.' => ['سهمیه آی‌پی شناور این دیتاسنتر پر شده است.', 'فهرست آی‌پی‌های شناور را بررسی کنید. فقط پس از اطمینان از آزاد و بدون استفاده بودن آی‌پی اضافی، آن را با تأیید جداگانه حذف کنید؛ یا سهمیه را افزایش دهید.'],
+            'Floating IPv4 quota cannot be verified.' => ['سهمیه آی‌پی شناور از آریاسرویس تأیید نشد.', 'سهمیه دیتاسنتر را در پنل آریاسرویس بررسی کنید و سپس پیش‌بررسی را تکرار کنید.'],
+            'Floating IPv4 price cannot be verified.', 'Cloud Floating IP price cannot be verified.' => ['قیمت آی‌پی شناور تأیید نشد.', 'قیمت و امکان خرید در پنل آریاسرویس را بررسی کنید.'],
+            'Floating IPv4 support is unavailable or unverified.' => ['پشتیبانی آی‌پی شناور در دیتاسنتر تأیید نشد.', 'امکان ارائه آی‌پی شناور در دیتاسنتر سرور را بررسی کنید.'],
+            'A smart rotation already requires attention.', 'A smart Floating IPv4 rotation requires attention.', 'A competing Floating IPv4 operation is pending.', 'A previous Floating IP operation requires review.', 'Old Floating IPv4 has a pending operation.', 'Another smart rotation is pending.' => ['عملیات قبلی هنوز باز است.', 'وضعیت تعویض قبلی و سوابق آی‌پی شناور را بررسی کنید. عملیات نامشخص را بدون بررسی رسید نبندید.'],
+            'A Cloud server operation is awaiting review.', 'A Cloud IPv4 change is awaiting review.', 'A primary IPv4 change is pending.', 'A Node installation is active for this address.' => ['عملیات دیگری روی سرور یا آدرس در حال اجرا یا نیازمند بررسی است.', 'نتیجه عملیات سرور، تغییر آی‌پی اصلی یا نصب نود را بررسی کنید.'],
+            'An unrelated managed DNS record references this IPv4.' => ['رکورد DNS خارج از دامنه‌های مشمول به آی‌پی فعلی اشاره می‌کند.', 'رکوردهای A با آی‌پی فعلی را در کلادفلر با دامنه‌های نود و هاست‌های رمناویو تطبیق دهید؛ رکورد نامرتبط را خودسرانه حذف نکنید.'],
+            'Cloudflare writes are disabled.', 'Cloudflare DNS writes are disabled.' => ['مجوز تغییر DNS غیرفعال است.', 'تنظیم CLOUDFLARE_DNS_WRITES_ENABLED را بررسی کنید.'],
+            'The Node management hostname must remain DNS Only on port 2222.', 'Node management DNS is not DNS Only.' => ['دامنه مدیریتی نود باید در کلادفلر بدون پراکسی باشد.', 'فقط رکورد مدیریتی نود را بررسی کنید؛ وضعیت پراکسی دامنه‌های سرویس را تغییر ندهید.'],
+            'Current Node is not uniquely matched to a Cloud server.', 'Cloud Node link contradicts the selected address.', 'Cloud Node link contradicts the shared endpoint.' => ['ارتباط نود با سرور آریاسرویس تأیید نشد.', 'آدرس مدیریتی نود، آی‌پی‌های تخصیص‌یافته و اتصال ثبت‌شده سرور به نود را تطبیق دهید.'],
+            'Matched Cloud server is unavailable.', 'Smart rotation server identity is unverified.' => ['سرور مقصد آماده یا قابل تأیید نیست.', 'روشن بودن سرور، قفل نبودن آن و آی‌پی اصلی را در آریاسرویس بررسی کنید.'],
+            'Dedicated Node SSH key is unavailable.', 'SSH host identity unavailable.', 'SSH preflight failed.', 'Invalid SSH configuration.' => ['بررسی دسترسی SSH سرور ناموفق بود.', 'دسترسی کلید اختصاصی دناگیت و پورت ۲۲ سرور را بررسی کنید؛ کلید یا رمز را در تلگرام ارسال نکنید.'],
+            'Smart rotation confirmation is invalid or consumed.', 'Smart rotation confirmation expired or consumed.', 'Approved smart rotation targets or SSH identity changed.' => ['پیش‌نمایش قبلی معتبر نیست یا شرایط تغییر کرده است.', 'ابتدا وضعیت عملیات ثبت‌شده را بررسی کنید؛ در صورت عدم ارسال خرید، پیش‌نمایش جدید بگیرید.'],
+            'Smart rotation is not resumable.', 'Smart rotation is not awaiting review.', 'Smart rotation operation does not exist.', 'Review the unresolved child operation before closing.' => ['این اقدام برای وضعیت فعلی عملیات مجاز نیست.', 'وضعیت و جزئیات آخرین مرحله را دوباره بررسی کنید.'],
+            'Old Floating IPv4 retirement is not eligible.', 'Fresh regional reachability is not verified.' => ['شرایط حذف آی‌پی قبلی هنوز تأیید نشده است.', 'پایان مهلت کش، سلامت منطقه‌ای و اتصال واقعی سرویس‌ها را بررسی کنید.'],
+            'Floating IPv4 already belongs to the IP bank.' => ['آی‌پی در بانک ثبت شده است.', 'آی‌پی خریداری‌شده را از بخش آی‌پی‌های شناور بررسی کنید.'],
+            'Smart Floating IPv4 rotation is disabled.', 'Floating IPv4 activation is disabled.', 'Floating IP operations are disabled.' => ['مجوز تعویض هوشمند یا عملیات آی‌پی شناور غیرفعال است.', 'تنظیمات فعال‌سازی عملیات آی‌پی شناور و رمناویو را بررسی کنید.'],
+            'Provider jobs require an asynchronous database or Redis queue.' => ['صف پردازش عملیات آماده نیست.', 'تنظیمات صف و سلامت پردازشگر را بررسی کنید.'],
+            default => ['پیش‌شرط یا نتیجه عملیات تأیید نشد.', 'جزئیات گزارش را بررسی کنید. تا روشن شدن نتیجه، خرید جدید انجام ندهید.'],
+        };
+        $fields = ['مرحله' => $stage, 'علت توقف' => $reason];
+        if ($id !== null) {
+            $fields['عملیات'] = '#'.$id;
+        }
+        if ($diagnostic !== '') {
+            $fields['جزئیات علت'] = $diagnostic;
+        }
+        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
+            $status = CriticalOperationLog::providerHttpStatus($cause);
+            if ($status !== null) {
+                $fields['کد پاسخ'] = (string) $status;
+                break;
+            }
+        }
+        if (isset($details['exception_type'])) {
+            $fields['نوع استثنا'] = $details['exception_type'];
+        }
+        if (isset($details['exception_location'])) {
+            $fields['محل خطا'] = $details['exception_location'];
+        }
+
+        CriticalOperationLog::failure('cloud_operation', 'preflight', $id === null ? [] : ['operation_id' => $id], $exception, $uuid);
+        $keyboard = InlineKeyboardMarkup::make();
+        if ($id !== null) {
+            $keyboard->addRow(InlineKeyboardButton::make('مشاهده وضعیت عملیات', callback_data: 'f5:status:'.$id));
+        } elseif ($uuid !== null && CriticalOperationLog::validTarget($uuid)) {
+            $keyboard->addRow(InlineKeyboardButton::make('بررسی دوباره', callback_data: 'f5:begin:'.$uuid))
+                ->addRow(InlineKeyboardButton::make('بازگشت به نود', callback_data: 'node1:view:'.$uuid));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('آی‌پی‌های شناور', callback_data: 'fip:list:1'))
+            ->addRow(InlineKeyboardButton::make('هزینه‌ها و سهمیه', callback_data: 'fip:catalog:1'))
+            ->addRow(InlineKeyboardButton::make('سوابق عملیات آی‌پی', callback_data: 'fip2:history:0'))
+            ->addRow(InlineKeyboardButton::make('گزارش‌های سیستم', callback_data: 'syslog:list:all:1'))
+            ->addRow(InlineKeyboardButton::make('◀️ فهرست نودها', callback_data: 'node1:list:1'));
+        $this->render($bot, 'تعویض هوشمند متوقف شد', $fields, $keyboard, $action);
     }
 
     public function purchase(Nutgram $bot, string $dc): void

@@ -111,6 +111,41 @@ final class CriticalOperationLog
     // Only fixed application-authored diagnostics; never store raw upstream
     // responses, exception payloads, SQL or stack arguments.
     public const INFRASTRUCTURE_DETAILS = [
+        'Floating IPv4 support is unavailable or unverified.',
+        'Floating IPv4 price cannot be verified.',
+        'Floating IPv4 quota cannot be verified.',
+        'Floating IPv4 quota is exhausted.',
+        'Floating IPv4 price, support or quota cannot be verified.',
+        'A smart rotation already requires attention.',
+        'Smart rotation confirmation is invalid or consumed.',
+        'Smart rotation confirmation expired or consumed.',
+        'Smart rotation is not resumable.',
+        'Smart rotation is not awaiting review.',
+        'Old Floating IPv4 retirement is not eligible.',
+        'Another smart rotation is pending.',
+        'Only an unconfirmed rotation can be cancelled.',
+        'Review the unresolved child operation before closing.',
+        'Client acceptance is already consumed.',
+        'A Node installation is active for this address.',
+        'A Cloud server operation is awaiting review.',
+        'A Cloud IPv4 change is awaiting review.',
+        'Cloud operations migration is missing.',
+        'Cloud address inventory exceeds the bounded switch view.',
+        'Cloud address inventory changed during discovery.',
+        'Duplicate Cloud address inventory ID.',
+        'Provider jobs require an asynchronous database or Redis queue.',
+        'This replacement flow supports Nodes using the current fixed management port 2222 only.',
+        'The Node management hostname must remain DNS Only on port 2222.',
+        'A peer Node management hostname cannot be verified; manual review required.',
+        'Cloudflare request failed or returned an invalid response.',
+        'Arianet Cloud connection failed.',
+        'Arianet Cloud rate limit reached.',
+        'Managed DNS record identity is invalid.',
+        'Cloudflare zone identity is ambiguous.',
+        'Malformed or out-of-zone DNS record.',
+        'Invalid Cloud limit catalog.',
+        'Duplicate Cloud Floating IP quota.',
+        'Cloud Floating IP price cannot be verified.',
         'Dedicated Node SSH key is unavailable.',
         'SSH host identity unavailable.',
         'SSH preflight failed.',
@@ -403,7 +438,7 @@ final class CriticalOperationLog
     }
 
     /** @return array<string,string> */
-    private static function infrastructureDetails(Throwable $exception): array
+    public static function infrastructureDetails(Throwable $exception): array
     {
         $details = [];
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
