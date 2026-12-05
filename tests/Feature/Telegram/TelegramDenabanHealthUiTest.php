@@ -126,7 +126,7 @@ it('shows only the latest complete batch, status summaries and RTL Rich markup',
                 && str_contains($html, 'اختلال شناسایی شد')
                 && str_contains($html, 'پردازش صف')
                 && str_contains($html, '<table bordered striped compact>')
-                && str_contains($buttons, 'denaban:health:simple')
+                && ! str_contains($buttons, 'denaban:health:simple')
                 && str_contains($buttons, 'denaban:show')
                 && ! str_contains($html, 'hidden-secret-token')
                 && ! str_contains($html, 'sensitive service message')
@@ -187,7 +187,7 @@ it('shows bounded 24-hour status changes, approximate recovery duration and nati
             return ($rich['is_rtl'] ?? null) === true
                 && str_contains($html, 'تاریخچه سلامت')
                 && str_contains($html, 'حدود 5 دقیقه')
-                && str_contains($buttons, 'denaban:health-log-simple:1')
+                && ! str_contains($buttons, 'denaban:health-log-simple:1')
                 && str_contains($buttons, 'denaban:health')
                 && ! str_contains($html, 'hidden-secret-token')
                 && ! str_contains($html, 'sensitive service message');

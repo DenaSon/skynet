@@ -111,7 +111,7 @@ it('keeps filtering under root control panel and green Denaban first without cha
     $keyboard = app(ReplyMenuRenderer::class)->adminKeyboard($actor);
     $labels = array_map(static fn ($button): string => $button->text, array_merge(...$keyboard->keyboard));
     expect($labels)->toBe([
-        ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::REPORTS, ReplyMenuLabels::USERS,
+        ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::NETWORK, ReplyMenuLabels::USERS,
         ReplyMenuLabels::FINANCE_SECTION, ReplyMenuLabels::CONTROL_PANEL,
     ]);
     expect($keyboard->keyboard[0][0]->style)->toBe(ButtonStyle::SUCCESS);

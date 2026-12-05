@@ -186,6 +186,17 @@ final class ReplyMenuHandler
 
                 return true;
 
+            case ReplyMenuLabels::NETWORK:
+                if (! $actor->canManageRoles()) {
+                    $this->deny($bot, $actor);
+
+                    return true;
+                }
+
+                app(AdminProviderOverviewUi::class)->show($bot);
+
+                return true;
+
             case ReplyMenuLabels::SERVERS:
                 if (! $actor->allows('servers.view')) {
                     $this->deny($bot, $actor);

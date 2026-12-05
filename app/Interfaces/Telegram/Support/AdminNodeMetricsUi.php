@@ -54,11 +54,7 @@ final readonly class AdminNodeMetricsUi
             ->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی آمار', callback_data: 'metrics:refresh'))
             ->addRow(InlineKeyboardButton::make('📈 گزارش مصرف', callback_data: 'metrics:range:7'))
             ->addRow(InlineKeyboardButton::make('🖥️ مدیریت نودها', callback_data: 'node1:list:1'))
-            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'))
-            ->addRow(InlineKeyboardButton::make(
-                $simple ? '✨ نمای جدید' : '📝 نمای ساده',
-                callback_data: $simple ? 'metrics:refresh' : 'metrics:simple',
-            ));
+            ->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
         if (config('telegram.admin_node_widget_enabled', false) === true) {
             $keyboard->addRow(InlineKeyboardButton::make('نمای تعاملی نودها', callback_data: 'metrics:widget'));

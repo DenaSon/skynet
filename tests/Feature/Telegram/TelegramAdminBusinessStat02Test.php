@@ -222,6 +222,7 @@ it('opens 7/30 day Sales and People submenus and links back to existing stats', 
             && str_contains($html, '<footer>🕒 ')
             && str_contains($html, 'شارژ کیف پول و سفارش پرداخت‌نشده محاسبه نشده‌اند')
             && str_contains(json_encode($p['reply_markup'], JSON_THROW_ON_ERROR), 'stats:overview')
+            && str_contains(json_encode($p['reply_markup'], JSON_THROW_ON_ERROR), 'menu:admin:control')
             && ! isset($p['parse_mode']);
     }, index: 1);
     $bot->hearCallbackQueryData('stats:detail:people:30')->reply()->assertRaw(static function (NutgramRequest $req): bool {

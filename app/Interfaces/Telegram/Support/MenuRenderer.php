@@ -124,7 +124,7 @@ final class MenuRenderer
         if ($actor->canManageRoles()) {
             $keyboard->addRow(
                 InlineKeyboardButton::make('📡 دنابان', callback_data: 'denaban:show', style: ButtonStyle::SUCCESS),
-                InlineKeyboardButton::make('📈 گزارش‌ها', callback_data: 'stats:overview'),
+                InlineKeyboardButton::make(ReplyMenuLabels::NETWORK, callback_data: 'menu:admin:servers', style: ButtonStyle::PRIMARY),
             );
             $keyboard->addRow(
                 InlineKeyboardButton::make('👥 کاربران', callback_data: 'menu:admin:users'),
@@ -176,7 +176,7 @@ final class MenuRenderer
             );
         $keyboard->addRow(
             InlineKeyboardButton::make('📦 کاتالوگ', callback_data: 'menu:admin:sales'),
-            InlineKeyboardButton::make('🌐 شبکه', callback_data: 'menu:admin:servers'),
+            InlineKeyboardButton::make(ReplyMenuLabels::REPORTS, callback_data: 'stats:overview'),
         )
             ->addRow(
                 InlineKeyboardButton::make('💾 پشتیبان‌گیری', callback_data: 'admin:rwbackup:list:1'),

@@ -10,6 +10,7 @@ use App\Support\PersianCalendar;
 use Illuminate\Auth\Access\AuthorizationException;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
+use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
@@ -68,17 +69,13 @@ final readonly class AdminCommandCenterUi
         }
 
         $keyboard->addRow(
-            InlineKeyboardButton::make('🌐 شبکه', callback_data: 'menu:admin:servers'),
+            InlineKeyboardButton::make(ReplyMenuLabels::NETWORK, callback_data: 'menu:admin:servers', style: ButtonStyle::PRIMARY),
             InlineKeyboardButton::make('🩺 سلامت سیستم', callback_data: 'denaban:health'),
         );
         $keyboard->addRow(
             InlineKeyboardButton::make('🔄 بررسی دوباره', callback_data: 'denaban:show'),
             InlineKeyboardButton::make('◀️ مدیریت', callback_data: 'menu:admin'),
         );
-        $keyboard->addRow(InlineKeyboardButton::make(
-            $simple ? '✨ نمای جدید' : '📝 نمای ساده',
-            callback_data: $simple ? 'denaban:show' : 'denaban:simple',
-        ));
 
         if (! $simple && $snapshot !== null) {
             try {

@@ -178,7 +178,7 @@ final readonly class AdminBusinessReportUi
                 InlineKeyboardButton::make('👥 کاربران', callback_data: 'stats:detail:people:'.$days),
             )
             ->addRow(InlineKeyboardButton::make('📊 آمار کلی', callback_data: 'stats:overview'))
-            ->addRow(InlineKeyboardButton::make('◀️ مدیریت', callback_data: 'menu:admin'));
+            ->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control'));
     }
 
     private function render(

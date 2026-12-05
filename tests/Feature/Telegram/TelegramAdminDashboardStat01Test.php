@@ -165,7 +165,8 @@ it('shows a private root-only read-only dashboard using complete live provider s
         $p = stat01Payload($r);
 
         return str_contains(stat01RichHtml($p), '<footer>🕒 ')
-            && str_contains(json_encode($p['reply_markup'], JSON_THROW_ON_ERROR), 'stats:detail:sales:7');
+            && str_contains(json_encode($p['reply_markup'], JSON_THROW_ON_ERROR), 'stats:detail:sales:7')
+            && str_contains(json_encode($p['reply_markup'], JSON_THROW_ON_ERROR), 'menu:admin:control');
     }, index: 1);
     Http::assertSent(static fn (Request $r): bool => $r->method() === 'GET');
     Http::assertNotSent(static fn (Request $r): bool => $r->method() !== 'GET');
