@@ -193,6 +193,7 @@ final readonly class AdminArianetIpv4WriteUi
             'completed' => '✅ تعویض IP تکمیل شد',
             'failed' => 'درخواست رد شد؛ امکان ثبت درخواست جدید وجود دارد',
             'reviewed' => 'بررسی دستی بسته شد؛ نتیجه اولیه قطعی نیست',
+            'superseded' => 'عملیات قدیمی بسته شد؛ سرور یا برنامه قبلی دیگر معتبر نیست',
             'needs_review' => '⚠️ نیازمند بررسی دستی',
             'expired', 'cancelled' => 'منقضی یا لغوشده',
             default => 'وضعیت نیازمند بررسی',

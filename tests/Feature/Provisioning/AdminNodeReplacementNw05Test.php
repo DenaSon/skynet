@@ -2340,3 +2340,114 @@ it('shows the specific smart rotation preflight failure and recovery actions wit
         && ($context['diagnostic'] ?? null) === ($quota ? 'Floating IPv4 quota is exhausted.' : 'Cloudflare writes are disabled.'))
         ->once();
 })->with([true, false]);
+
+it('releases a deleted former server coordination only for a verified current owner', function (string $scenario): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $cloud = fip05bCloud();
+    nw05ReplacementApi(cloud: static function (Request $request) use ($cloud, $scenario) {
+        if (str_ends_with($request->url(), '/servers/92')) {
+            return match ($scenario) {
+                'missing', 'uncertain_step', 'unknown_result' => Http::response(['code' => 'not_found'], 404),
+                'unavailable' => Http::response([], 503),
+                default => Http::response(['data' => ['id' => 92, 'ipv4' => '4.4.4.4', 'status' => 'running']]),
+            };
+        }
+
+        return $cloud($request);
+    });
+    $actor = $ready['actor']->id;
+    $checkpoint = $scenario === 'uncertain_step' ? json_encode([
+        'mode' => 'automatic-ipv4', 'stage' => 'applying',
+        'steps' => [['kind' => 'node', 'state' => 'uncertain']],
+    ], JSON_THROW_ON_ERROR) : null;
+    $id = DB::table('arianet_cloud_ipv4_changes')->insertGetId([
+        'cloud_server_id' => 92, 'active_server_id' => 92, 'actor_user_id' => $actor,
+        'token_hash' => str_repeat('a', 64), 'snapshot_hash' => str_repeat('b', 64),
+        'old_ipv4' => NW05_OLD_IP, 'new_ipv4' => '4.4.4.4',
+        'fee_rials' => 0, 'free_left' => 1,
+        'status' => $scenario === 'unknown_result' ? 'needs_review' : 'awaiting_coordination',
+        'coordination_state' => $checkpoint, 'action_id' => 700,
+        'expires_at' => now()->subDay(), 'created_at' => now()->subDays(2), 'updated_at' => now()->subDay(),
+    ]);
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    if ($scenario === 'missing') {
+        $guest->shouldReceive('host')->once()->with(NW05_OLD_IP)
+            ->andReturn(['knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture']);
+    } else {
+        $guest->shouldNotReceive('host');
+    }
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+
+    // Without verified current ownership the generic IP guard must not retire history.
+    expect(fn () => ManageAdminArianetOperations::assertNoHostOperation(NW05_OLD_IP))->toThrow(RuntimeException::class);
+    if ($scenario === 'missing') {
+        $intent = $rotation->prepare($actor, NW05_NODE);
+        expect($intent['snapshot']['serverId'])->toBe(90);
+    } else {
+        expect(fn () => $rotation->prepare($actor, NW05_NODE))->toThrow(RuntimeException::class);
+    }
+    $saved = DB::table('arianet_cloud_ipv4_changes')->find($id);
+    expect($saved->status)->toBe(match ($scenario) {
+        'missing' => 'superseded',
+        'unknown_result' => 'needs_review',
+        default => 'awaiting_coordination',
+    })->and($saved->active_server_id)->toBe($scenario === 'missing' ? null : 92)
+        ->and($saved->old_ipv4)->toBe(NW05_OLD_IP)
+        ->and($saved->new_ipv4)->toBe('4.4.4.4')
+        ->and($saved->action_id)->toBe(700)
+        ->and(nw05MutationCount())->toBe(0);
+    Queue::assertNothingPushed();
+})->with(['missing', 'live', 'unavailable', 'uncertain_step', 'unknown_result']);
+
+it('releases the rotation when a queued preflight fails before the purchase', function (): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    nw05ReplacementApi(cloud: fip05bCloud());
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn([
+        'knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture',
+    ]);
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $intent = $rotation->prepare($actor, NW05_NODE);
+    $rotation->confirm($actor, $intent['id'], $intent['token']);
+    config()->set('services.cloudflare.dns_writes_enabled', false);
+
+    expect($rotation->advance($actor, $intent['id']))->toBeTrue()
+        ->and($rotation->status($actor, $intent['id'])['status'])->toBe('failed')
+        ->and($rotation->status($actor, $intent['id'])['snapshot']['reviewStage'])->toBe('queued')
+        ->and(DB::table('arianet_cloud_floating_operations')->where('id', $intent['id'])->value('active_key'))->toBeNull()
+        ->and(DB::table('arianet_cloud_floating_operations')->where('operation', 'create')->count())->toBe(0);
+    SmartFloatingIpRotationGuard::assertFree(serverId: 90);
+    config()->set('services.cloudflare.dns_writes_enabled', true);
+    expect($rotation->prepare($actor, NW05_NODE)['id'])->not->toBe($intent['id'])
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('replaces an abandoned unconfirmed smart rotation preview without another reservation', function (): void {
+    $ready = fip04aReady(false);
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    nw05ReplacementApi(cloud: fip05bCloud());
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn([
+        'knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture',
+    ]);
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $first = $rotation->prepare($actor, NW05_NODE);
+    $second = $rotation->prepare($actor, NW05_NODE);
+
+    expect($rotation->status($actor, $first['id'])['status'])->toBe('expired')
+        ->and($rotation->status($actor, $second['id'])['status'])->toBe('prepared')
+        ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(1)
+        ->and(fn () => $rotation->confirm($actor, $first['id'], $first['token']))->toThrow(RuntimeException::class)
+        ->and(nw05MutationCount())->toBe(0);
+    Queue::assertNothingPushed();
+});
