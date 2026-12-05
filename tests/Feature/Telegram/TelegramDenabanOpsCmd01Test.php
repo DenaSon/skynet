@@ -441,7 +441,7 @@ it('renders a bounded RTL rich executive dashboard and retains navigation and si
                 && ! str_contains($html, '<td>سفارش‌های نیازمند بررسی</td>')
                 && str_contains($html, 'فروش امروز')
                 && ! str_contains($html, 'super-secret')
-                && str_contains($buttons, 'denaban:simple')
+                && ! str_contains($buttons, 'denaban:simple')
                 && str_contains($buttons, 'denaban:show')
                 && ($payload['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null) === 'menu:admin:finance'
                 && str_contains($buttons, 'menu:admin:finance')
@@ -504,7 +504,7 @@ it('keeps optional review buttons gated and preserves navigation in the rearrang
                 && str_contains($buttons, 'denaban:health')
                 && str_contains($buttons, 'menu:admin:servers')
                 && str_contains($buttons, 'denaban:show')
-                && str_contains($buttons, 'denaban:simple')
+                && ! str_contains($buttons, 'denaban:simple')
                 && str_contains($buttons, 'menu:admin');
         }, index: 1);
 

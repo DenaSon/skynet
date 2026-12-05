@@ -80,12 +80,13 @@ final class ReplyMenuRenderer
         if ($actor->canManageRoles()) {
             $keyboard = $this->keyboard([
                 ReplyMenuLabels::DENABAN_RADAR,
-                ReplyMenuLabels::REPORTS,
+                ReplyMenuLabels::NETWORK,
                 ReplyMenuLabels::USERS,
                 ReplyMenuLabels::FINANCE_SECTION,
                 ReplyMenuLabels::CONTROL_PANEL,
             ]);
             $keyboard->keyboard[0][0]->style = ButtonStyle::SUCCESS;
+            $keyboard->keyboard[0][1]->style = ButtonStyle::PRIMARY;
 
             return $keyboard;
         }

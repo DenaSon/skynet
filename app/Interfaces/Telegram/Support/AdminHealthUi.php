@@ -68,11 +68,7 @@ final readonly class AdminHealthUi
                 InlineKeyboardButton::make('🌐 شبکه', callback_data: 'menu:admin:servers'),
                 InlineKeyboardButton::make('🌐 فیلترینگ', callback_data: 'flt:home'),
             )
-            ->addRow(InlineKeyboardButton::make('◀️ دنابان', callback_data: 'denaban:show'))
-            ->addRow(InlineKeyboardButton::make(
-                $simple ? '✨ نمای جدید' : '📝 نمای ساده',
-                callback_data: $simple ? 'denaban:health' : 'denaban:health:simple',
-            ));
+            ->addRow(InlineKeyboardButton::make('◀️ دنابان', callback_data: 'denaban:show'));
 
         if (! $simple) {
             try {
@@ -147,11 +143,6 @@ final readonly class AdminHealthUi
             '🔄 دریافت آخرین تاریخچه', callback_data: 'denaban:health-log:'.$data['page'],
         ))->addRow(InlineKeyboardButton::make(
             '◀️ سلامت سیستم', callback_data: 'denaban:health',
-        ))->addRow(InlineKeyboardButton::make(
-            $simple ? '✨ نمای جدید' : '📝 نمای ساده',
-            callback_data: $simple
-                ? 'denaban:health-log:'.$data['page']
-                : 'denaban:health-log-simple:'.$data['page'],
         ));
 
         if (! $simple) {

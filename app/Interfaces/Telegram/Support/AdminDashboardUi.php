@@ -85,7 +85,7 @@ final readonly class AdminDashboardUi
                 InlineKeyboardButton::make('🖥️ نودها', callback_data: 'metrics:refresh'),
                 InlineKeyboardButton::make('📈 گزارش مصرف', callback_data: 'metrics:range:7'),
             )
-            ->addRow(InlineKeyboardButton::make('◀️ مدیریت', callback_data: 'menu:admin'));
+            ->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control'));
 
         if ($report !== null) {
             try {

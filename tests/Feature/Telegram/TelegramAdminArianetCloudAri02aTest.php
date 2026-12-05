@@ -154,7 +154,7 @@ it('shows the Cloud entry within existing root server overview without changing 
     Http::fake();
     ari2Bot()->hearCallbackQueryData('menu:admin:servers')->reply()
         ->assertRaw(static fn (NutgramRequest $request): bool => ari2Has($request, 'ari2:list:1')
-            && ari2Has($request, 'menu:admin:control')
+            && ari2Has($request, 'menu:admin')
             && ari2Has($request, 'servers:refresh')
             && ari2Has($request, 'cf2:zones'), index: 1);
     Http::assertNothingSent();
@@ -180,7 +180,7 @@ it('keeps green setup first and blue Cloud beside Nodes in the Network menu', fu
                 && ($buttons[$setup]['style'] ?? null) === 'success'
                 && ($buttons[$cloud]['style'] ?? null) === 'primary'
                 && ari2Has($r, 'servers:refresh')
-                && ari2Has($r, 'menu:admin:control');
+                && ari2Has($r, 'menu:admin');
         }, index: 1);
     Http::assertNothingSent();
 });

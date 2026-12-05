@@ -389,7 +389,7 @@ it('renders a safe Rich inventory with the original server-management callbacks 
                 && str_contains($actions, 'cfg1:list:1')
                 && str_contains($actions, 'cf2:zones')
                 && str_contains($actions, 'servers:refresh')
-                && str_contains($actions, 'servers:simple');
+                && ! str_contains($actions, 'servers:simple');
         }, index: 0);
 
     $bot->hearCallbackQueryData('servers:simple')->reply()

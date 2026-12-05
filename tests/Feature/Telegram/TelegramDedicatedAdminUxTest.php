@@ -96,12 +96,12 @@ it('shows only authorized real Admin operations for trusted roots and gates fina
 
     $keyboard = app(ReplyMenuRenderer::class)->homeKeyboard($actor);
     $labels = mb04Labels($keyboard);
-    expect($labels)->toContain(ReplyMenuLabels::USERS, ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::REPORTS)
+    expect($labels)->toContain(ReplyMenuLabels::USERS, ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::NETWORK)
         ->toContain(ReplyMenuLabels::FINANCE_SECTION, ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::CONTROL_PANEL)
         ->not->toContain(ReplyMenuLabels::TOPUPS, ReplyMenuLabels::RECEIPTS,
             ReplyMenuLabels::BUY, ReplyMenuLabels::SUBSCRIPTIONS, ReplyMenuLabels::HOME,
             ReplyMenuLabels::ROLES, ReplyMenuLabels::SALES_SECTION, ReplyMenuLabels::SERVERS, ReplyMenuLabels::SETTINGS)
-        ->and($labels)->not->toContain(ReplyMenuLabels::DASHBOARD, ReplyMenuLabels::FILTERING)
+        ->and($labels)->not->toContain(ReplyMenuLabels::DASHBOARD, ReplyMenuLabels::FILTERING, ReplyMenuLabels::REPORTS)
         ->and(count($keyboard->keyboard[0]))->toBe(2);
 
     $bot->hearText('/start')->reply()->assertCalled('sendMessage');
@@ -193,7 +193,7 @@ it('keeps in-place Admin text menu edits for ordinary callbacks', function (): v
     app(MenuRenderer::class)->showAdmin($bot, $actor);
 });
 
-it('keeps the stats entry in the persistent root Admin keyboard and denies stale or ordinary-admin taps', function (): void {
+it('opens Network from the persistent root keyboard and preserves old report taps', function (): void {
     config()->set('telegram.hybrid_menu_enabled', true);
     config()->set('super_admin.telegram_ids', ['984201', '984299']);
     Http::fake(['*' => Http::response([], 503)]);
@@ -203,11 +203,16 @@ it('keeps the stats entry in the persistent root Admin keyboard and denies stale
     $rootBot = mb04Bot(984201, $root);
     expect(mb04Labels(app(ReplyMenuRenderer::class)->adminKeyboard(
         app(ResolveTelegramActor::class)->handle(984201),
-    )))->toContain(ReplyMenuLabels::REPORTS);
+    )))->toContain(ReplyMenuLabels::NETWORK);
 
     $rootBot->hearText(ReplyMenuLabels::REPORTS)->reply()->assertCalled('sendRichMessage');
     // Previously delivered text buttons remain valid.
     $rootBot->hearText(ReplyMenuLabels::STATS)->reply()->assertCalled('sendRichMessage');
+
+    config()->set('services.remnawave.url', null);
+    config()->set('services.remnawave.token', null);
+    $rootBot->hearText(ReplyMenuLabels::NETWORK)->reply()
+        ->assertReplyText("🌐 مدیریت شبکه\n\nدریافت اطلاعات ممکن نیست. کمی بعد دوباره تلاش کنید.");
 
     $ordinary = User::factory()->admin()->create();
     $ordinaryBot = mb04Bot(984202, $ordinary);
@@ -240,9 +245,10 @@ it('opens the KPI Rich report from the persistent root menu and rejects stale or
     $labels = mb04Labels($keyboard);
     expect($keyboard->keyboard[0][0]->text)->toBe(ReplyMenuLabels::DENABAN_RADAR)
         ->and($keyboard->keyboard[0][0]->style)->toBe(ButtonStyle::SUCCESS)
-        ->and($keyboard->keyboard[0][1]->text)->toBe(ReplyMenuLabels::REPORTS)
+        ->and($keyboard->keyboard[0][1]->text)->toBe(ReplyMenuLabels::NETWORK)
+        ->and($keyboard->keyboard[0][1]->style)->toBe(ButtonStyle::PRIMARY)
         ->and($keyboard->keyboard[2][0]->text)->toBe(ReplyMenuLabels::CONTROL_PANEL)
-        ->and($labels)->toContain(ReplyMenuLabels::REPORTS, ReplyMenuLabels::USERS, ReplyMenuLabels::FINANCE_SECTION)
+        ->and($labels)->toContain(ReplyMenuLabels::NETWORK, ReplyMenuLabels::USERS, ReplyMenuLabels::FINANCE_SECTION)
         ->and($labels)->not->toContain(ReplyMenuLabels::DASHBOARD, ReplyMenuLabels::FILTERING)
         ->and(ReplyMenuLabels::all())->toContain(ReplyMenuLabels::MANAGEMENT_KPIS);
 
@@ -282,7 +288,7 @@ it('shows root-only control panel routes in Inline and persistent menus without 
     $actor = app(ResolveTelegramActor::class)->handle(984311);
     expect($actor)->not->toBeNull();
     expect(mb04Labels(app(ReplyMenuRenderer::class)->adminKeyboard($actor)))->toBe([
-        ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::REPORTS,
+        ReplyMenuLabels::DENABAN_RADAR, ReplyMenuLabels::NETWORK,
         ReplyMenuLabels::USERS, ReplyMenuLabels::FINANCE_SECTION,
         ReplyMenuLabels::CONTROL_PANEL,
     ]);
@@ -298,8 +304,8 @@ it('shows root-only control panel routes in Inline and persistent menus without 
             return ($buttons[0][0]['callback_data'] ?? null) === 'kpi:period:day'
                 && ($buttons[0][1]['callback_data'] ?? null) === 'flt:home'
                 && ($buttons[1][0]['callback_data'] ?? null) === 'menu:admin:sales'
-                && ($buttons[1][1]['callback_data'] ?? null) === 'menu:admin:servers'
-                && ($buttons[1][1]['text'] ?? null) === '🌐 شبکه'
+                && ($buttons[1][1]['callback_data'] ?? null) === 'stats:overview'
+                && ($buttons[1][1]['text'] ?? null) === ReplyMenuLabels::REPORTS
                 && ($buttons[2][0]['callback_data'] ?? null) === 'admin:rwbackup:list:1'
                 && ($buttons[2][1]['callback_data'] ?? null) === 'menu:admin:roles'
                 && ($buttons[3][0]['callback_data'] ?? null) === 'admin:ann:list:1'
@@ -312,14 +318,19 @@ it('shows root-only control panel routes in Inline and persistent menus without 
 
     $ordinary = User::factory()->admin()->create();
     $ordinaryBot = mb04Bot(984312, $ordinary);
+    $ordinaryBot->hearText(ReplyMenuLabels::NETWORK)->reply()
+        ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     $ordinaryBot->hearText(ReplyMenuLabels::CONTROL_PANEL)->reply()
         ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     $ordinaryBot->hearCallbackQueryData('menu:admin:control')->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
 
     $root->syncRoles(['member']);
+    $bot->hearText(ReplyMenuLabels::NETWORK)->reply()
+        ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     $bot->hearCallbackQueryData('menu:admin:control')->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
     $ordinaryBot->setCommonChat(Chat::make(-984312, ChatType::GROUP));
+    $ordinaryBot->hearText(ReplyMenuLabels::NETWORK)->reply()->assertNoReply();
     $ordinaryBot->hearCallbackQueryData('menu:admin:control')->reply()->assertNoReply();
 });

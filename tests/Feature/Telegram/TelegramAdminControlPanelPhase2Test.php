@@ -62,7 +62,8 @@ it('shows green Denaban first in the root Inline home while retaining reports an
 
             return ($buttons[0][0]['callback_data'] ?? null) === 'denaban:show'
                 && ($buttons[0][0]['style'] ?? null) === 'success'
-                && ($buttons[0][1]['callback_data'] ?? null) === 'stats:overview'
+                && ($buttons[0][1]['callback_data'] ?? null) === 'menu:admin:servers'
+                && ($buttons[0][1]['style'] ?? null) === 'primary'
                 && ($buttons[1][0]['callback_data'] ?? null) === 'menu:admin:users'
                 && ($buttons[1][1]['callback_data'] ?? null) === 'menu:admin:finance'
                 && ($buttons[2][0]['callback_data'] ?? null) === 'menu:admin:control';
@@ -89,7 +90,9 @@ it('returns from root catalog, roles and servers to the control panel without re
     config()->set('services.remnawave.token', null);
     Http::fake();
     $bot->hearCallbackQueryData('menu:admin:servers')->reply()
-        ->assertRaw(static fn (NutgramRequest $r): bool => adminNav2Has($r, 'menu:admin:control')
+        ->assertRaw(static fn (NutgramRequest $r): bool => adminNav2Has($r, 'menu:admin')
+            && ! adminNav2Has($r, 'menu:admin:control')
+            && ! adminNav2Has($r, 'servers:simple')
             && adminNav2Has($r, 'node1:list:1')
             && adminNav2Has($r, 'ari2:list:1')
             && adminNav2Has($r, 'ipbank:list:0')

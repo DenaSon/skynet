@@ -354,7 +354,7 @@ it('hides the paused Node widget from monitoring and routes old buttons to the e
                 && str_contains($data, 'metrics:range:7')
                 && str_contains($data, 'node1:list:1')
                 && str_contains($data, 'menu:admin:servers')
-                && str_contains($data, 'metrics:simple');
+                && ! str_contains($data, 'metrics:simple');
         }, index: 0);
 
     met01Bot()->hearCallbackQueryData('metrics:widget')->reply()

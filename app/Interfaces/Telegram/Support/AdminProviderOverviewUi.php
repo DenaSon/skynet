@@ -82,11 +82,7 @@ final readonly class AdminProviderOverviewUi
         $keyboard->addRow(InlineKeyboardButton::make('👥 کاربران پنل', callback_data: 'menu:admin:panelusers'));
         $keyboard->addRow(InlineKeyboardButton::make('🔄 به‌روزرسانی', callback_data: 'servers:refresh'));
 
-        $keyboard->addRow(InlineKeyboardButton::make('◀️ کنترل پنل', callback_data: 'menu:admin:control'));
-        $keyboard->addRow(InlineKeyboardButton::make(
-            $simple ? '✨ نمای جدید' : '📝 نمای ساده',
-            callback_data: $simple ? 'menu:admin:servers' : 'servers:simple',
-        ));
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت', callback_data: 'menu:admin'));
 
         if ($bot->isCallbackQuery()) {
             TelegramUi::answerCallback($bot);

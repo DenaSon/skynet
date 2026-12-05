@@ -575,7 +575,8 @@ it('places new server setup and Nodes together in Network', function (): void {
             $buttons = array_merge(...$markup['inline_keyboard']);
             $paths = array_column($buttons, 'callback_data');
 
-            return in_array('menu:admin:servers', $paths, true)
+            return ! in_array('menu:admin:servers', $paths, true)
+                && in_array('stats:overview', $paths, true)
                 && ! in_array('node1:list:1', $paths, true)
                 && ! in_array('nw1:begin', $paths, true);
         }, index: 1);
