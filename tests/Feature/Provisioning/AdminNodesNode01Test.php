@@ -474,7 +474,7 @@ it('NW-01 preflight rejects local SSH destinations and invalid ports without net
     $ssh->validateTarget('194.5.192.133', 22);
 });
 
-it('NW-01 attempts password deletion and never persists plaintext in either Telegram fake outcome', function (): void {
+it('NW-01 attempts password deletion and never persists plaintext for each explicit Telegram outcome', function (bool $deletionConfirmed): void {
     $actors = node01Actors();
     node01FakeProvider();
     config()->set('services.remnawave.node_ssh_setup_enabled', true);
@@ -490,11 +490,10 @@ it('NW-01 attempts password deletion and never persists plaintext in either Tele
     $bot->hearCallbackQueryData('nw1:auth:password')->reply();
     expect(Cache::get($key)['stage'])->toBe('password');
 
+    $bot->willReceive($deletionConfirmed ? true : [], $deletionConfirmed);
     $bot->hearText('not-a-real-ssh-password')->reply()->assertCalled('deleteMessage');
-    // Nutgram's default fake may acknowledge deletion or return null depending
-    // on its mock response; both must preserve the no-plaintext invariant.
     $state = Cache::get($key);
-    if (is_array($state)) {
+    if ($deletionConfirmed) {
         expect($state['stage'])->toBe('profile')
             ->and($state['secret'])->not->toBe('not-a-real-ssh-password')
             ->and(Crypt::decryptString($state['secret']))->toBe('not-a-real-ssh-password');
@@ -504,7 +503,10 @@ it('NW-01 attempts password deletion and never persists plaintext in either Tele
         expect($state)->toBeNull();
     }
     Http::assertSent(static fn (Request $request): bool => $request->method() === 'GET');
-});
+})->with([
+    'confirmed deletion' => [true],
+    'rejected deletion' => [false],
+]);
 
 it('NW-01 yields to a newer legacy Node wizard instead of intercepting its text', function (): void {
     $actors = node01Actors();
