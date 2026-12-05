@@ -342,9 +342,12 @@ final readonly class ManageCloudflareDns
                 $current = $this->one($actorId, $zoneId, $zone, $recordId);
                 SmartFloatingIpRotationGuard::assertFree(address: $current['content'], except: $rotationId);
                 $fields = array_flip(['id', 'name', 'type', 'content', 'proxied']);
-                $changed = $compareTargetOnly
-                    ? array_intersect_key($current, $fields) !== array_intersect_key($expected, $fields)
-                    : $current !== $expected;
+                $currentTarget = array_intersect_key($current, $fields);
+                $expectedTarget = array_intersect_key($expected, $fields);
+                // MySQL JSON checkpoints may reorder object keys.
+                ksort($currentTarget);
+                ksort($expectedTarget);
+                $changed = $compareTargetOnly ? $currentTarget !== $expectedTarget : $current !== $expected;
                 if ($changed || $current['editable'] !== true) {
                     throw new RuntimeException('DNS record changed since preview.');
                 }

@@ -68,7 +68,29 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $node = $this->replacement->currentIpv4($actor, $uuid);
 
-        $result = $this->matchReadyAddresses($node['uuid'], $node['ip'], $this->inventory->floatingSwitchInventory($actor), shared: $sharedNodes !== []);
+        return $this->matchActivation($actor, $node['uuid'], $node['ip'], $sharedNodes);
+    }
+
+    /** @return array{plan:array<string,mixed>,match:array<string,mixed>} */
+    public function rotationSource(int $actor, string $uuid): array
+    {
+        $this->access->handle($actor);
+        if (! self::activationEnabled()) {
+            throw new RuntimeException('Floating IPv4 activation is disabled.');
+        }
+        $plan = $this->replacement->previewSource($actor, $uuid, shared: true);
+
+        return ['plan' => $plan, 'match' => $this->matchActivation($actor, $plan['node']['uuid'], $plan['oldIp'], array_column($plan['nodes'] ?? [], 'uuid'))];
+    }
+
+    /**
+     * Reuse the already audited management endpoint within this execution.
+     * @param list<string> $sharedNodes
+     * @return array{uuid:string,currentIp:string,serverId:int,primaryIp:string,sourceId:?int,items:list<array<string,mixed>>}
+     */
+    private function matchActivation(int $actor, string $uuid, string $ip, array $sharedNodes): array
+    {
+        $result = $this->matchReadyAddresses($uuid, $ip, $this->inventory->floatingSwitchInventory($actor), shared: $sharedNodes !== []);
         if ($sharedNodes !== []) {
             $this->links->assertSharedCompatible($actor, $result['serverId'], $sharedNodes);
         }
@@ -220,12 +242,19 @@ final readonly class ManageAdminArianetFloatingIps
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
     public function prepareActivation(int $actor, string $uuid, int $id, ?int $rotationId = null): array
     {
-        $sharedNodes = [];
-        if ($rotationId !== null) {
-            $source = $this->replacement->previewSource($actor, $uuid, shared: true);
-            $sharedNodes = array_column($source['nodes'] ?? [], 'uuid');
+        $this->access->handle($actor);
+        if (! self::activationEnabled()) {
+            throw new RuntimeException('Floating IPv4 activation is disabled.');
         }
-        $candidates = $this->activationCandidates($actor, $uuid, $sharedNodes);
+        $plan = null;
+        $target = null;
+        if ($rotationId !== null && $id > 0) {
+            $target = $this->guestSnapshot($id);
+            $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $target['ip'], shared: true);
+            $candidates = $this->matchActivation($actor, $plan['node']['uuid'], $plan['oldIp'], array_column($plan['nodes'] ?? [], 'uuid'));
+        } else {
+            $candidates = $this->activationCandidates($actor, $uuid);
+        }
         $selected = collect($candidates['items'])->firstWhere('id', $id);
         if (! is_array($selected)) {
             throw new RuntimeException('Selected Floating IPv4 is not ready on the same server.');
@@ -235,7 +264,7 @@ final readonly class ManageAdminArianetFloatingIps
         if ($resourceId === null) {
             throw new RuntimeException('Primary return requires an assigned Floating IPv4 source.');
         }
-        $target = $this->guestSnapshot($resourceId);
+        $target ??= $this->guestSnapshot($resourceId);
         if ($target['serverId'] !== $candidates['serverId'] || $target['targetIp'] !== $candidates['primaryIp']
             || $target['ip'] !== ($primary ? $candidates['currentIp'] : $selected['ip'])) {
             throw new RuntimeException('Floating IPv4 assignment changed.');
@@ -254,7 +283,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($saved['guestResult']['state'] ?? null) !== 'managed') {
             throw new RuntimeException('Floating IPv4 SSH identity or guest configuration is unverified.');
         }
-        $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $selected['ip'], shared: $rotationId !== null);
+        $plan ??= $this->replacement->previewTarget($actor, ['uuid' => $uuid], $selected['ip'], shared: $rotationId !== null);
         if ($plan['oldIp'] !== $candidates['currentIp'] || $plan['node']['disabled'] === true) {
             throw new RuntimeException('Node changed during Floating IPv4 preview.');
         }
@@ -534,10 +563,19 @@ final readonly class ManageAdminArianetFloatingIps
                 ->whereIn('status', ['reserved', 'uncertain'])->where('snapshot->serverId', $snapshot['serverId'])->exists()) {
                 throw new RuntimeException('A previous Floating IPv4 activation requires review.');
             }
+            if ($rotationId !== null) {
+                $snapshot['stepwiseActivation'] = true;
+            }
             if (! self::activationEnabled() || DB::table(self::TABLE)->where('id', $id)->where('actor_user_id', $actor)
                 ->where('status', 'prepared')->where('expires_at', '>', now())
-                ->update(['status' => 'reserved', 'updated_at' => now()]) !== 1) {
+                ->update(['status' => 'reserved', 'snapshot' => self::encode($snapshot), 'updated_at' => now()]) !== 1) {
                 throw new RuntimeException('Floating IPv4 activation confirmation expired or consumed.');
+            }
+
+            // A smart parent continues from the durable child on later queue
+            // executions; ordinary manual activation keeps its existing path.
+            if ($rotationId !== null) {
+                return;
             }
 
             try {
@@ -555,14 +593,8 @@ final readonly class ManageAdminArianetFloatingIps
         });
     }
 
-    /**
-     * Revalidate source and destination, pinned guest identity, and only the
-     * selected Node/Host/DNS targets before the shared address-only transfer.
-     *
-     * @param  array<string,mixed>  $snapshot
-     * @return array<string,mixed>
-     */
-    private function activationPreflight(int $actor, array $snapshot): array
+    /** @param array<string,mixed> $snapshot */
+    private function assertActivationIdentity(int $actor, array $snapshot): void
     {
         $this->access->handle($actor);
         if (! self::activationEnabled()) {
@@ -600,10 +632,37 @@ final readonly class ManageAdminArianetFloatingIps
             ManageAdminArianetOperations::assertNoHostOperation($ip, $snapshot['rotationId'] ?? null, $snapshot['serverId']);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
+    }
+
+    /** @param array<string,mixed> $snapshot
+     * @return array<string,mixed>
+     */
+    private function activationPlan(int $actor, array $snapshot): array
+    {
+        $this->assertActivationIdentity($actor, $snapshot);
+        $old = $snapshot['cutover']['oldIp'];
         $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip'], shared: isset($snapshot['rotationId']));
         if ($plan['node']['disabled'] === true || $plan['oldIp'] !== $old) {
             throw new RuntimeException('Node endpoint changed or is disabled.');
         }
+        if (isset($snapshot['rotationId'])) {
+            $parent = DB::table(self::TABLE)->where('id', $snapshot['rotationId'])->where('operation', 'rotation')->first();
+            if ($parent === null || $parent->status !== 'activating') {
+                throw new RuntimeException('Smart rotation approval is unavailable.');
+            }
+            $approved = self::decode($parent->snapshot);
+            ManageSmartFloatingIpRotation::assertApprovedCutover($approved, $plan);
+            $this->assertNewBankAddress($actor, $snapshot['ip']);
+            app(ManageCloudflareDns::class)->assertOnlyIpReferences($actor, $old, array_map(static fn (array $entry): string => $entry['record']['id'], $plan['dnsRecords']));
+        }
+
+        return $plan;
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assertActivationGuest(array $snapshot): void
+    {
+        $primary = ($snapshot['destinationPrimary'] ?? false) === true;
         if ($primary) {
             // The currently selected floating address may be unreachable. Return
             // to the original primary using the previously approved SSH identity,
@@ -619,25 +678,162 @@ final readonly class ManageAdminArianetFloatingIps
                 throw new RuntimeException('Floating IPv4 guest address or SSH identity is unverified.');
             }
         }
-        if (isset($snapshot['rotationId'])) {
-            $parent = DB::table(self::TABLE)->where('id', $snapshot['rotationId'])->where('operation', 'rotation')->first();
-            if ($parent === null || $parent->status !== 'activating') {
-                throw new RuntimeException('Smart rotation approval is unavailable.');
-            }
-            $approved = self::decode($parent->snapshot);
-            ManageSmartFloatingIpRotation::assertApprovedCutover($approved, $plan);
-            $this->assertNewBankAddress($actor, $snapshot['ip']);
-            app(ManageCloudflareDns::class)->assertOnlyIpReferences($actor, $old, array_map(static fn (array $entry): string => $entry['record']['id'], $plan['dnsRecords']));
-        }
+    }
+
+    /** @param array<string,mixed> $plan */
+    private function assertActivationPorts(string $ip, array $plan): void
+    {
         $ports = [$plan['node']['port']];
         foreach ($plan['hosts'] as $host) {
             if ($host['disabled'] !== true) {
                 $ports[] = $host['port'];
             }
         }
-        $this->guest->assertTcpReady($snapshot['ip'], array_values(array_unique($ports)));
+        $this->guest->assertTcpReady($ip, array_values(array_unique($ports)));
+    }
+
+    /** @param array<string,mixed> $snapshot
+     * @return array<string,mixed>
+     */
+    private function activationPreflight(int $actor, array $snapshot): array
+    {
+        $plan = $this->activationPlan($actor, $snapshot);
+        $this->assertActivationGuest($snapshot);
+        $this->assertActivationPorts($snapshot['ip'], $plan);
 
         return $plan;
+    }
+
+    /**
+     * Continue only a confirmed smart child. Old reserved children remain on
+     * the existing GET-only recovery path. No token or new operation is needed.
+     */
+    public function advanceSmartActivation(int $actor, int $id, int $rotationId): void
+    {
+        $this->access->handle($actor);
+        $row = $this->journalRow($id);
+        $snapshot = self::decode($row->snapshot);
+        if ($row->operation !== 'activate' || $row->status !== 'reserved' || ($snapshot['stepwiseActivation'] ?? false) !== true
+            || $this->assertRotationChild($actor, $id, $row->operation, $snapshot) !== $rotationId) {
+            throw new RuntimeException('Smart rotation approval is unavailable.');
+        }
+
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $rotationId): void {
+            $row = $this->journalRow($id);
+            $snapshot = self::decode($row->snapshot);
+            if ($row->status !== 'reserved') {
+                return;
+            }
+            if ($this->assertRotationChild($actor, $id, $row->operation, $snapshot) !== $rotationId) {
+                throw new RuntimeException('Smart rotation approval is unavailable.');
+            }
+
+            // Preserve a durable before-write claim across process termination.
+            // Never execute another target after a claimed/ambiguous outcome.
+            $transfer = $snapshot['transferState'] ?? null;
+            if (is_array($transfer) && self::hasUncertainTransfer($transfer)) {
+                $this->transition($id, 'reserved', 'uncertain', false);
+
+                return;
+            }
+            try {
+                // A delayed worker must not use indefinitely old preflight
+                // evidence for the first write. Once a transfer starts, keep
+                // its durable receipts instead of rebuilding the old-IP plan.
+                if ((! is_array($transfer) || ! self::transferStarted($transfer))
+                    && isset($snapshot['guestVerifiedAt']) && $snapshot['guestVerifiedAt'] < now()->timestamp - 300) {
+                    unset($snapshot['guestVerifiedAt'], $snapshot['portsVerified'], $snapshot['transferState']);
+                    $transfer = null;
+                }
+                if (! isset($snapshot['guestVerifiedAt'])) {
+                    $this->assertActivationIdentity($actor, $snapshot);
+                    $this->assertActivationGuest($snapshot);
+                    $snapshot['guestVerifiedAt'] = now()->timestamp;
+                    $this->saveActivationCheckpoint($id, $snapshot);
+
+                    return;
+                }
+                if (($snapshot['portsVerified'] ?? false) !== true) {
+                    $this->assertActivationIdentity($actor, $snapshot);
+                    $this->assertActivationPorts($snapshot['ip'], $snapshot['cutover']);
+                    $snapshot['portsVerified'] = true;
+                    $this->saveActivationCheckpoint($id, $snapshot);
+
+                    return;
+                }
+                if ($transfer === null) {
+                    $plan = $this->activationPlan($actor, $snapshot);
+                    $snapshot['transferState'] = $this->replacement->beginReadyTransfer($actor, $snapshot['cutover'], $plan);
+                    $this->saveActivationCheckpoint($id, $snapshot);
+
+                    return;
+                }
+                $this->assertActivationIdentity($actor, $snapshot);
+                if (! self::transferStarted($transfer)) {
+                    $this->assertNewBankAddress($actor, $snapshot['ip']);
+                }
+                if ($transfer['stage'] === 'applying') {
+                    $transfer = $this->replacement->advanceReadyTransfer($actor, $snapshot['cutoverId'], $transfer,
+                        function (array $next) use ($id, &$snapshot): void {
+                            $snapshot['transferState'] = $next;
+                            $this->saveActivationCheckpoint($id, $snapshot);
+                        }, $rotationId);
+                }
+                if ($transfer['stage'] !== 'applying') {
+                    $result = $this->replacement->readyTransferResult($actor, $transfer);
+                    $this->recordActivation($id, 'reserved', $snapshot, $result);
+                }
+            } catch (Throwable $exception) {
+                $saved = self::decode($this->journalRow($id)->snapshot);
+                $transfer = $saved['transferState'] ?? null;
+                if ((! is_array($transfer) || ! self::hasUncertainTransfer($transfer))
+                    && CoordinateAdminArianetIpv4::retryableReadFailure($exception)) {
+                    // A read/lease failed before any new claim; retry only the
+                    // same checkpoint, never a provider write with unknown outcome.
+                    throw $exception;
+                }
+                $this->transition($id, 'reserved', is_array($transfer) && self::transferStarted($transfer) ? 'uncertain' : 'expired',
+                    ! is_array($transfer) || ! self::transferStarted($transfer));
+                CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id, 'server_id' => $snapshot['serverId']], $exception);
+            }
+        });
+    }
+
+    /** @param array<string,mixed> $transfer */
+    private static function hasUncertainTransfer(array $transfer): bool
+    {
+        foreach (['dnsRecords', 'directHosts', 'nodeTargets'] as $collection) {
+            foreach ($transfer[$collection] as $entry) {
+                if (! in_array($entry['stage'], ['ready', 'verified'], true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string,mixed> $transfer */
+    private static function transferStarted(array $transfer): bool
+    {
+        foreach (['dnsRecords', 'directHosts', 'nodeTargets'] as $collection) {
+            foreach ($transfer[$collection] as $entry) {
+                if ($entry['stage'] !== 'ready') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function saveActivationCheckpoint(int $id, array $snapshot): void
+    {
+        if (DB::table(self::TABLE)->where('id', $id)->where('operation', 'activate')->where('status', 'reserved')
+            ->update(['snapshot' => self::encode($snapshot), 'updated_at' => now()]) !== 1) {
+            throw new RuntimeException('Smart rotation checkpoint changed.');
+        }
     }
 
     /**
@@ -668,6 +864,14 @@ final readonly class ManageAdminArianetFloatingIps
         Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 300)->block(2, function () use ($actor, $id, $snapshot): void {
             $row = $this->journalRow($id);
             if (! in_array($row->status, ['reserved', 'uncertain'], true)) {
+                return;
+            }
+            $snapshot = self::decode($row->snapshot);
+            // A running stepwise child is owned by the parent continuation.
+            // A generic status inspection must not replace its ready steps.
+            if ($row->status === 'reserved' && ($snapshot['stepwiseActivation'] ?? false) === true
+                && DB::table(self::TABLE)->where('id', $snapshot['rotationId'])->where('operation', 'rotation')
+                    ->where('status', 'activating')->exists()) {
                 return;
             }
             // Recovery is GET-only; verify the destination is still assigned,

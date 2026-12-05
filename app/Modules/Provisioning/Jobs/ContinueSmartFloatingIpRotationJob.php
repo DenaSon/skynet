@@ -7,6 +7,7 @@ namespace App\Modules\Provisioning\Jobs;
 use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Support\CriticalOperationLog;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -37,13 +38,20 @@ final class ContinueSmartFloatingIpRotationJob implements ShouldBeUnique, Should
 
     public function handle(ManageSmartFloatingIpRotation $rotation): void
     {
-        if ($rotation->advance($this->actorId, $this->operationId)) {
-            return;
+        $delay = 10;
+        try {
+            if ($rotation->advance($this->actorId, $this->operationId, $delay)) {
+                return;
+            }
+        } catch (LockTimeoutException) {
+            // Another worker or an operator holds the existing short lease.
+            // Revisit the durable checkpoint without failing or duplicating it.
+            $delay = 10;
         }
         if ($this->attempts() >= $this->tries) {
             throw new RuntimeException('Smart rotation polling budget exhausted; inspect saved operation.');
         }
-        $this->release(10);
+        $this->release($delay ?? 10);
     }
 
     public function failed(?Throwable $exception): void
