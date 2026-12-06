@@ -64,12 +64,25 @@ for path in /var/lib/cloud /var/spool/cron; do
 done
 
 restic -r "$STAGE/repository" init
-nice -n 10 restic -r "$STAGE/repository" backup "${SOURCES[@]}" --exclude=/root/.cache
+# Runner binaries/workspace are reinstallable; retain its configuration and credentials.
+nice -n 10 restic -r "$STAGE/repository" backup "${SOURCES[@]}" \
+  --exclude='/root/.cache' \
+  --exclude='/root/actions-runner/bin' \
+  --exclude='/root/actions-runner/bin.*' \
+  --exclude='/root/actions-runner/externals' \
+  --exclude='/root/actions-runner/externals.*' \
+  --exclude='/root/actions-runner/_work' \
+  --exclude='/root/actions-runner/_diag' \
+  --exclude='/root/actions-runner/actions-runner-linux-*.tar.gz' \
+  --exclude='/root/remnawave-backup-*' \
+  --exclude='/root/rw-backups'
 restic -r "$STAGE/repository" check --read-data
 
 tar -C "$STAGE" -cf "$FINAL.part" repository
 tar -tf "$FINAL.part" >/dev/null
+ARCHIVE_BYTES="$(stat -c %s "$FINAL.part")"
 mv -- "$FINAL.part" "$FINAL"
 sha256sum "$FINAL" > "$FINAL.sha256.part"
 mv -- "$FINAL.sha256.part" "$FINAL.sha256"
+printf 'RW backup archive bytes: %s\n' "$ARCHIVE_BYTES"
 printf 'ready\n' > "$STATE"
