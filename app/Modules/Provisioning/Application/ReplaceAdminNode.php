@@ -115,7 +115,9 @@ final readonly class ReplaceAdminNode
         };
 
         $managementIp = $resolve($current['address']);
-        if (! in_array($managementIp, $serverIps, true)) {
+        if (! in_array($managementIp, $serverIps, true)
+            || (filter_var($current['address'], FILTER_VALIDATE_IP) === false
+                && $resolved[strtolower($current['address'])]['record']['proxied'] !== false)) {
             throw new RuntimeException('Selected rotation address is unverified.');
         }
         $nodes = [];
@@ -123,6 +125,9 @@ final readonly class ReplaceAdminNode
         $names = [];
         foreach ($this->nodes->replacementAddresses($actorId) as $entry) {
             $address = $entry['address'];
+            if ($entry['uuid'] === $current['uuid'] && $address !== $current['address']) {
+                throw new RuntimeException('Node endpoint changed or is disabled.');
+            }
             $ip = $resolve($address);
             if ($newIp !== null && $ip === $newIp) {
                 throw new RuntimeException('The replacement IP is already assigned to another Node; choose an unused public IP.');
