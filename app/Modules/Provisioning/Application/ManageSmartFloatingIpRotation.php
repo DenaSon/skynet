@@ -52,10 +52,10 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepare(int $actor, string $uuid): array
+    public function prepare(int $actor, string $uuid, ?int $selection = null): array
     {
         $this->guard($actor);
-        $source = $this->source($actor, $uuid);
+        $source = $this->source($actor, $uuid, selection: $selection);
         $serverId = $source['serverId'];
         $key = 'rotation:'.$serverId;
         $quote = $this->inventory->floatingPurchaseQuote($actor, $source['datacenter']);
@@ -308,7 +308,7 @@ final readonly class ManageSmartFloatingIpRotation
                         }
                     }
                     $this->startChild($actor, $id, $stage, 'activating', $state, function () use ($actor, $state, $id): array {
-                        $child = $this->floating->prepareActivation($actor, $state['uuid'], $state['newFloatingId'], rotationId: $id);
+                        $child = $this->floating->prepareActivation($actor, $state['uuid'], $state['newFloatingId'], rotationId: $id, selection: $state['selection'] ?? null);
                         $this->assertChildTarget($state, $child['snapshot'], 'serverId');
                         if ($child['snapshot']['fingerprint'] !== $state['fingerprint']
                             || $child['snapshot']['sourceId'] !== $state['sourceId']) {
@@ -453,6 +453,9 @@ final readonly class ManageSmartFloatingIpRotation
                 'retiring_assignment' => 'assignment_retired',
                 'retiring_resource' => 'completed',
             };
+            if ($next === 'completed') {
+                app(NetworkIpRegistry::class)->releaseIngress($state['currentIp'], $state['retirement']['id']);
+            }
             $this->save($id, $stage, $next, $state);
 
             return $next === 'completed';
@@ -573,6 +576,15 @@ final readonly class ManageSmartFloatingIpRotation
                 throw new RuntimeException('Verified Node allocation was not recorded in the IP bank.');
             }
         }
+        if (($state['plan']['addressScoped'] ?? false) === true && ($state['nodeUuids'] ?? []) === []) {
+            if ($this->replacement->currentIpv4($actor, $state['uuid'])['ip'] !== $state['plan']['managementIp']) {
+                throw new RuntimeException('Node endpoint changed or is disabled.');
+            }
+            $registry->assign($state['newIp'], NetworkIpRegistry::INGRESS_RESOURCE, (string) $state['newFloatingId']);
+            if (! $registry->hasActiveIngress($state['newIp'], $state['newFloatingId'])) {
+                throw new RuntimeException('Verified ingress allocation was not recorded in the IP bank.');
+            }
+        }
         $state['cutoverResult'] = $result;
         $state['childStatus'] = 'completed';
         $state['bankRecorded'] = true;
@@ -638,6 +650,14 @@ final readonly class ManageSmartFloatingIpRotation
 
         $nodes = app(ManageAdminNodes::class);
         $ports = [];
+        if (($state['plan']['addressScoped'] ?? false) === true && ($state['nodeUuids'] ?? []) === []) {
+            $anchor = $nodes->replacementSnapshot($actor, $state['uuid']);
+            if ($this->replacement->currentIpv4($actor, $state['uuid'])['ip'] !== $state['plan']['managementIp']
+                || ! $anchor['connected'] || $anchor['disabled']) {
+                throw new RuntimeException('New Node connection is not verified.');
+            }
+            $ports[] = $anchor['port'];
+        }
         foreach ($state['nodeUuids'] ?? [$state['uuid']] as $uuid) {
             $node = $nodes->replacementSnapshot($actor, $uuid);
             if ($this->replacement->currentIpv4($actor, $uuid)['ip'] !== $state['newIp'] || ! $node['connected'] || $node['disabled']) {
@@ -692,7 +712,11 @@ final readonly class ManageSmartFloatingIpRotation
             return false;
         }
         $registry = app(NetworkIpRegistry::class);
-        $history = $registry->nodeHistory($state['newIp']);
+        if (($state['plan']['addressScoped'] ?? false) === true && ($state['nodeUuids'] ?? []) === []) {
+            $history = $registry->ingressHistory($state['newIp'], $state['newFloatingId']);
+        } else {
+            $history = $registry->nodeHistory($state['newIp']);
+        }
         foreach ($state['nodeUuids'] ?? [$state['uuid']] as $uuid) {
             if (! $registry->hasActiveNode($state['newIp'], $uuid)) {
                 return false;
@@ -721,9 +745,9 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @return array<string,mixed> */
-    private function source(int $actor, string $uuid, ?int $rotationId = null): array
+    private function source(int $actor, string $uuid, ?int $rotationId = null, ?int $selection = null): array
     {
-        ['plan' => $plan, 'match' => $match] = $this->floating->rotationSource($actor, $uuid);
+        ['plan' => $plan, 'match' => $match] = $this->floating->rotationSource($actor, $uuid, $selection);
         $server = $this->cloud->server($match['serverId'])['data'] ?? null;
         if (! is_array($server) || ($server['id'] ?? null) !== $match['serverId']
             || ($server['ipv4'] ?? null) !== $match['primaryIp']
@@ -771,6 +795,7 @@ final readonly class ManageSmartFloatingIpRotation
             'uuid' => $match['uuid'], 'serverId' => $match['serverId'], 'sourceId' => $match['sourceId'],
             'primaryIp' => $match['primaryIp'], 'currentIp' => $match['currentIp'],
             'datacenter' => $server['datacenter'], 'plan' => $plan,
+            ...($selection !== null ? ['selection' => $selection] : []),
             ...(isset($plan['nodes']) ? ['nodeUuids' => array_column($plan['nodes'], 'uuid')] : []),
             ...(isset($plan['ingressNodes']) ? ['ingressNodeUuids' => array_column($plan['ingressNodes'], 'uuid')] : []),
         ];
@@ -779,7 +804,7 @@ final readonly class ManageSmartFloatingIpRotation
     /** @param array<string,mixed> $state */
     private function assertSource(int $actor, array $state, int $rotationId): void
     {
-        $fresh = $this->source($actor, $state['uuid'], $rotationId);
+        $fresh = $this->source($actor, $state['uuid'], $rotationId, $state['selection'] ?? null);
         $plan = $fresh['plan'];
         unset($fresh['plan']);
         // JSON object keys may be reordered by MySQL.
@@ -815,7 +840,8 @@ final readonly class ManageSmartFloatingIpRotation
         return ['oldIp' => $plan['oldIp'], 'node' => $node,
             'nodes' => array_map(static fn (array $member): array => array_intersect_key($member, array_flip(['uuid', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids'])), $plan['nodes'] ?? []),
             'ingressNodes' => array_map(static fn (array $member): array => array_intersect_key($member, array_flip(['uuid', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuids'])), $plan['ingressNodes'] ?? []),
-            'hosts' => $hosts, 'records' => $records];
+            'hosts' => $hosts, 'records' => $records,
+            ...(($plan['addressScoped'] ?? false) === true ? ['addressScoped' => true, 'managementIp' => $plan['managementIp'], 'serverNodeUuids' => $plan['serverNodeUuids']] : [])];
     }
 
     private function guard(int $actor): void
