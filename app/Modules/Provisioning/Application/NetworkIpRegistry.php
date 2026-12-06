@@ -99,7 +99,7 @@ final class NetworkIpRegistry
                 ->whereNotExists(function ($query): void {
                     $query->selectRaw('1')->from('network_ip_assignments')
                         ->whereColumn('network_ip_id', 'network_ips.id')
-                        ->where('resource_type', self::NODE_RESOURCE);
+                        ->whereIn('resource_type', [self::NODE_RESOURCE, self::INGRESS_RESOURCE]);
                 })
                 ->update(['manual_added_at' => $now, 'manual_health_status' => $health, 'updated_at' => $now]);
 
