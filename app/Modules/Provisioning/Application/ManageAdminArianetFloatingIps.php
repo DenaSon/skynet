@@ -74,15 +74,57 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{plan:array<string,mixed>,match:array<string,mixed>} */
-    public function rotationSource(int $actor, string $uuid): array
+    public function rotationSource(int $actor, string $uuid, ?int $selection = null): array
     {
         $this->access->handle($actor);
         if (! self::activationEnabled()) {
             throw new RuntimeException('Floating IPv4 activation is disabled.');
         }
+        if ($selection !== null) {
+            $scope = $this->rotationAddresses($actor, $uuid);
+            $selected = collect($scope['items'])->firstWhere('id', $selection);
+            if (! is_array($selected)) {
+                throw new RuntimeException('Selected rotation address is unverified.');
+            }
+            $match = $this->matchReadyAddresses($uuid, $selected['ip'], $scope['inventory'], shared: true);
+            if ($match['serverId'] !== $scope['serverId']) {
+                throw new RuntimeException('Selected rotation address is unverified.');
+            }
+            $plan = $this->replacement->previewScopedAddress($actor, $uuid, $selected['ip'], null, array_column($scope['items'], 'ip'));
+            $this->links->assertSharedCompatible($actor, $match['serverId'], $plan['serverNodeUuids']);
+
+            return ['plan' => $plan, 'match' => $match];
+        }
+
         $plan = $this->replacement->previewSource($actor, $uuid, shared: true);
 
         return ['plan' => $plan, 'match' => $this->matchActivation($actor, $plan['node']['uuid'], $plan['oldIp'], array_column($plan['nodes'] ?? [], 'uuid'))];
+    }
+
+    /** Exact provider-owned addresses on the anchor Node's server.
+     *
+     * @return array{serverId:int,managementIp:string,items:list<array{id:int,ip:string}>,inventory:array<string,mixed>}
+     */
+    public function rotationAddresses(int $actor, string $uuid): array
+    {
+        $this->access->handle($actor);
+        if (! self::activationEnabled()) {
+            throw new RuntimeException('Floating IPv4 activation is disabled.');
+        }
+        $node = $this->replacement->currentIpv4($actor, $uuid);
+        $inventory = $this->inventory->floatingSwitchInventory($actor);
+        $match = $this->matchReadyAddresses($uuid, $node['ip'], $inventory, shared: true);
+        $items = [['id' => 0, 'ip' => $match['primaryIp']]];
+        $server = collect($inventory['servers'])->firstWhere('id', $match['serverId']);
+        foreach ($inventory['floating'] as $entry) {
+            if ($entry['serverId'] === $match['serverId'] && $entry['type'] === 'ipv4'
+                && $entry['datacenter'] === ($server['datacenter'] ?? null)
+                && self::publicIpv4($entry['ip']) && $entry['ip'] !== $match['primaryIp']) {
+                $items[] = ['id' => $entry['id'], 'ip' => $entry['ip']];
+            }
+        }
+
+        return ['serverId' => $match['serverId'], 'managementIp' => $node['ip'], 'items' => $items, 'inventory' => $inventory];
     }
 
     /**
@@ -248,7 +290,7 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array{id:int,token:string,snapshot:array<string,mixed>} */
-    public function prepareActivation(int $actor, string $uuid, int $id, ?int $rotationId = null): array
+    public function prepareActivation(int $actor, string $uuid, int $id, ?int $rotationId = null, ?int $selection = null): array
     {
         $this->access->handle($actor);
         if (! self::activationEnabled()) {
@@ -258,8 +300,15 @@ final readonly class ManageAdminArianetFloatingIps
         $target = null;
         if ($rotationId !== null && $id > 0) {
             $target = $this->guestSnapshot($id);
-            $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $target['ip'], shared: true);
-            $candidates = $this->matchActivation($actor, $plan['node']['uuid'], $plan['oldIp'], array_column($plan['nodes'] ?? [], 'uuid'));
+            if ($selection !== null) {
+                ['plan' => $sourcePlan, 'match' => $candidates] = $this->rotationSource($actor, $uuid, $selection);
+                $scope = $this->rotationAddresses($actor, $uuid);
+                $plan = $this->replacement->previewScopedAddress($actor, $uuid, $sourcePlan['oldIp'], $target['ip'], array_column($scope['items'], 'ip'));
+                $this->links->assertSharedCompatible($actor, $candidates['serverId'], $plan['serverNodeUuids']);
+            } else {
+                $plan = $this->replacement->previewTarget($actor, ['uuid' => $uuid], $target['ip'], shared: true);
+                $candidates = $this->matchActivation($actor, $plan['node']['uuid'], $plan['oldIp'], array_column($plan['nodes'] ?? [], 'uuid'));
+            }
         } else {
             $candidates = $this->activationCandidates($actor, $uuid);
         }
@@ -673,7 +722,12 @@ final readonly class ManageAdminArianetFloatingIps
                 throw new RuntimeException('Old Floating IPv4 has a pending operation.');
             }
         }
-        $sharedNodes = array_column($snapshot['cutover']['nodes'] ?? [], 'uuid');
+        $sharedNodes = $snapshot['cutover']['serverNodeUuids'] ?? array_column($snapshot['cutover']['nodes'] ?? [], 'uuid');
+        if (($snapshot['cutover']['addressScoped'] ?? false) === true
+            && ! in_array($snapshot['cutover']['node']['uuid'], array_column($snapshot['cutover']['nodes'], 'uuid'), true)
+            && $this->replacement->currentIpv4($actor, $snapshot['cutover']['node']['uuid'])['ip'] !== $snapshot['cutover']['managementIp']) {
+            throw new RuntimeException('Node endpoint changed or is disabled.');
+        }
         if (isset($snapshot['rotationId']) && $sharedNodes !== []) {
             $this->links->assertSharedCompatible($actor, $snapshot['serverId'], $sharedNodes);
         } else {
@@ -693,7 +747,15 @@ final readonly class ManageAdminArianetFloatingIps
     {
         $this->assertActivationIdentity($actor, $snapshot);
         $old = $snapshot['cutover']['oldIp'];
-        $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip'], shared: isset($snapshot['rotationId']));
+        if (($snapshot['cutover']['addressScoped'] ?? false) === true) {
+            $scope = $this->rotationAddresses($actor, $snapshot['cutover']['node']['uuid']);
+            if ($scope['serverId'] !== $snapshot['serverId']) {
+                throw new RuntimeException('Selected rotation address is unverified.');
+            }
+            $plan = $this->replacement->previewScopedAddress($actor, $snapshot['cutover']['node']['uuid'], $old, $snapshot['ip'], array_column($scope['items'], 'ip'));
+        } else {
+            $plan = $this->replacement->previewTarget($actor, $snapshot['cutover']['node'], $snapshot['ip'], shared: isset($snapshot['rotationId']));
+        }
         if ($plan['node']['disabled'] === true || $plan['oldIp'] !== $old) {
             throw new RuntimeException('Node endpoint changed or is disabled.');
         }
