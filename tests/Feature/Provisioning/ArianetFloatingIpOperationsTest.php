@@ -489,7 +489,6 @@ it('expires only a bound undispatched child purchase and releases its parent aft
         ->and(fip02Mutations())->toBe(0);
 });
 
-
 it('integrates assignment and guest configuration with one approval and no duplicate provider or SSH write', function (): void {
     Queue::fake();
     config()->set('services.arianet_cloud.floating_guest_enabled', true);

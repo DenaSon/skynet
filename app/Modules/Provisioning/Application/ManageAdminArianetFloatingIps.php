@@ -1245,7 +1245,7 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @param array<string,mixed> $snapshot
-     * @param array{state:string,interface:string,os:string,reachability:string} $result
+     * @param  array{state:string,interface:string,os:string,reachability:string}  $result
      */
     private function recordAssignmentGuest(int $id, string $from, array $snapshot, array $result): void
     {
