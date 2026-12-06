@@ -64,6 +64,7 @@ final class CriticalOperationLog
         'provider_read' => 'بررسی وضعیت اشتراک',
         'cloud_write' => 'درخواست آریاسرویس',
         'cloud_result' => 'نتیجه آریاسرویس',
+        'guest_configure' => 'تنظیم شبکه لینوکس',
         'continuation' => 'ادامه هماهنگی',
         'node_address' => 'تغییر آدرس نود',
         'host_address' => 'تغییر آدرس هاست',
