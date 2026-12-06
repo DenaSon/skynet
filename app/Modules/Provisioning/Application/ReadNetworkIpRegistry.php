@@ -31,7 +31,7 @@ final readonly class ReadNetworkIpRegistry
 
         $query = DB::table('network_ips')
             ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at', 'manual_added_at', 'manual_health_status'])
-            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned');
+            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type IN (\'node_management\', \'floating_ingress\') AND active = 1) AS is_assigned');
         $query->whereRaw(NetworkIpRegistry::BANK_MEMBERSHIP);
         if ($before > 0) {
             $query->where('id', '<', $before);
@@ -44,7 +44,7 @@ final readonly class ReadNetworkIpRegistry
             'items' => $items,
             'next' => $rows->count() > self::PAGE_SIZE ? $items[self::PAGE_SIZE - 1]['id'] : null,
             'total' => $before === 0 ? DB::table('network_ips')->whereRaw(NetworkIpRegistry::BANK_MEMBERSHIP)->count() : null,
-            'assigned' => $before === 0 ? DB::table('network_ip_assignments')->where('resource_type', NetworkIpRegistry::NODE_RESOURCE)->where('active', 1)->distinct()->count('network_ip_id') : null,
+            'assigned' => $before === 0 ? DB::table('network_ip_assignments')->whereIn('resource_type', [NetworkIpRegistry::NODE_RESOURCE, NetworkIpRegistry::INGRESS_RESOURCE])->where('active', 1)->distinct()->count('network_ip_id') : null,
         ];
     }
 
@@ -74,14 +74,14 @@ final readonly class ReadNetworkIpRegistry
     {
         $row = DB::table('network_ips')->where('id', $id)->whereRaw(NetworkIpRegistry::BANK_MEMBERSHIP)
             ->select(['id', 'address', 'health_status', 'first_seen_at', 'last_seen_at', 'last_checked_at', 'manual_added_at', 'manual_health_status'])
-            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = \'node_management\' AND active = 1) AS is_assigned')
+            ->selectRaw('EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type IN (\'node_management\', \'floating_ingress\') AND active = 1) AS is_assigned')
             ->first();
         if ($row === null) {
             return null;
         }
 
         $query = DB::table('network_ip_assignments')->where('network_ip_id', $id)
-            ->where('resource_type', NetworkIpRegistry::NODE_RESOURCE);
+            ->whereIn('resource_type', [NetworkIpRegistry::NODE_RESOURCE, NetworkIpRegistry::INGRESS_RESOURCE]);
         if ($before > 0) {
             $query->where('id', '<', $before);
         }

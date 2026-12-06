@@ -16,6 +16,7 @@ use App\Modules\Provisioning\Application\ManageNodeInstallation;
 use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
+use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
@@ -1957,7 +1958,7 @@ it('FIP-04B rotates spare regional probe capacity over exact ready addresses wit
 });
 
 /** Fake the one paid purchase and assignment, retaining the existing server inventory. */
-function fip05bCloud(bool $withOld = false, bool $failDelete = false): Closure
+function fip05bCloud(bool $withOld = false, bool $failDelete = false, bool $withSibling = false): Closure
 {
     $resource = null;
     $action = 'create';
@@ -1965,7 +1966,7 @@ function fip05bCloud(bool $withOld = false, bool $failDelete = false): Closure
         'type' => 'ipv4', 'ip' => NW05_NEW_IP, 'server_id' => 90,
         'status' => 'active', 'protection_delete' => false] : null;
 
-    return static function (Request $request) use (&$resource, &$action, &$old, $withOld, $failDelete) {
+    return static function (Request $request) use (&$resource, &$action, &$old, $withOld, $failDelete, $withSibling) {
         $path = (string) parse_url($request->url(), PHP_URL_PATH);
         $method = $request->method();
         if ($withOld && $path === '/cloud/v1/floating-ips/81' && $method === 'GET') {
@@ -2014,6 +2015,10 @@ function fip05bCloud(bool $withOld = false, bool $failDelete = false): Closure
         }
         if ($path === '/cloud/v1/floating-ips') {
             $rows = array_values(array_filter([$old, $resource], 'is_array'));
+            if ($withSibling) {
+                $rows[] = ['id' => 82, 'name' => 'Floating-2', 'datacenter' => 'ovh', 'type' => 'ipv4',
+                    'ip' => '9.9.9.9', 'server_id' => 90, 'status' => 'active', 'protection_delete' => false];
+            }
 
             return Http::response(['data' => $rows, 'meta' => ['pagination' => ['page' => 1, 'last_page' => 1, 'total' => count($rows)]]]);
         }
@@ -2343,7 +2348,7 @@ it('shows the specific smart rotation preflight failure and recovery actions wit
     require base_path('app/Interfaces/Telegram/routes/admin.php');
     $bot->setCommonUser(TelegramUser::make(985501, false, 'Root'));
     $bot->setCommonChat(Chat::make(985501, ChatType::PRIVATE));
-    $bot->hearCallbackQueryData('f5:begin:'.NW05_NODE)->reply()
+    $bot->hearCallbackQueryData('f5:pick:'.NW05_NODE.':0')->reply()
         ->assertRaw(static function (NutgramRequest $request) use ($quota): bool {
             $payload = FakeNutgram::getActualData($request);
             $rich = is_string($payload['rich_message'] ?? null)
@@ -2561,3 +2566,91 @@ it('continues a durable ready transfer after a transient read but never replays 
     expect($rotation->status($actor, $intent['id'])['status'])->toBe('switched')
         ->and(nw05MutationCount())->toBe(5);
 })->with([false, true]);
+
+it('rotates only the chosen floating ingress on a server with two floating addresses and preserves the management IP', function (bool $failDnsWrite): void {
+    $ready = fip04aReady();
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    Queue::fake();
+    $remote = nw05ReplacementApi(emptyMembership: true, directIpNode: true, failDnsWrite: $failDnsWrite,
+        cloud: fip05bCloud(withOld: true, withSibling: true));
+    $remote->hosts[0]['address'] = 'fr.coreflare.ir';
+    foreach ($remote->records as &$record) {
+        $record['content'] = NW05_NEW_IP;
+        $record['ttl'] = 300;
+    }
+    unset($record);
+    $remote->hosts[] = [...$remote->hosts[0], 'uuid' => NW05_HOST_OTHER, 'address' => 'ae1.coreflare.ir'];
+    $remote->records[NW05_RECORD_PEER] = [...$remote->records[NW05_RECORD_NODE],
+        'id' => NW05_RECORD_PEER, 'name' => 'ae1.coreflare.ir', 'content' => '9.9.9.9'];
+
+    $guest = Mockery::mock(FloatingIpv4Guest::class);
+    $guest->shouldReceive('host')->with(NW05_OLD_IP)->andReturn([
+        'knownHost' => NW05_OLD_IP.' ssh-ed25519 fixture', 'fingerprint' => 'SHA256:fixture',
+    ]);
+    foreach (['configure', 'inspect'] as $mode) {
+        $guest->shouldReceive('run')->once()->with(NW05_OLD_IP, '208.67.220.220', 85, NW05_OLD_IP.' ssh-ed25519 fixture', 'SHA256:fixture', $mode)
+            ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    }
+    $guest->shouldReceive('assertTcpReady')->once();
+    app()->instance(FloatingIpv4Guest::class, $guest);
+    $actor = $ready['actor']->id;
+    $registry = app(NetworkIpRegistry::class);
+    $registry->capturePrimary(NetworkIpRegistry::NODE_RESOURCE, NW05_NODE, NW05_OLD_IP);
+    $registry->assign(NW05_NEW_IP, NetworkIpRegistry::INGRESS_RESOURCE, '81');
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    expect(array_column($ops->rotationAddresses($actor, NW05_NODE)['items'], 'id'))->toBe([0, 81, 82]);
+    $intent = $rotation->prepare($actor, NW05_NODE, 81);
+    expect($intent['snapshot']['currentIp'])->toBe(NW05_NEW_IP)
+        ->and($intent['snapshot']['sourceId'])->toBe(81)
+        ->and($intent['snapshot']['nodeUuids'])->toBe([])
+        ->and(array_column($intent['snapshot']['plan']['dnsRecords'], 'hostname'))->toBe(['fr.coreflare.ir', 'xhttp.coreflare.ir'])
+        ->and(nw05MutationCount())->toBe(0);
+    $rotation->confirm($actor, $intent['id'], $intent['token']);
+    for ($i = 0; $i < 25; $i++) {
+        if ($rotation->advance($actor, $intent['id'])) {
+            break;
+        }
+    }
+    $result = $rotation->status($actor, $intent['id']);
+    expect($remote->node['address'])->toBe(NW05_OLD_IP)
+        ->and($remote->records[NW05_RECORD_PEER]['content'])->toBe('9.9.9.9')
+        ->and($registry->hasActiveNode(NW05_OLD_IP, NW05_NODE))->toBeTrue()
+        ->and($registry->hasActiveNode('208.67.220.220', NW05_NODE))->toBeFalse();
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH' && str_starts_with($request->url(), 'https://rw.nw05.test/'));
+    if ($failDnsWrite) {
+        expect($result['status'])->toBe('review')
+            ->and($registry->hasActiveIngress('208.67.220.220', 85))->toBeFalse()
+            ->and(nw05MutationCount())->toBe(3);
+        $rotation->inspect($actor, $intent['id']);
+        expect(nw05MutationCount())->toBe(3);
+
+        return;
+    }
+    expect($result['status'])->toBe('switched')
+        ->and($remote->records[NW05_RECORD_NODE]['content'])->toBe('208.67.220.220')
+        ->and($remote->records[NW05_RECORD_XHTTP]['content'])->toBe('208.67.220.220')
+        ->and($registry->hasActiveIngress('208.67.220.220', 85))->toBeTrue()
+        ->and($registry->nodeHistory('208.67.220.220'))->toBeNull()
+        ->and(app(ReadNetworkIpRegistry::class)->search($actor, '208.67.220.220')['items'][0]['type'])->toBe(NetworkIpRegistry::INGRESS_RESOURCE)
+        ->and(nw05MutationCount())->toBe(4);
+    $registry->recordRegionalObservation('208.67.220.220', 'clear', now());
+    expect(ManageSmartFloatingIpRotation::regionalClear($result['snapshot']))->toBeTrue();
+})->with([false, true]);
+
+it('selects primary management alone and rejects an unowned selection or an unused floating address before purchase', function (): void {
+    $ready = fip04aReady();
+    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
+    $remote = nw05ReplacementApi(emptyMembership: true, directIpNode: true, cloud: fip05bCloud(withOld: true, withSibling: true));
+    $remote->records[NW05_RECORD_NODE]['content'] = NW05_NEW_IP;
+    $remote->records[NW05_RECORD_XHTTP]['content'] = NW05_NEW_IP;
+    $actor = $ready['actor']->id;
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $plan = $ops->rotationSource($actor, NW05_NODE, 0)['plan'];
+    expect(array_column($plan['nodes'], 'uuid'))->toBe([NW05_NODE])
+        ->and(array_column($plan['directHosts'], 'uuid'))->toBe([NW05_HOST_REALITY])
+        ->and($plan['dnsRecords'])->toBe([])
+        ->and(fn () => $ops->rotationSource($actor, NW05_NODE, 83))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->rotationSource($actor, NW05_NODE, 82))->toThrow(RuntimeException::class)
+        ->and(nw05MutationCount())->toBe(0);
+});

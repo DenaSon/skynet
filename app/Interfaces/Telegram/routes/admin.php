@@ -916,7 +916,10 @@ $bot->onCallbackQueryData('fip3:guest:{id}:{operation}', function (Nutgram $bot,
     app(AdminArianetFloatingIpUi::class)->guest($bot, $id, $operation);
 });
 $bot->onCallbackQueryData('f5:begin:{uuid}', function (Nutgram $bot, string $uuid): void {
-    app(AdminArianetFloatingIpUi::class)->rotationPreview($bot, $uuid);
+    app(AdminArianetFloatingIpUi::class)->rotationSelect($bot, $uuid);
+});
+$bot->onCallbackQueryData('f5:pick:{uuid}:{id}', function (Nutgram $bot, string $uuid, string $id): void {
+    app(AdminArianetFloatingIpUi::class)->rotationPreview($bot, $uuid, $id);
 });
 $bot->onCallbackQueryData('f5:confirm:{id}:{token}', function (Nutgram $bot, string $id, string $token): void {
     app(AdminArianetFloatingIpUi::class)->rotationConfirm($bot, $id, $token);

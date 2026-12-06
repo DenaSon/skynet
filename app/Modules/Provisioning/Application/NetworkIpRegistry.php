@@ -21,7 +21,9 @@ final class NetworkIpRegistry
 {
     public const NODE_RESOURCE = 'node_management';
 
-    public const BANK_MEMBERSHIP = "(manual_added_at IS NOT NULL OR EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type = 'node_management'))";
+    public const INGRESS_RESOURCE = 'floating_ingress';
+
+    public const BANK_MEMBERSHIP = "(manual_added_at IS NOT NULL OR EXISTS (SELECT 1 FROM network_ip_assignments WHERE network_ip_id = network_ips.id AND resource_type IN ('node_management', 'floating_ingress')))";
 
     public const HEALTH_UNKNOWN = 0;
 
@@ -97,7 +99,7 @@ final class NetworkIpRegistry
                 ->whereNotExists(function ($query): void {
                     $query->selectRaw('1')->from('network_ip_assignments')
                         ->whereColumn('network_ip_id', 'network_ips.id')
-                        ->where('resource_type', self::NODE_RESOURCE);
+                        ->whereIn('resource_type', [self::NODE_RESOURCE, self::INGRESS_RESOURCE]);
                 })
                 ->update(['manual_added_at' => $now, 'manual_health_status' => $health, 'updated_at' => $now]);
 
@@ -251,6 +253,39 @@ final class NetworkIpRegistry
         }
     }
 
+    /** Separate ingress allocation; never replace the Node management record. */
+    public function hasActiveIngress(string $address, int $floatingId): bool
+    {
+        $id = $this->findId($address);
+
+        return $id !== null && DB::table('network_ip_assignments')->useWritePdo()
+            ->where('network_ip_id', $id)->where('resource_type', self::INGRESS_RESOURCE)
+            ->where('resource_id', $this->binaryLiteral((string) $floatingId))->where('active', 1)->exists();
+    }
+
+    /** @return array{health:int,checkedAt:?string,releasedAt:null}|null */
+    public function ingressHistory(string $address, int $floatingId): ?array
+    {
+        if (! $this->hasActiveIngress($address, $floatingId)) {
+            return null;
+        }
+        $ip = DB::table('network_ips')->useWritePdo()->where('id', $this->findId($address))->first();
+
+        return $ip === null ? null : ['health' => (int) $ip->health_status,
+            'checkedAt' => $ip->last_checked_at === null ? null : (string) $ip->last_checked_at, 'releasedAt' => null];
+    }
+
+    public function releaseIngress(string $address, int $floatingId): void
+    {
+        $id = $this->findId($address);
+        if ($id !== null) {
+            DB::table('network_ip_assignments')->where('network_ip_id', $id)
+                ->where('resource_type', self::INGRESS_RESOURCE)
+                ->where('resource_id', $this->binaryLiteral((string) $floatingId))->where('active', 1)
+                ->update(['active' => null, 'released_at' => now()]);
+        }
+    }
+
     /**
      * Record the latest regional TCP round for the actual tested IP, not the
      * Node UUID or its incident state. No allocation is inferred from a probe.
@@ -268,7 +303,7 @@ final class NetworkIpRegistry
             $observed = CarbonImmutable::instance($observedAt)->utc()->startOfSecond();
             $id = $this->findId($address);
             if ($id === null || ! DB::table('network_ip_assignments')->where('network_ip_id', $id)
-                ->where('resource_type', self::NODE_RESOURCE)->exists()) {
+                ->whereIn('resource_type', [self::NODE_RESOURCE, self::INGRESS_RESOURCE])->exists()) {
                 return;
             }
 
