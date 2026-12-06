@@ -89,6 +89,125 @@ final readonly class ReplaceAdminNode
         return $plan;
     }
 
+    /**
+     * Smart rotation only: scope the existing transfer executor to an exact
+     * Cloud-owned address, not the anchor Node's profile or inbound.
+     *
+     * @param  list<string>  $serverIps
+     * @return array<string,mixed>
+     */
+    public function previewScopedAddress(int $actorId, string $uuid, string $oldIp, ?string $newIp, array $serverIps): array
+    {
+        $current = $this->nodes->replacementSnapshot($actorId, $uuid);
+        if (! in_array($oldIp, $serverIps, true) || $oldIp === $newIp || $current['disabled'] || $current['port'] !== 2222) {
+            throw new RuntimeException('Selected rotation address is unverified.');
+        }
+
+        $resolved = [];
+        $resolve = function (string $address) use ($actorId, &$resolved): string {
+            if (filter_var($address, FILTER_VALIDATE_IP) !== false) {
+                return $address;
+            }
+            $name = strtolower($address);
+            $resolved[$name] ??= $this->dns->replacementRecord($actorId, $name);
+
+            return $resolved[$name]['record']['content'];
+        };
+
+        $managementIp = $resolve($current['address']);
+        if (! in_array($managementIp, $serverIps, true)) {
+            throw new RuntimeException('Selected rotation address is unverified.');
+        }
+        $nodes = [];
+        $serverNodeUuids = [];
+        $names = [];
+        foreach ($this->nodes->replacementAddresses($actorId) as $entry) {
+            $address = $entry['address'];
+            $ip = $resolve($address);
+            if ($newIp !== null && $ip === $newIp) {
+                throw new RuntimeException('The replacement IP is already assigned to another Node; choose an unused public IP.');
+            }
+            if (in_array($ip, $serverIps, true)) {
+                $serverNodeUuids[] = $entry['uuid'];
+            }
+            if ($ip !== $oldIp) {
+                continue;
+            }
+            $node = $this->nodes->replacementSnapshot($actorId, $entry['uuid']);
+            if ($node['address'] !== $address || $node['port'] !== 2222 || $node['disabled']) {
+                throw new RuntimeException('Shared Node management endpoint is unverified or disabled.');
+            }
+            if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+                $name = strtolower($address);
+                if ($resolved[$name]['record']['proxied'] !== false) {
+                    throw new RuntimeException('The Node management hostname must remain DNS Only on port 2222.');
+                }
+                $names[$name] = true;
+            }
+            if ($newIp !== null && filter_var($address, FILTER_VALIDATE_IP) !== false) {
+                $this->nodes->validateRegistrationIdentity($actorId, $node['name'], $newIp);
+            }
+            $nodes[] = $node;
+        }
+        if (! in_array($current['uuid'], $serverNodeUuids, true)
+            || count($nodes) > 10 || count(array_filter($nodes, static fn (array $node): bool => filter_var($node['address'], FILTER_VALIDATE_IP) !== false)) > 1) {
+            throw new RuntimeException('Shared Node management addresses are ambiguous.');
+        }
+        sort($serverNodeUuids, SORT_STRING);
+        usort($nodes, static fn (array $a, array $b): int => strcmp($a['uuid'], $b['uuid']));
+
+        $hosts = [];
+        $direct = [];
+        foreach ($this->hosts->replacementInventory($actorId) as $host) {
+            // Profile/inbound and Node membership are not address ownership.
+            // A verified different destination is never a rotation target.
+            $ip = $resolve($host['address']);
+            if ($newIp !== null && $ip === $newIp) {
+                throw new RuntimeException('A Host already references the replacement address.');
+            }
+            if ($ip !== $oldIp) {
+                continue;
+            }
+            $host['association'] = 'selected_address';
+            $hosts[] = $host;
+            if (filter_var($host['address'], FILTER_VALIDATE_IP) !== false) {
+                $direct[] = $host;
+            } else {
+                $names[strtolower($host['address'])] = true;
+            }
+        }
+        if ($nodes === [] && $hosts === []) {
+            throw new RuntimeException('Selected rotation address has no verified Node or Host targets.');
+        }
+        if (count($names) > 10 || count($direct) > 10) {
+            throw new RuntimeException('The Node has too many Host addresses for a bounded replacement.');
+        }
+        usort($hosts, static fn (array $a, array $b): int => strcmp($a['uuid'], $b['uuid']));
+        usort($direct, static fn (array $a, array $b): int => strcmp($a['uuid'], $b['uuid']));
+        ksort($names, SORT_STRING);
+        $records = [];
+        foreach (array_keys($names) as $name) {
+            $entry = $resolved[$name];
+            $records[] = ['hostname' => $name, 'zoneId' => $entry['zoneId'], 'zone' => $entry['zone'], 'record' => $entry['record']];
+        }
+        $anchorMoves = $managementIp === $oldIp;
+
+        return [
+            'node' => $current,
+            'nodes' => $nodes,
+            'serverNodeUuids' => $serverNodeUuids,
+            'addressScoped' => true,
+            'managementIp' => $managementIp,
+            'oldIp' => $oldIp,
+            'newIp' => $newIp,
+            'nodeAddressMode' => filter_var($current['address'], FILTER_VALIDATE_IP) !== false ? 'ip' : 'domain',
+            'nodeAddressTarget' => $anchorMoves && filter_var($current['address'], FILTER_VALIDATE_IP) !== false ? $newIp : $current['address'],
+            'dnsRecords' => $records,
+            'hosts' => $hosts,
+            'directHosts' => $direct,
+        ];
+    }
+
     /** @param array<string,mixed> $target
      * @return array<string,mixed>
      */
@@ -709,6 +828,8 @@ final readonly class ReplaceAdminNode
             'oldIp' => $preview['oldIp'] ?? null,
             'newIp' => $preview['newIp'] ?? null,
             'nodeAddressTarget' => $preview['nodeAddressTarget'] ?? null,
+            'addressScoped' => $preview['addressScoped'] ?? false,
+            'managementIp' => $preview['managementIp'] ?? null,
             'dns' => array_map(static fn (array $entry): array => [
                 'zoneId' => $entry['zoneId'],
                 'hostname' => $entry['hostname'],
