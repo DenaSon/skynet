@@ -503,6 +503,9 @@ final readonly class ManageSmartFloatingIpRotation
                 // A cleanup review has already released its server reservation.
                 // Do not continue destructive steps from a historical approval.
                 $state['childStatus'] = 'completed';
+                if ($stage === 'retiring_resource') {
+                    app(NetworkIpRegistry::class)->releaseIngress($state['currentIp'], $state['retirement']['id']);
+                }
                 $this->save($id, 'review', $stage === 'retiring_resource' ? 'completed' : 'retained', $state);
 
                 return;
@@ -576,10 +579,13 @@ final readonly class ManageSmartFloatingIpRotation
                 throw new RuntimeException('Verified Node allocation was not recorded in the IP bank.');
             }
         }
-        if (($state['plan']['addressScoped'] ?? false) === true && ($state['nodeUuids'] ?? []) === []) {
-            if ($this->replacement->currentIpv4($actor, $state['uuid'])['ip'] !== $state['plan']['managementIp']) {
+        if (($state['plan']['addressScoped'] ?? false) === true && ! in_array($state['uuid'], $state['nodeUuids'] ?? [], true)) {
+            $anchor = $this->replacement->currentIpv4($actor, $state['uuid']);
+            if ($anchor['ip'] !== $state['plan']['managementIp'] || $anchor['address'] !== $state['plan']['node']['address']) {
                 throw new RuntimeException('Node endpoint changed or is disabled.');
             }
+        }
+        if (($state['plan']['addressScoped'] ?? false) === true && ($state['nodeUuids'] ?? []) === []) {
             $registry->assign($state['newIp'], NetworkIpRegistry::INGRESS_RESOURCE, (string) $state['newFloatingId']);
             if (! $registry->hasActiveIngress($state['newIp'], $state['newFloatingId'])) {
                 throw new RuntimeException('Verified ingress allocation was not recorded in the IP bank.');
