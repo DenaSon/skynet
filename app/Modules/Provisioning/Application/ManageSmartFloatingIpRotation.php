@@ -549,7 +549,7 @@ final readonly class ManageSmartFloatingIpRotation
     }
 
     /** @param array<string,mixed> $state
-     * @param array<string,mixed> $child
+     * @param  array<string,mixed>  $child
      */
     private function failedPurchaseResolved(int $actor, int $id, array &$state, array $child): bool
     {
