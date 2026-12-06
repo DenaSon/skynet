@@ -497,6 +497,10 @@ final class CriticalOperationLog
             if (self::validExceptionLocation($file.':'.$cause->getLine())) {
                 $details['exception_location'] = $file.':'.$cause->getLine();
             }
+            if ($cause instanceof ArianetCloudWriteRejected && $cause->providerCode === 'resource_unavailable') {
+                $details['diagnostic'] = ArianetCloudActionFailed::DIAGNOSTICS['resource_unavailable'];
+                break;
+            }
             if (in_array($cause->getMessage(), self::INFRASTRUCTURE_DETAILS, true)) {
                 $details['diagnostic'] = $cause->getMessage();
                 break;
@@ -575,7 +579,7 @@ final class CriticalOperationLog
                 return $cause->providerCode === 'resource_unavailable' ? 'provider_resource_unavailable' : 'provider_action_failed';
             }
             if ($cause instanceof ArianetCloudWriteRejected) {
-                return 'provider_rejected';
+                return $cause->providerCode === 'resource_unavailable' ? 'provider_resource_unavailable' : 'provider_rejected';
             }
             if ($cause instanceof ArianetCloudWriteUncertain) {
                 return $cause->getMessage() === 'Arianet Cloud write outcome is unknown (connection failure).'
