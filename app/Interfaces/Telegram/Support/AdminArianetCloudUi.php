@@ -234,7 +234,7 @@ final readonly class AdminArianetCloudUi
             ['نام', $ip['name']],
             ['نوع', strtoupper($ip['type'])],
             ['دیتاسنتر', $ip['datacenter']],
-            ['تخصیص', self::floatingAssignment($ip['serverId'])],
+            ['تخصیص ابری', self::floatingAssignment($ip['serverId'])],
             ['وضعیت ارائه‌دهنده', self::statusLabel($ip['status'], false)],
             ['زمان ایجاد', self::date($ip['createdAt'])],
             ['DNS معکوس', $ip['ptr']],
@@ -242,13 +242,34 @@ final readonly class AdminArianetCloudUi
             ['نرخ ساعتی', self::floatingRate($ip['price']['hourly'] ?? null)],
             ['نرخ ماهانه', self::floatingRate($ip['price']['monthly'] ?? null)],
         ];
+        if ($ip['type'] === 'ipv4' && $ip['ip'] !== null && $ip['serverId'] !== null) {
+            $evidence = null;
+            try {
+                $evidence = app(ManageAdminArianetFloatingIps::class)->guestEvidence($root, $id, $ip['serverId'], $ip['ip']);
+            } catch (Throwable) {
+                // The Cloud inventory remains usable without local history.
+            }
+            $result = $evidence['result'] ?? null;
+            $fields[] = ['آخرین وضعیت ثبت‌شده لینوکس', match ($result['state'] ?? null) {
+                'managed' => 'تنظیم ماندگار',
+                'absent' => 'بدون تنظیم',
+                'foreign' => 'تنظیم خارج از دناگیت',
+                'incomplete' => 'ناقص',
+                default => 'تأیید نشده',
+            }];
+            $fields[] = ['آخرین آزمون SSH', match ($result['reachability'] ?? null) {
+                'verified' => 'هویت همان سرور تأیید شد',
+                'different_host' => 'هویت متفاوت',
+                default => 'تأیید نشده',
+            }];
+        }
         $rows = '';
         $plain = '<b>🌐 جزئیات آی‌پی شناور</b>';
         foreach ($fields as [$label, $value]) {
             $rows .= self::row($label, $value);
             $plain .= "\n".TelegramUi::escape($label.': '.$value);
         }
-        $note = 'نرخ اعلامی حساب؛ هزینه واقعی تابع مدت استفاده است. آزاد بودن آی‌پی هزینه را متوقف نمی‌کند.';
+        $note = 'وضعیت لینوکس و SSH مربوط به آخرین بررسی ثبت‌شده است، نه آزمون زنده. نرخ اعلامی حساب؛ هزینه واقعی تابع مدت استفاده است. آزاد بودن آی‌پی هزینه را متوقف نمی‌کند.';
         $this->render($bot, $plain."\n\n".$note, $buttons,
             '<h2>🌐 جزئیات آی‌پی شناور</h2><table bordered striped compact>'.$rows.'</table><footer>'.$note.'</footer>');
     }

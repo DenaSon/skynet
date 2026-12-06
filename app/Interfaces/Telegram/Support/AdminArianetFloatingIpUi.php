@@ -332,8 +332,10 @@ final readonly class AdminArianetFloatingIpUi
             return;
         }
         try {
-            $preview = $this->operations->prepareOperation($actor, self::number($id), $operation,
-                $server === null ? null : self::number($server));
+            $preview = $operation === 'assign' && $server !== null
+                ? $this->operations->prepareAssignment($actor, self::number($id), self::number($server))
+                : $this->operations->prepareOperation($actor, self::number($id), $operation,
+                    $server === null ? null : self::number($server));
             $this->preview($bot, $operation, $preview);
         } catch (Throwable $exception) {
             $this->failure($bot, $exception);
@@ -435,7 +437,7 @@ final readonly class AdminArianetFloatingIpUi
         $fields = self::snapshotFields($snapshot);
         $warning = match ($operation) {
             'create' => 'با تأیید، یک IPv4 شناور خریداری می‌شود. حتی بدون تخصیص هزینه ساعتی دارد. مالیات احتمالی و مبلغ نهایی تابع صورتحساب است؛ موجودی قطعی نیست.',
-            'assign' => 'اتصال روی سرور قبلی ممکن است قطع شود. پیش از انتقال، تنظیم آدرس روی سرور قبلی را حذف کنید. این مرحله فقط تخصیص در آریاسرویس است؛ سیستم‌عامل، رمناویو و DNS تغییر نمی‌کنند.',
+            'assign' => 'اثر انگشت SSH را با کنسول سرور و روش افزودن /32 را با راهنمای آریاسرویس تطبیق دهید. تخصیص ابری و سپس تنظیم پایدار شبکه سرور انجام می‌شود. آی‌پی اصلی، مسیر پیش‌فرض، رمناویو و DNS تغییر نمی‌کنند. پیش از انتقال، تنظیم آدرس روی سرور قبلی را حذف کنید؛ اتصال قبلی ممکن است قطع شود.',
             'unassign' => 'اتصال کاربران روی این آی‌پی ممکن است قطع شود. آزادسازی، هزینه ساعتی را متوقف نمی‌کند. پیش از آزادسازی، تنظیم آدرس روی سرور قبلی را حذف کنید.',
             'configure' => 'اثر انگشت را با کنسول سرور تطبیق دهید و فقط اگر راهنمای آریاسرویس افزودن IPv4 با /32 روی رابط اصلی بدون تغییر Gateway را تأیید می‌کند، ادامه دهید. آدرس اصلی و مسیر پیش‌فرض حفظ می‌شوند.',
             'remove' => 'اثر انگشت را با کنسول سرور تطبیق دهید. فقط تنظیم همین آی‌پی که دناگیت ایجاد کرده حذف می‌شود. اتصال کاربران از این آدرس ممکن است قطع شود.',
@@ -557,12 +559,13 @@ final readonly class AdminArianetFloatingIpUi
         }
         $guest = in_array($row['operation'], ['configure', 'remove'], true);
         $activation = $row['operation'] === 'activate';
+        $integrated = ($row['snapshot']['integratedAssignment'] ?? false) === true;
         if (! $guest && ! $activation) {
             $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
         }
         $keyboard = InlineKeyboardMarkup::make();
         if (in_array($row['status'], ['accepted', 'prepared', 'uncertain', 'reserved'], true)
-            || ($guest && $row['status'] === 'completed')) {
+            || (($guest || $integrated) && $row['status'] === 'completed')) {
             $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی نتیجه', callback_data: 'fip2:check:'.$id));
         }
         if (in_array($row['status'], ['accepted', 'uncertain', 'reserved'], true)) {
@@ -589,6 +592,17 @@ final readonly class AdminArianetFloatingIpUi
             $note = match ($row['status']) {
                 'completed' => 'نتیجه عملیات روی سرور ثبت شده است. وضعیت فعلی را دوباره بررسی کنید؛ آزمون SSH از شبکه دناگیت، تضمین اتصال کاربران یا آزمون پس از راه‌اندازی مجدد نیست.',
                 'uncertain', 'reserved' => 'نتیجه تنظیم شبکه نامشخص است. ابتدا بررسی نتیجه یا کنسول سرور؛ عملیات را تکرار نکنید.',
+                default => '',
+            };
+        }
+        if ($integrated) {
+            $note = match ($row['status']) {
+                'accepted' => 'در انتظار تأیید آریاسرویس و تنظیم خودکار شبکه. بررسی نتیجه می‌تواند ادامه عملیات را دوباره در صف قرار دهد؛ درخواست تخصیص تکرار نمی‌شود.',
+                'completed' => 'تخصیص ابری و تنظیم شبکه سرور تأیید شده است. آزمون SSH تضمین اتصال کاربران نیست. فعال‌سازی روی نود جداگانه است.',
+                'uncertain', 'reserved' => 'نتیجه نامشخص است. اگر تخصیص ابری تأیید شده، بررسی نتیجه فقط تنظیم لینوکس را می‌خواند؛ درخواست را تکرار نکنید.',
+                'failed' => ($row['snapshot']['cloudVerified'] ?? false) === true
+                    ? 'تخصیص ابری انجام شد؛ تنظیم شبکه تکمیل نشد. از جزئیات آی‌پی، تنظیم روی سرور را ادامه دهید.'
+                    : 'تخصیص تأیید نشد؛ علت خطا را بررسی کنید.',
                 default => '',
             };
         }
@@ -692,6 +706,11 @@ final readonly class AdminArianetFloatingIpUi
             }
         }
 
+        if (($snapshot['integratedAssignment'] ?? false) === true) {
+            $fields['تخصیص ابری'] = ($snapshot['cloudVerified'] ?? false) === true ? 'تأیید شده' : 'تأیید نشده';
+            $fields['تنظیم لینوکس'] = isset($snapshot['guestResult'])
+                ? 'نتیجه آزمون در ادامه' : 'تأیید نشده';
+        }
         if (isset($snapshot['fingerprint'])) {
             $fields['آی‌پی اصلی سرور'] = (string) $snapshot['targetIp'];
             $fields['اثر انگشت SSH'] = (string) $snapshot['fingerprint'];

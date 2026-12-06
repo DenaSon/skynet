@@ -9,6 +9,8 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
+use App\Modules\Provisioning\Jobs\ContinueFloatingIpAssignmentJob;
+use App\Modules\Provisioning\Jobs\ProviderQueueConnection;
 use App\Support\CriticalOperationLog;
 use App\Support\Health\NodeTcpProbe;
 use Illuminate\Database\QueryException;
@@ -144,7 +146,7 @@ final readonly class ManageAdminArianetFloatingIps
         $items = [];
         if ($source['sourceId'] !== null) {
             $receipt = $latest[$source['sourceId']] ?? null;
-            if ($receipt !== null && $receipt->operation === 'configure') {
+            if ($receipt !== null && in_array($receipt->operation, ['configure', 'assign'], true)) {
                 $saved = self::decode($receipt->snapshot);
                 if (($saved['serverId'] ?? null) === $server['id'] && ($saved['targetIp'] ?? null) === $server['ipv4']
                     && ($saved['ip'] ?? null) === $currentIp && ($saved['guestResult']['state'] ?? null) === 'managed') {
@@ -154,7 +156,7 @@ final readonly class ManageAdminArianetFloatingIps
         }
         foreach ($candidates as $ip) {
             $receipt = $latest[$ip['id']] ?? null;
-            if ($receipt !== null && $receipt->operation === 'configure') {
+            if ($receipt !== null && in_array($receipt->operation, ['configure', 'assign'], true)) {
                 $saved = self::decode($receipt->snapshot);
                 if (($saved['serverId'] ?? null) === $server['id'] && ($saved['targetIp'] ?? null) === $server['ipv4']
                     && ($saved['ip'] ?? null) === $ip['ip'] && ($saved['guestResult']['state'] ?? null) === 'managed') {
@@ -229,7 +231,12 @@ final readonly class ManageAdminArianetFloatingIps
             return [];
         }
         $latest = DB::table(self::TABLE)->whereIn('floating_id', $ids)
-            ->whereIn('operation', ['configure', 'remove'])->where('status', 'completed')
+            ->where(function ($query): void {
+                $query->whereIn('operation', ['configure', 'remove'])
+                    ->orWhere(function ($assignment): void {
+                        $assignment->where('operation', 'assign')->where('snapshot->integratedAssignment', true);
+                    });
+            })->where('status', 'completed')
             ->groupBy('floating_id')->selectRaw('MAX(id)');
         $rows = DB::table(self::TABLE)->whereIn('id', $latest)->get();
         $result = [];
@@ -271,7 +278,7 @@ final readonly class ManageAdminArianetFloatingIps
             throw new RuntimeException('Floating IPv4 assignment changed.');
         }
         $receipt = $this->latestGuestReceipts([$resourceId])[$resourceId] ?? null;
-        if ($receipt === null || $receipt->operation !== 'configure') {
+        if ($receipt === null || ! in_array($receipt->operation, ['configure', 'assign'], true)) {
             throw new RuntimeException('Floating IPv4 lacks a verified guest configuration.');
         }
         $saved = self::decode($receipt->snapshot);
@@ -317,7 +324,7 @@ final readonly class ManageAdminArianetFloatingIps
         $this->access->handle($actor);
         $source = $this->guestSnapshot($id);
         $receipt = $this->latestGuestReceipts([$id])[$id] ?? null;
-        if ($source['protected'] || $receipt === null || $receipt->operation !== 'configure') {
+        if ($source['protected'] || $receipt === null || ! in_array($receipt->operation, ['configure', 'assign'], true)) {
             throw new RuntimeException('Old Floating IPv4 is protected or lacks an owned configuration.');
         }
         $saved = self::decode($receipt->snapshot);
@@ -392,6 +399,38 @@ final readonly class ManageAdminArianetFloatingIps
         }
 
         return $this->prepare($actor, $operation, $id, 'ip:'.$id, bin2hex(random_bytes(12)), $snapshot);
+    }
+
+    /** One operator approval binds both Cloud assignment and the guest SSH target.
+     *
+     * @return array{id:int,token:string,snapshot:array<string,mixed>}
+     */
+    public function prepareAssignment(int $actor, int $id, int $target): array
+    {
+        $this->guard($actor);
+        $snapshot = $this->operationSnapshot($id, 'assign', $target, true);
+        $this->assertRotationAvailable($snapshot, null);
+        $snapshot += $this->assignmentApproval($snapshot);
+
+        return $this->prepare($actor, 'assign', $id, 'ip:'.$id, bin2hex(random_bytes(12)), $snapshot);
+    }
+
+    /** @param array<string,mixed> $snapshot
+     * @return array{integratedAssignment:bool,knownHost:string,fingerprint:string}
+     */
+    private function assignmentApproval(array $snapshot): array
+    {
+        if (! self::guestEnabled()) {
+            throw new RuntimeException('Floating IPv4 guest operations are disabled.');
+        }
+        ProviderQueueConnection::name();
+        $server = (int) $snapshot['target'];
+        $primary = (string) $snapshot['targetIp'];
+        ManageAdminArianetOperations::assertNoActive($server);
+        ManageAdminArianetOperations::assertNoHostOperation($primary, verifiedServerId: $server);
+        ManageAdminArianetOperations::assertHostAvailable($primary);
+
+        return ['integratedAssignment' => true] + $this->guest->host($primary);
     }
 
     /** @return array{items:list<array<string,mixed>>,page:int,pages:int} */
@@ -471,6 +510,9 @@ final readonly class ManageAdminArianetFloatingIps
         $servers = array_values(array_unique(array_filter([$snapshot['serverId'] ?? null, $snapshot['target'] ?? null], 'is_int')));
         sort($servers, SORT_NUMERIC);
         $this->withServerLocks($servers, fn () => $this->confirmCloud($actor, $id, $row, $snapshot, $rotationId));
+        if (($snapshot['integratedAssignment'] ?? false) === true && $this->journalRow($id)->status === 'accepted') {
+            $this->dispatchAssignment($actor, $id);
+        }
     }
 
     /** @param list<int> $servers */
@@ -489,9 +531,13 @@ final readonly class ManageAdminArianetFloatingIps
     private function confirmCloud(int $actor, int $id, object $row, array $snapshot, ?int $rotationId): void
     {
         try {
+            $integrated = ($snapshot['integratedAssignment'] ?? false) === true;
             $fresh = $row->operation === 'create'
                 ? $this->inventory->floatingPurchaseQuote($actor, $snapshot['datacenter']) + ['name' => $snapshot['name']]
-                : $this->operationSnapshot((int) $row->floating_id, $row->operation, $snapshot['target'] ?? null);
+                : $this->operationSnapshot((int) $row->floating_id, $row->operation, $snapshot['target'] ?? null, $integrated);
+            if ($integrated) {
+                $fresh += $this->assignmentApproval($fresh);
+            }
             if ($row->operation !== 'create') {
                 $this->assertRotationAvailable($fresh, $rotationId);
             }
@@ -1066,6 +1112,21 @@ final readonly class ManageAdminArianetFloatingIps
 
             return;
         }
+        $snapshot = self::decode($row->snapshot);
+        if ($row->operation === 'assign' && ($snapshot['integratedAssignment'] ?? false) === true) {
+            if ($row->status === 'accepted') {
+                $this->dispatchAssignment((int) $row->actor_user_id, $id);
+            } elseif (($snapshot['cloudVerified'] ?? false) === true) {
+                $this->inspectAssignment($id, $row);
+            }
+
+            return;
+        }
+        $this->reconcileCloud($id, $row);
+    }
+
+    private function reconcileCloud(int $id, object $row): void
+    {
         if ($row->status !== 'accepted' || $row->action_id === null || $row->floating_id === null) {
             return;
         }
@@ -1095,8 +1156,157 @@ final readonly class ManageAdminArianetFloatingIps
                     : $ip['ip'] === $snapshot['ip'] && $ip['serverId'] === ($snapshot['target'] ?? null));
         }
         if ($verified) {
-            $this->transition($id, 'accepted', 'completed', true);
+            if (($snapshot['integratedAssignment'] ?? false) === true) {
+                $this->configureAssignment($id, $row, $snapshot);
+            } else {
+                $this->transition($id, 'accepted', 'completed', true);
+            }
         }
+    }
+
+    private function dispatchAssignment(int $actor, int $id): void
+    {
+        try {
+            ContinueFloatingIpAssignmentJob::dispatch($actor, $id);
+        } catch (Throwable $exception) {
+            // The accepted receipt is durable. Checking the result may enqueue
+            // continuation again; never repeat the Cloud assignment request.
+            CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => $id], $exception);
+        }
+    }
+
+    /** Poll accepted provider receipts under the existing per-server lease. */
+    public function advanceAssignment(int $actor, int $id): bool
+    {
+        $this->access->handle($actor);
+        $row = $this->journalRow($id);
+        $snapshot = self::decode($row->snapshot);
+        if ($row->operation !== 'assign' || (int) $row->actor_user_id !== $actor
+            || ($snapshot['integratedAssignment'] ?? false) !== true || $row->status !== 'accepted') {
+            return true;
+        }
+
+        return Cache::lock('arianet:ipv4:'.$snapshot['target'], 120)->block(2, function () use ($id): bool {
+            $fresh = $this->journalRow($id);
+            $this->reconcileCloud($id, $fresh);
+
+            return $this->journalRow($id)->status !== 'accepted';
+        });
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function configureAssignment(int $id, object $row, array $snapshot): void
+    {
+        $snapshot['sourceServerId'] = $snapshot['serverId'];
+        $snapshot['serverId'] = $snapshot['target'];
+        $snapshot['cloudVerified'] = true;
+        // Reserve before SSH dispatch; a crashed worker must never replay it.
+        if (DB::table(self::TABLE)->where('id', $id)->where('status', 'accepted')->update([
+            'status' => 'reserved', 'snapshot' => self::encode($snapshot), 'updated_at' => now(),
+        ]) !== 1) {
+            return;
+        }
+
+        try {
+            $this->access->handle((int) $row->actor_user_id);
+            if (! self::guestEnabled()) {
+                throw new RuntimeException('Floating IPv4 guest operations are disabled.');
+            }
+            $this->assertGuestTarget($snapshot);
+            SmartFloatingIpRotationGuard::assertFree(serverId: $snapshot['serverId'], floatingId: $snapshot['id']);
+            ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
+            ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], verifiedServerId: $snapshot['serverId']);
+            ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
+        } catch (Throwable $exception) {
+            $this->assignmentGuestFailure($id, $snapshot, $exception, 'failed');
+
+            return;
+        }
+
+        try {
+            $result = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
+                $snapshot['knownHost'], $snapshot['fingerprint'], 'configure');
+            $this->recordAssignmentGuest($id, 'reserved', $snapshot, $result);
+        } catch (Throwable $exception) {
+            $this->assignmentGuestFailure($id, $snapshot, $exception, 'uncertain');
+        }
+    }
+
+    /** @param array<string,mixed> $snapshot */
+    private function assignmentGuestFailure(int $id, array $snapshot, Throwable $exception, string $status): void
+    {
+        $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'guest_configure'];
+        $values = ['status' => $status, 'snapshot' => self::encode($snapshot), 'updated_at' => now()];
+        if ($status === 'failed') {
+            $values['active_key'] = null;
+        }
+        DB::table(self::TABLE)->where('id', $id)->where('status', 'reserved')->update($values);
+        CriticalOperationLog::failure('cloud_operation', 'guest_configure', ['operation_id' => $id], $exception);
+    }
+
+    /** @param array<string,mixed> $snapshot
+     * @param  array{state:string,interface:string,os:string,reachability:string}  $result
+     */
+    private function recordAssignmentGuest(int $id, string $from, array $snapshot, array $result): void
+    {
+        $snapshot['guestResult'] = $result;
+        $ready = $result['state'] === 'managed' && $result['reachability'] === 'verified';
+        $values = ['snapshot' => self::encode($snapshot), 'updated_at' => now()];
+        if ($ready) {
+            unset($snapshot['lastFailure']);
+            $values += ['status' => 'completed', 'active_key' => null];
+            $values['snapshot'] = self::encode($snapshot);
+        } elseif ($from !== 'completed') {
+            $values['status'] = 'uncertain';
+        }
+        DB::table(self::TABLE)->where('id', $id)->where('status', $from)->update($values);
+    }
+
+    private function inspectAssignment(int $id, object $row): void
+    {
+        if (! in_array($row->status, ['reserved', 'uncertain', 'completed'], true)
+            || ($row->status === 'reserved' && now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(2)))) {
+            return;
+        }
+        $snapshot = self::decode($row->snapshot);
+        Cache::lock('arianet:ipv4:'.$snapshot['serverId'], 120)->block(2, function () use ($id): void {
+            $row = $this->journalRow($id);
+            $snapshot = self::decode($row->snapshot);
+            if (! in_array($row->status, ['reserved', 'uncertain', 'completed'], true)
+                || ($row->status === 'reserved' && now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(2)))) {
+                return;
+            }
+            $this->assertGuestTarget($snapshot);
+            $result = $this->guest->run($snapshot['targetIp'], $snapshot['ip'], $snapshot['id'],
+                $snapshot['knownHost'], $snapshot['fingerprint'], 'inspect');
+            $this->recordAssignmentGuest($id, $row->status, $snapshot, $result);
+        });
+    }
+
+    /** Latest saved guest evidence, not a live check.
+     *
+     * @return array<string,mixed>|null
+     */
+    public function guestEvidence(int $actor, int $id, int $serverId, string $ip): ?array
+    {
+        $this->access->handle($actor);
+        $row = DB::table(self::TABLE)->where('floating_id', $id)
+            ->where(function ($query): void {
+                $query->whereIn('operation', ['configure', 'remove'])
+                    ->orWhere(function ($assignment): void {
+                        $assignment->where('operation', 'assign')->where('snapshot->cloudVerified', true);
+                    });
+            })->whereNotIn('status', ['prepared', 'expired', 'cancelled'])
+            ->orderByDesc('id')->first();
+        if ($row === null) {
+            return null;
+        }
+        $snapshot = self::decode($row->snapshot);
+        if (($snapshot['serverId'] ?? null) !== $serverId || ($snapshot['ip'] ?? null) !== $ip) {
+            return null;
+        }
+
+        return ['result' => $snapshot['guestResult'] ?? null, 'status' => $row->status, 'checkedAt' => $row->updated_at];
     }
 
     /**
@@ -1137,7 +1347,7 @@ final readonly class ManageAdminArianetFloatingIps
     }
 
     /** @return array<string,mixed> */
-    private function operationSnapshot(int $id, string $operation, ?int $target): array
+    private function operationSnapshot(int $id, string $operation, ?int $target, bool $requireRunning = false): array
     {
         if (! in_array($operation, ['assign', 'unassign', 'delete'], true)
             || ($operation === 'assign' ? ($target === null || $target < 1) : $target !== null)) {
@@ -1157,7 +1367,8 @@ final readonly class ManageAdminArianetFloatingIps
             if (! is_array($server) || ($server['id'] ?? null) !== $target
                 || ($server['datacenter'] ?? null) !== $ip['datacenter']
                 || ! self::publicIpv4($server['ipv4'] ?? null)
-                || ! in_array($server['status'] ?? null, ['running', 'off', 'stopped', 'powered_off', 'poweredoff'], true)
+                || ! in_array($server['status'] ?? null, $requireRunning ? ['running'] : ['running', 'off', 'stopped', 'powered_off', 'poweredoff'], true)
+                || ($requireRunning && $server['ipv4'] === $ip['ip'])
                 || ($server['locked'] ?? false) !== false) {
                 throw new RuntimeException('Floating IP target server is not eligible.');
             }
