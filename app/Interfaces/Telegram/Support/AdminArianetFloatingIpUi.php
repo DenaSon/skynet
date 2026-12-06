@@ -32,17 +32,43 @@ final readonly class AdminArianetFloatingIpUi
         private ManageSmartFloatingIpRotation $rotation,
     ) {}
 
-    public function rotationPreview(Nutgram $bot, string $uuid): void
+    public function rotationSelect(Nutgram $bot, string $uuid): void
     {
         $actor = $this->root($bot);
         if ($actor === null) {
             return;
         }
         try {
-            $preview = $this->rotation->prepare($actor, $uuid);
+            $scope = $this->operations->rotationAddresses($actor, $uuid);
+            $keyboard = InlineKeyboardMarkup::make();
+            $fields = ['آدرس مدیریتی نود' => $scope['managementIp']];
+            foreach ($scope['items'] as $entry) {
+                $label = $entry['id'] === 0 ? 'آی‌پی اصلی' : 'آی‌پی شناور';
+                $keyboard->addRow(InlineKeyboardButton::make($entry['ip'].' · '.$label,
+                    callback_data: 'f5:pick:'.$uuid.':'.$entry['id']));
+            }
+            $keyboard->addRow(InlineKeyboardButton::make('بازگشت به نود', callback_data: 'node1:view:'.$uuid));
+            $this->render($bot, 'انتخاب آی‌پی برای تعویض', $fields, $keyboard,
+                'فقط وابستگی‌های آدرس انتخاب‌شده تغییر می‌کنند. آی‌پی اصلی سرور و آدرس‌های دیگر حفظ می‌شوند.');
+        } catch (Throwable $exception) {
+            $this->rotationFailure($bot, $exception, 'انتخاب آی‌پی', uuid: $uuid);
+        }
+    }
+
+    public function rotationPreview(Nutgram $bot, string $uuid, ?string $selected = null): void
+    {
+        $actor = $this->root($bot);
+        if ($actor === null) {
+            return;
+        }
+        try {
+            if ($selected !== null && (! ctype_digit($selected) || strlen($selected) > 18)) {
+                throw new RuntimeException('Selected rotation address is unverified.');
+            }
+            $preview = $this->rotation->prepare($actor, $uuid, $selected === null ? null : (int) $selected);
             $state = $preview['snapshot'];
             $fields = [
-                'نودهای مشمول' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')),
+                'نودهای مشمول تغییر آدرس مدیریتی' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')) ?: 'بدون تغییر',
                 ...(! empty($state['plan']['ingressNodes']) ? ['نودهای مشمول فقط از سمت هاست' => implode('، ', array_column($state['plan']['ingressNodes'], 'name'))] : []),
                 'دیتاسنتر' => strtoupper($state['datacenter']),
                 'آی‌پی ورودی فعلی' => $state['currentIp'],
@@ -123,7 +149,7 @@ final readonly class AdminArianetFloatingIpUi
             'purchasing' => 'در انتظار نتیجه خرید', 'purchased' => 'خرید تأیید شد',
             'assigning' => 'در انتظار تخصیص', 'assigned' => 'تخصیص تأیید شد',
             'configuring' => 'آماده‌سازی شبکه سرور', 'ready' => 'آی‌پی جدید آماده است',
-            'activating' => 'تغییر آدرس نود و دامنه‌ها', 'switched' => 'تعویض آدرس تأیید شد',
+            'activating' => 'تغییر آدرس‌های انتخاب‌شده', 'switched' => 'تعویض آدرس تأیید شد',
             'retire_ready' => 'بررسی سلامت و آماده‌سازی پاک‌سازی',
             'retiring_guest' => 'حذف تنظیم آی‌پی قبلی از لینوکس',
             'guest_retired' => 'تنظیم قبلی حذف شد',
@@ -140,7 +166,7 @@ final readonly class AdminArianetFloatingIpUi
             'وضعیت' => $labels[$status] ?? 'نامشخص',
             'آی‌پی قبلی' => $state['currentIp'],
             'آی‌پی جدید' => $state['newIp'] ?? 'هنوز مشخص نیست',
-            'نودهای مشمول' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')),
+            'نودهای مشمول تغییر آدرس مدیریتی' => implode('، ', array_column($state['plan']['nodes'] ?? [$state['plan']['node']], 'name')) ?: 'بدون تغییر',
             ...(! empty($state['plan']['ingressNodes']) ? ['نودهای مشمول فقط از سمت هاست' => implode('، ', array_column($state['plan']['ingressNodes'], 'name'))] : []),
         ];
         $fields['شناسه درخواست'] = '#'.$id;
