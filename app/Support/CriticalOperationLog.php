@@ -6,6 +6,7 @@ namespace App\Support;
 
 use App\Interfaces\Telegram\Notifications\DispatchOperationalAlert;
 use App\Modules\Provisioning\Application\ArianetIpv4ReviewRequired;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudActionFailed;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -272,6 +273,7 @@ final class CriticalOperationLog
         'Arianet Cloud API token is not configured.',
         'Remote SSH operation failed or outcome uncertain.',
         'Cloud action reported failure.',
+        ...ArianetCloudActionFailed::DIAGNOSTICS,
     ];
 
     public const ROTATION_CHECKPOINTS = ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating',
@@ -567,6 +569,9 @@ final class CriticalOperationLog
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
             if ($cause instanceof ValidationException && in_array('Managed plan or Squad changed; payment requires review.', $cause->errors()['plan'] ?? [], true)) {
                 return 'plan_not_ready';
+            }
+            if ($cause instanceof ArianetCloudActionFailed) {
+                return 'provider_action_failed';
             }
             if ($cause instanceof ArianetCloudWriteRejected) {
                 return 'provider_rejected';
