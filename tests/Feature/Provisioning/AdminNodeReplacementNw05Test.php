@@ -15,8 +15,8 @@ use App\Modules\Provisioning\Application\ManageAdminArianetOperations;
 use App\Modules\Provisioning\Application\ManageNodeInstallation;
 use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
-use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
+use App\Modules\Provisioning\Application\ReadNetworkIpRegistry;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use App\Modules\Provisioning\Application\SmartFloatingIpRotationGuard;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
@@ -2566,7 +2566,6 @@ it('continues a durable ready transfer after a transient read but never replays 
     expect($rotation->status($actor, $intent['id'])['status'])->toBe('switched')
         ->and(nw05MutationCount())->toBe(5);
 })->with([false, true]);
-
 
 it('rotates only the chosen floating ingress on a server with two floating addresses and preserves the management IP', function (bool $failDnsWrite): void {
     $ready = fip04aReady();
