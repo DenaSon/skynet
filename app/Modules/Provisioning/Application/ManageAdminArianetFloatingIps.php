@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudActionFailed;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
@@ -1194,13 +1195,15 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $action = $this->verifiedAction($row);
         if (($action['status'] ?? null) === 'error') {
-            $exception = new RuntimeException('Cloud action reported failure.');
+            $exception = new ArianetCloudActionFailed($action['error']['code'] ?? null);
             $snapshot = self::decode($row->snapshot);
             $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_result'];
-            DB::table(self::TABLE)->where('id', $id)->where('status', 'accepted')->update([
-                'status' => 'failed', 'active_key' => null, 'snapshot' => self::encode($snapshot), 'updated_at' => now(),
-            ]);
-            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], $exception);
+            if (DB::table(self::TABLE)->where('id', $id)->where('status', 'accepted')->update([
+                'status' => 'failed', 'active_key' => null, 'failure_code' => $exception->providerCode,
+                'snapshot' => self::encode($snapshot), 'updated_at' => now(),
+            ]) === 1) {
+                CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id], $exception);
+            }
 
             return;
         }
@@ -1392,6 +1395,35 @@ final readonly class ManageAdminArianetFloatingIps
         }
         $this->access->handle($actor);
         $this->transition($id, $row->status, 'reviewed', true);
+    }
+
+    /**
+     * Re-read the exact failed purchase and resource, including older receipts.
+     * A missing list entry or a failed read is never proof of absence.
+     */
+    public function failedPurchaseAbsent(int $actor, int $id, int $rotationId): bool
+    {
+        $this->access->handle($actor);
+        $row = $this->journalRow($id);
+        $snapshot = self::decode($row->snapshot);
+        if ((int) $row->actor_user_id !== $actor || $row->operation !== 'create'
+            || $row->status !== 'failed' || $row->active_key !== null
+            || $row->action_id === null || $row->floating_id === null
+            || ($snapshot['rotationId'] ?? null) !== $rotationId) {
+            return false;
+        }
+        $action = $this->verifiedAction($row);
+        if (($action['status'] ?? null) !== 'error') {
+            return false;
+        }
+        $exception = new ArianetCloudActionFailed($action['error']['code'] ?? null);
+        $snapshot['lastFailure'] = CriticalOperationLog::infrastructureFailureDetails($exception) + ['stage' => 'cloud_result'];
+        DB::table(self::TABLE)->where('id', $id)->where('status', 'failed')->update([
+            'failure_code' => $exception->providerCode, 'snapshot' => self::encode($snapshot),
+        ]);
+
+        return $this->read->floatingIpMissing((int) $row->floating_id)
+            && ($this->read->runningFloatingActions((int) $row->floating_id)['data'] ?? null) === [];
     }
 
     /** @return array<string,mixed> */

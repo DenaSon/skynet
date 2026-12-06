@@ -6,6 +6,7 @@ namespace App\Support;
 
 use App\Interfaces\Telegram\Notifications\DispatchOperationalAlert;
 use App\Modules\Provisioning\Application\ArianetIpv4ReviewRequired;
+use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudActionFailed;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -95,6 +96,7 @@ final class CriticalOperationLog
         'floating_ip_duplicate' => 'آی‌پی قبلاً در بانک ثبت شده است؛ تخصیص متوقف شد',
         'provider_outcome_uncertain' => 'نتیجه عملیات ارائه‌دهنده نامشخص است',
         'provider_action_failed' => 'عملیات در ارائه‌دهنده ناموفق اعلام شد',
+        'provider_resource_unavailable' => 'موجودی آی‌پی شناور دیتاسنتر به پایان رسیده است.',
         'coordination_write_gate_disabled' => 'مجوز هماهنگی غیرفعال است',
         'coordination_checkpoint_unavailable' => 'وضعیت هماهنگی در دسترس نیست',
         'cloud_ipv4_or_status_changed' => 'آدرس یا وضعیت سرور تغییر کرده است',
@@ -272,6 +274,7 @@ final class CriticalOperationLog
         'Arianet Cloud API token is not configured.',
         'Remote SSH operation failed or outcome uncertain.',
         'Cloud action reported failure.',
+        ...ArianetCloudActionFailed::DIAGNOSTICS,
     ];
 
     public const ROTATION_CHECKPOINTS = ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating',
@@ -494,6 +497,10 @@ final class CriticalOperationLog
             if (self::validExceptionLocation($file.':'.$cause->getLine())) {
                 $details['exception_location'] = $file.':'.$cause->getLine();
             }
+            if ($cause instanceof ArianetCloudWriteRejected && $cause->providerCode === 'resource_unavailable') {
+                $details['diagnostic'] = ArianetCloudActionFailed::DIAGNOSTICS['resource_unavailable'];
+                break;
+            }
             if (in_array($cause->getMessage(), self::INFRASTRUCTURE_DETAILS, true)) {
                 $details['diagnostic'] = $cause->getMessage();
                 break;
@@ -568,8 +575,11 @@ final class CriticalOperationLog
             if ($cause instanceof ValidationException && in_array('Managed plan or Squad changed; payment requires review.', $cause->errors()['plan'] ?? [], true)) {
                 return 'plan_not_ready';
             }
+            if ($cause instanceof ArianetCloudActionFailed) {
+                return $cause->providerCode === 'resource_unavailable' ? 'provider_resource_unavailable' : 'provider_action_failed';
+            }
             if ($cause instanceof ArianetCloudWriteRejected) {
-                return 'provider_rejected';
+                return $cause->providerCode === 'resource_unavailable' ? 'provider_resource_unavailable' : 'provider_rejected';
             }
             if ($cause instanceof ArianetCloudWriteUncertain) {
                 return $cause->getMessage() === 'Arianet Cloud write outcome is unknown (connection failure).'

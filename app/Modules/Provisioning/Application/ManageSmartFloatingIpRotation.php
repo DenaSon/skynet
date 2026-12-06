@@ -415,7 +415,11 @@ final readonly class ManageSmartFloatingIpRotation
             if (is_array($failure)) {
                 $state['lastFailure'] = $failure;
             }
-            $this->stop($id, $stage, $state);
+            if ($stage === 'purchasing' && $this->failedPurchaseResolved($actor, $id, $state, $child)) {
+                $this->save($id, $stage, 'failed', $state);
+            } else {
+                $this->stop($id, $stage, $state);
+            }
 
             return true;
         }
@@ -494,6 +498,16 @@ final readonly class ManageSmartFloatingIpRotation
             $this->floating->reconcile($actor, $childId);
             $child = $this->floating->status($actor, $childId);
             $stage = $state['reviewStage'] ?? null;
+            if ($stage === 'purchasing' && $child['status'] === 'failed') {
+                $before = $state;
+                if ($this->failedPurchaseResolved($actor, $id, $state, $child)) {
+                    $this->save($id, 'review', 'failed', $state);
+                } elseif ($before != $state) {
+                    $this->save($id, 'review', 'review', $state);
+                }
+
+                return;
+            }
             if ($child['status'] === 'completed' && $stage === 'activating') {
                 $this->completeCutover($actor, $id, 'review', $state, $child);
 
@@ -532,6 +546,37 @@ final readonly class ManageSmartFloatingIpRotation
                 $this->save($id, 'review', 'review', $state);
             }
         });
+    }
+
+    /** @param array<string,mixed> $state
+     * @param  array<string,mixed>  $child
+     */
+    private function failedPurchaseResolved(int $actor, int $id, array &$state, array $child): bool
+    {
+        if ($child['status'] !== 'failed' || $child['operation'] !== 'create'
+            || ($state['receipts']['purchasing'] ?? null) !== $child['id']
+            || ($state['childId'] ?? null) !== $child['id'] || isset($state['newFloatingId'])
+            || ($child['snapshot']['rotationId'] ?? null) !== $id
+            || $child['floatingId'] === null || $child['actionId'] === null) {
+            return false;
+        }
+        try {
+            $absent = $this->floating->failedPurchaseAbsent($actor, $child['id'], $id);
+        } catch (Throwable $exception) {
+            // A failed read cannot release the parent. Explicit inspection may
+            // retry only these GETs; do not retry the paid POST.
+            CriticalOperationLog::failure('cloud_operation', 'cloud_result', ['operation_id' => $id, 'child_id' => $child['id']], $exception);
+            $absent = false;
+        }
+        $fresh = $this->floating->status($actor, $child['id']);
+        $state['childStatus'] = 'failed';
+        if (is_array($fresh['snapshot']['lastFailure'] ?? null)) {
+            $state['lastFailure'] = $fresh['snapshot']['lastFailure'];
+        }
+        $state['failedPurchaseResourceMissing'] = $absent;
+        $state['failedPurchaseResourceId'] = $child['floatingId'];
+
+        return $absent;
     }
 
     /** Close only an explicitly reviewed, inactive child; no provider writes. */

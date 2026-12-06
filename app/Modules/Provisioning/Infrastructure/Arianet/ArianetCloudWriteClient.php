@@ -272,7 +272,7 @@ final class ArianetCloudWriteClient
             if (str_starts_with($path, '/floating-ips') && strlen($response->body()) <= self::MAX_RESPONSE_BYTES) {
                 $code = $response->json('code');
                 // Only known public error codes, never raw provider text.
-                if (in_array($code, ['plan_sold_out', 'quota_exceeded', 'datacenter_closed', 'datacenter_unavailable',
+                if (in_array($code, ['resource_unavailable', 'plan_sold_out', 'quota_exceeded', 'datacenter_closed', 'datacenter_unavailable',
                     'identity_needed', 'insufficient_balance', 'not_enough_balance', 'locked', 'server_locked',
                     'already_attached', 'not_found', 'forbidden', 'invalid_input'], true)) {
                     $exception->providerCode = $code;

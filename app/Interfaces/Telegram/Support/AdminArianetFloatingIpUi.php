@@ -177,6 +177,11 @@ final readonly class AdminArianetFloatingIpUi
             $fields['نتیجه مرحله آخر'] = self::state($state['childStatus']);
         }
         $fields += self::failureFields($state['lastFailure'] ?? null);
+        if (isset($state['failedPurchaseResourceId'])) {
+            $fields['شناسه منبع خرید ناموفق'] = (string) $state['failedPurchaseResourceId'];
+            $fields['بررسی منبع خرید'] = ($state['failedPurchaseResourceMissing'] ?? false) === true
+                ? 'نبود منبع تأیید شد' : 'نبود منبع تأیید نشده است';
+        }
         if (isset($state['duplicate'])) {
             $detail = $state['duplicate'];
             $fields['وضعیت بانک آی‌پی'] = match ($detail['ip']['health']) {
@@ -208,9 +213,13 @@ final readonly class AdminArianetFloatingIpUi
                 : 'تعویض و ثبت بانک تأیید شد. آی‌پی قبلی برای حفظ امنیت حذف نمی‌شود.',
             'completed' => 'حذف آی‌پی شناور قبلی از آریاسرویس تأیید شد. آی‌پی اصلی و تاریخچه بانک حفظ شده‌اند.',
             'retained' => 'تعویض موفق است اما شرایط پاک‌سازی تأیید نشد. مرحله آخر را بررسی کنید؛ هزینه آی‌پی حذف‌نشده ممکن است ادامه داشته باشد.',
-            'review' => 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
+            'review' => isset($state['failedPurchaseResourceId'])
+                ? 'خرید ناموفق اعلام شده، اما نبود منبع یا پایان عملیات هنوز تأیید نشده است. ابتدا نتیجه را بدون تغییر بررسی کنید؛ خرید جدید خودکار انجام نمی‌شود.'
+                : 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
             'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. وضعیت منابع را در آخرین رسید بررسی کنید.',
-            'failed' => 'هیچ خریدی برای این عملیات ثبت نشده است و رزرو آزاد شد. پس از بررسی گزارش علت، می‌توانید پیش‌نمایش جدید بگیرید.',
+            'failed' => ($state['failedPurchaseResourceMissing'] ?? false) === true
+                ? 'خرید ناموفق بود، نبود منبع در آریاسرویس تأیید و رزرو آزاد شد. وضعیت هزینه را در پنل آریاسرویس بررسی کنید. خرید مجدد فقط با تأیید جدید انجام می‌شود.'
+                : 'هیچ خریدی برای این عملیات ثبت نشده است و رزرو آزاد شد. پس از بررسی گزارش علت، می‌توانید پیش‌نمایش جدید بگیرید.',
             default => 'وضعیت از سوابق ثبت‌شده خوانده می‌شود. می‌توانید از این صفحه خارج شوید.',
         };
         if (in_array($status, ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating', 'retire_ready', 'retiring_guest', 'guest_retired', 'retiring_assignment', 'assignment_retired', 'retiring_resource'], true)
@@ -221,6 +230,10 @@ final readonly class AdminArianetFloatingIpUi
             && now()->timestamp >= $state['retireAfter']
             && ($status === 'switched' || (($state['reviewStage'] ?? null) === 'retire_ready' && ! isset($state['receipts']['retiring_guest'])))) {
             $keyboard->addRow(InlineKeyboardButton::make('اتصال تست شد؛ آی‌پی قبلی حذف شود', callback_data: 'f5:accept:'.$id, style: ButtonStyle::SUCCESS));
+        }
+        if ($status === 'failed' && ManageSmartFloatingIpRotation::enabled()) {
+            $retry = isset($state['selection']) ? 'f5:pick:'.$state['uuid'].':'.$state['selection'] : 'f5:begin:'.$state['uuid'];
+            $keyboard->addRow(InlineKeyboardButton::make('تلاش مجدد؛ پیش‌بررسی خرید', callback_data: $retry));
         }
         if ($status === 'review') {
             $keyboard->addRow(InlineKeyboardButton::make('بررسی نتیجه بدون تغییر', callback_data: 'f5:inspect:'.$id));
@@ -571,6 +584,7 @@ final readonly class AdminArianetFloatingIpUi
             + self::snapshotFields($row['snapshot']);
         if ($row['failureCode'] !== null) {
             $fields['علت رد درخواست'] = match ($row['failureCode']) {
+                'resource_unavailable' => 'موجودی آی‌پی شناور دیتاسنتر به پایان رسیده است.',
                 'plan_sold_out', 'datacenter_unavailable', 'datacenter_closed' => 'ظرفیت یا ارائه آی‌پی در دیتاسنتر فعلاً ممکن نیست.',
                 'quota_exceeded' => 'سهمیه حساب تکمیل شده است.',
                 'insufficient_balance', 'not_enough_balance' => 'موجودی حساب کافی نیست.',

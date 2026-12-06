@@ -103,7 +103,14 @@ function fip02Fake(): void
             ]]]]);
         }
         if ($url === $base.'/floating-ips/81') {
-            return $deleted ? Http::response(['code' => 'not_found'], 404) : Http::response(['data' => [
+            if (config('fip02_fixture.failed_resource') === 'unknown') {
+                return Http::response([], 503);
+            }
+            if (config('fip02_fixture.failed_resource') === 'generic_404') {
+                return Http::response([], 404);
+            }
+
+            return $deleted || config('fip02_fixture.failed_resource') === 'missing' ? Http::response(['code' => 'not_found'], 404) : Http::response(['data' => [
                 'id' => 81, 'datacenter' => 'ovh', 'type' => 'ipv4', 'name' => $name,
                 'ip' => '8.8.8.8', 'server_id' => config('fip03_fixture.server_override', $assigned), 'protection_delete' => config('fip02_fixture.protected', false),
             ]]);
@@ -120,10 +127,11 @@ function fip02Fake(): void
         if ($url === $base.'/actions/901') {
             return Http::response(['data' => ['id' => 901, 'command' => $operation,
                 'status' => config('fip02_fixture.result', 'success'),
+                'error' => config('fip02_fixture.error'),
                 'resource' => ['type' => 'floating_ip', 'id' => config('fip02_fixture.resource', 81)]]]);
         }
         if (str_starts_with($url, $base.'/actions?')) {
-            return Http::response(['data' => []]);
+            return Http::response(['data' => config('fip02_fixture.active_action', false) ? [['status' => 'running']] : []]);
         }
 
         return Http::response([], 404);
@@ -578,5 +586,91 @@ it('preserves successful Cloud assignment on a disabled guest continuation and p
         ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('failed')
         ->and($ops->status($actor->id, $intent['id'])['snapshot']['cloudVerified'])->toBeTrue()
         ->and(DB::table('arianet_cloud_floating_operations')->where('id', $intent['id'])->value('active_key'))->toBeNull()
+        ->and(fip02Mutations())->toBe(1);
+});
+
+it('releases only a verified failed smart purchase without a remaining Cloud resource and never retries the paid POST', function (string $scenario): void {
+    fip02Fake();
+    $actor = fip02Root();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    config()->set('telegram_notifications.operational_alerts_enabled', false);
+    Log::spy();
+    $parent = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
+        'actor_user_id' => $actor->id, 'active_key' => 'rotation:90',
+        'operation' => 'rotation', 'token_hash' => hash('sha256', 'stock-failure-parent'),
+        'snapshot' => json_encode(['serverId' => 90], JSON_THROW_ON_ERROR),
+        'status' => 'queued', 'expires_at' => now()->addMinutes(10),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $child = $ops->preparePurchase($actor->id, 'ovh', rotationId: $parent);
+    DB::table('arianet_cloud_floating_operations')->where('id', $parent)->update([
+        'status' => 'purchasing',
+        'snapshot' => json_encode(['serverId' => 90, 'childId' => $child['id'], 'receipts' => ['purchasing' => $child['id']]], JSON_THROW_ON_ERROR),
+    ]);
+    $ops->confirm($actor->id, $child['id'], $child['token']);
+    config()->set('fip02_fixture.result', 'error');
+    config()->set('fip02_fixture.error', [
+        'code' => 'resource_unavailable',
+        'message' => 'Do not store raw provider text: secret-payload',
+    ]);
+    config()->set('fip02_fixture.failed_resource', match ($scenario) {
+        'missing', 'running' => 'missing',
+        'unknown' => 'unknown',
+        'generic_404' => 'generic_404',
+        default => 'present',
+    });
+    config()->set('fip02_fixture.active_action', $scenario === 'running');
+    $rotation = app(ManageSmartFloatingIpRotation::class);
+    expect($rotation->advance($actor->id, $parent))->toBeTrue();
+    $receipt = $ops->status($actor->id, $child['id']);
+    $state = $rotation->status($actor->id, $parent);
+    expect($receipt['status'])->toBe('failed')
+        ->and($receipt['failureCode'])->toBe('resource_unavailable')
+        ->and($state['snapshot']['lastFailure']['reason_code'])->toBe('provider_resource_unavailable')
+        ->and($state['snapshot']['lastFailure']['diagnostic'])->toContain('resource_unavailable')
+        ->and(json_encode([$receipt, $state], JSON_THROW_ON_ERROR))->not->toContain('secret-payload')
+        ->and($state['status'])->toBe($scenario === 'missing' ? 'failed' : 'review')
+        ->and(DB::table('arianet_cloud_floating_operations')->where('id', $parent)->value('active_key'))
+        ->toBe($scenario === 'missing' ? null : 'rotation:90')
+        ->and(fip02Mutations())->toBe(1);
+    Log::shouldHaveReceived('error')->withArgs(static fn (string $message, array $context): bool => $message === 'denagate.operation.cloud_operation'
+        && ($context['reason_code'] ?? null) === 'provider_resource_unavailable'
+        && str_contains($context['diagnostic'] ?? '', 'resource_unavailable')
+        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'secret-payload'))->once();
+
+    if ($scenario !== 'missing') {
+        // Simulate an old journal whose original error was not classified.
+        $snapshot = $receipt['snapshot'];
+        unset($snapshot['lastFailure']);
+        DB::table('arianet_cloud_floating_operations')->where('id', $child['id'])->update([
+            'failure_code' => null, 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+        ]);
+        config()->set('fip02_fixture.failed_resource', 'missing');
+        config()->set('fip02_fixture.active_action', false);
+        $rotation->inspect($actor->id, $parent);
+        expect($rotation->status($actor->id, $parent)['status'])->toBe('failed')
+            ->and($ops->status($actor->id, $child['id'])['failureCode'])->toBe('resource_unavailable');
+    }
+    expect($rotation->advance($actor->id, $parent))->toBeTrue()
+        ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(0)
+        ->and(fip02Mutations())->toBe(1);
+})->with(['missing', 'present', 'unknown', 'generic_404', 'running']);
+
+it('never saves unknown upstream action codes or messages in a failed purchase receipt', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->preparePurchase($actor->id, 'ovh');
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    config()->set('fip02_fixture.result', 'error');
+    config()->set('fip02_fixture.error', ['code' => 'private-token', 'message' => 'secret body']);
+    $ops->reconcile($actor->id, $intent['id']);
+    $row = $ops->status($actor->id, $intent['id']);
+    expect($row['status'])->toBe('failed')
+        ->and($row['failureCode'])->toBeNull()
+        ->and($row['snapshot']['lastFailure']['diagnostic'])->toBe('Cloud action reported failure.')
+        ->and(json_encode($row, JSON_THROW_ON_ERROR))->not->toContain('private-token', 'secret body')
         ->and(fip02Mutations())->toBe(1);
 });
