@@ -96,6 +96,7 @@ final class CriticalOperationLog
         'floating_ip_duplicate' => 'آی‌پی قبلاً در بانک ثبت شده است؛ تخصیص متوقف شد',
         'provider_outcome_uncertain' => 'نتیجه عملیات ارائه‌دهنده نامشخص است',
         'provider_action_failed' => 'عملیات در ارائه‌دهنده ناموفق اعلام شد',
+        'provider_resource_unavailable' => 'موجودی آی‌پی شناور دیتاسنتر به پایان رسیده است.',
         'coordination_write_gate_disabled' => 'مجوز هماهنگی غیرفعال است',
         'coordination_checkpoint_unavailable' => 'وضعیت هماهنگی در دسترس نیست',
         'cloud_ipv4_or_status_changed' => 'آدرس یا وضعیت سرور تغییر کرده است',
@@ -571,7 +572,7 @@ final class CriticalOperationLog
                 return 'plan_not_ready';
             }
             if ($cause instanceof ArianetCloudActionFailed) {
-                return 'provider_action_failed';
+                return $cause->providerCode === 'resource_unavailable' ? 'provider_resource_unavailable' : 'provider_action_failed';
             }
             if ($cause instanceof ArianetCloudWriteRejected) {
                 return 'provider_rejected';
