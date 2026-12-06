@@ -254,7 +254,9 @@ final readonly class AdminArianetFloatingIpUi
             'An unrelated managed DNS record references this IPv4.' => ['رکورد DNS خارج از دامنه‌های مشمول به آی‌پی فعلی اشاره می‌کند.', 'رکوردهای A با آی‌پی فعلی را در کلادفلر با دامنه‌های نود و هاست‌های رمناویو تطبیق دهید؛ رکورد نامرتبط را خودسرانه حذف نکنید.'],
             'Cloudflare writes are disabled.', 'Cloudflare DNS writes are disabled.' => ['مجوز تغییر DNS غیرفعال است.', 'تنظیم CLOUDFLARE_DNS_WRITES_ENABLED را بررسی کنید.'],
             'The Node management hostname must remain DNS Only on port 2222.', 'Node management DNS is not DNS Only.' => ['دامنه مدیریتی نود باید در کلادفلر بدون پراکسی باشد.', 'فقط رکورد مدیریتی نود را بررسی کنید؛ وضعیت پراکسی دامنه‌های سرویس را تغییر ندهید.'],
-            'Current Node is not uniquely matched to a Cloud server.', 'Cloud Node link contradicts the selected address.', 'Cloud Node link contradicts the shared endpoint.' => ['ارتباط نود با سرور آریاسرویس تأیید نشد.', 'آدرس مدیریتی نود، آی‌پی‌های تخصیص‌یافته و اتصال ثبت‌شده سرور به نود را تطبیق دهید.'],
+            'Current Node is not uniquely matched to a Cloud server.', 'Cloud Node link contradicts the selected address.', 'Cloud Node link contradicts the shared endpoint.', 'Selected rotation address is unverified.' => ['ارتباط نود با سرور آریاسرویس تأیید نشد.', 'آدرس مدیریتی نود، آی‌پی‌های تخصیص‌یافته و اتصال ثبت‌شده سرور به نود را تطبیق دهید.'],
+            'Selected rotation address has no verified Node or Host targets.' => ['هیچ دامنه یا هاست تأییدشده‌ای از این آدرس استفاده نمی‌کند.', 'آی‌پی دیگری انتخاب کنید؛ خرید انجام نشده است.'],
+            'A Host already references the replacement address.' => ['آی‌پی جدید قبلاً در یک هاست استفاده شده است.', 'هاست‌ها و سوابق آی‌پی را بررسی کنید؛ تعویض تکرار نشود.'],
             'Matched Cloud server is unavailable.', 'Smart rotation server identity is unverified.' => ['سرور مقصد آماده یا قابل تأیید نیست.', 'روشن بودن سرور، قفل نبودن آن و آی‌پی اصلی را در آریاسرویس بررسی کنید.'],
             'Dedicated Node SSH key is unavailable.', 'SSH host identity unavailable.', 'SSH preflight failed.', 'Invalid SSH configuration.' => ['بررسی دسترسی SSH سرور ناموفق بود.', 'دسترسی کلید اختصاصی دناگیت و پورت ۲۲ سرور را بررسی کنید؛ کلید یا رمز را در تلگرام ارسال نکنید.'],
             'Smart rotation confirmation is invalid or consumed.', 'Smart rotation confirmation expired or consumed.', 'Approved smart rotation targets or SSH identity changed.' => ['پیش‌نمایش قبلی معتبر نیست یا شرایط تغییر کرده است.', 'ابتدا وضعیت عملیات ثبت‌شده را بررسی کنید؛ در صورت عدم ارسال خرید، پیش‌نمایش جدید بگیرید.'],
@@ -698,7 +700,8 @@ final readonly class AdminArianetFloatingIpUi
             ];
             if (is_array($result)) {
                 $fields['آدرس فعلی نود'] = (string) $result['nodeAddress'];
-                $fields['تغییر آدرس نود'] = self::targetState($result['nodeAddressStage']);
+                $fields['تغییر آدرس نود'] = ($plan['addressScoped'] ?? false) === true && ($plan['nodes'] ?? []) === []
+                    ? 'بدون تغییر' : self::targetState($result['nodeAddressStage']);
                 $fields['اتصال گزارش‌شده نود'] = $result['connected'] === true ? 'متصل' : 'تأیید نشده';
             }
             foreach ($plan['dnsRecords'] as $index => $entry) {
