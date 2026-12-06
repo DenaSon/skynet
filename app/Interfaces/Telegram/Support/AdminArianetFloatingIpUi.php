@@ -213,7 +213,9 @@ final readonly class AdminArianetFloatingIpUi
                 : 'تعویض و ثبت بانک تأیید شد. آی‌پی قبلی برای حفظ امنیت حذف نمی‌شود.',
             'completed' => 'حذف آی‌پی شناور قبلی از آریاسرویس تأیید شد. آی‌پی اصلی و تاریخچه بانک حفظ شده‌اند.',
             'retained' => 'تعویض موفق است اما شرایط پاک‌سازی تأیید نشد. مرحله آخر را بررسی کنید؛ هزینه آی‌پی حذف‌نشده ممکن است ادامه داشته باشد.',
-            'review' => 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
+            'review' => isset($state['failedPurchaseResourceId'])
+                ? 'خرید ناموفق اعلام شده، اما نبود منبع یا پایان عملیات هنوز تأیید نشده است. ابتدا نتیجه را بدون تغییر بررسی کنید؛ خرید جدید خودکار انجام نمی‌شود.'
+                : 'عملیات متوقف شده است. آخرین مرحله و وضعیت آی‌پی قبلی را بررسی کنید؛ درخواست نامشخص خودکار تکرار نمی‌شود.',
             'reviewed' => 'عملیات بدون تغییر بیشتر بسته شد. وضعیت منابع را در آخرین رسید بررسی کنید.',
             'failed' => ($state['failedPurchaseResourceMissing'] ?? false) === true
                 ? 'خرید ناموفق بود، نبود منبع در آریاسرویس تأیید و رزرو آزاد شد. وضعیت هزینه را در پنل آریاسرویس بررسی کنید. خرید مجدد فقط با تأیید جدید انجام می‌شود.'
@@ -230,7 +232,8 @@ final readonly class AdminArianetFloatingIpUi
             $keyboard->addRow(InlineKeyboardButton::make('اتصال تست شد؛ آی‌پی قبلی حذف شود', callback_data: 'f5:accept:'.$id, style: ButtonStyle::SUCCESS));
         }
         if ($status === 'failed' && ManageSmartFloatingIpRotation::enabled()) {
-            $keyboard->addRow(InlineKeyboardButton::make('تلاش مجدد؛ پیش‌بررسی خرید', callback_data: 'f5:begin:'.$state['uuid']));
+            $retry = isset($state['selection']) ? 'f5:pick:'.$state['uuid'].':'.$state['selection'] : 'f5:begin:'.$state['uuid'];
+            $keyboard->addRow(InlineKeyboardButton::make('تلاش مجدد؛ پیش‌بررسی خرید', callback_data: $retry));
         }
         if ($status === 'review') {
             $keyboard->addRow(InlineKeyboardButton::make('بررسی نتیجه بدون تغییر', callback_data: 'f5:inspect:'.$id));
