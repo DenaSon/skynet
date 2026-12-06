@@ -9,12 +9,14 @@ use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
 use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
+use App\Modules\Provisioning\Jobs\ContinueFloatingIpAssignmentJob;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Mockery\MockInterface;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -485,4 +487,97 @@ it('expires only a bound undispatched child purchase and releases its parent aft
         ->and(fn () => $ops->confirm($actor->id, $child['id'], $child['token']))->toThrow(RuntimeException::class)
         ->and($ops->preparePurchase($actor->id, 'ovh')['id'])->not->toBe($child['id'])
         ->and(fip02Mutations())->toBe(0);
+});
+
+
+it('integrates assignment and guest configuration with one approval and no duplicate provider or SSH write', function (): void {
+    Queue::fake();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $host = ['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture'];
+    $guest->shouldReceive('host')->twice()->with('9.9.9.9')->andReturn($host);
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, $host['knownHost'], $host['fingerprint'], 'configure')
+        ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareAssignment($actor->id, 81, 90);
+    expect($intent['snapshot']['fingerprint'])->toBe($host['fingerprint'])
+        ->and(fip02Mutations())->toBe(0);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    Queue::assertPushed(ContinueFloatingIpAssignmentJob::class, fn ($job): bool => $job->operationId === $intent['id']);
+    config()->set('fip02_fixture.result', 'running');
+    expect($ops->advanceAssignment($actor->id, $intent['id']))->toBeFalse()
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('accepted');
+    config()->set('fip02_fixture.result', 'success');
+    expect($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue()
+        ->and($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue()
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
+        ->and($ops->guestEvidence($actor->id, 81, 90, '8.8.8.8')['result']['reachability'])->toBe('verified')
+        ->and($ops->retirementSource($actor->id, 81)['serverId'])->toBe(90)
+        ->and(fip02Mutations())->toBe(1)
+        ->and(DB::table('network_ips')->count())->toBe(0)
+        ->and(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
+});
+
+it('does not repeat ambiguous guest writes and resolves a verified assignment by inspection alone', function (): void {
+    Queue::fake();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $host = ['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture'];
+    $guest->shouldReceive('host')->twice()->andReturn($host);
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, $host['knownHost'], $host['fingerprint'], 'configure')
+        ->andThrow(new RuntimeException('SSH preflight failed.'));
+    $guest->shouldReceive('run')->once()->with('9.9.9.9', '8.8.8.8', 81, $host['knownHost'], $host['fingerprint'], 'inspect')
+        ->andReturn(['state' => 'managed', 'interface' => 'ens3', 'os' => 'ubuntu', 'reachability' => 'verified']);
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareAssignment($actor->id, 81, 90);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue()
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('uncertain')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['cloudVerified'])->toBeTrue()
+        ->and($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue();
+    $ops->reconcile($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
+        ->and(fip02Mutations())->toBe(1);
+});
+
+it('rejects changed SSH identity before Cloud assignment and never sends an unapproved write', function (): void {
+    Queue::fake();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $guest->shouldReceive('host')->twice()->andReturn(
+        ['fingerprint' => 'SHA256:original', 'knownHost' => '9.9.9.9 ssh-ed25519 original'],
+        ['fingerprint' => 'SHA256:changed', 'knownHost' => '9.9.9.9 ssh-ed25519 changed'],
+    );
+    $guest->shouldNotReceive('run');
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareAssignment($actor->id, 81, 90);
+    expect(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('expired')
+        ->and(fip02Mutations())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('preserves successful Cloud assignment on a disabled guest continuation and permits independent recovery', function (): void {
+    Queue::fake();
+    config()->set('services.arianet_cloud.floating_guest_enabled', true);
+    fip02Fake();
+    $actor = fip02Root();
+    $guest = fip03GuestMock();
+    $guest->shouldReceive('host')->twice()->andReturn(['fingerprint' => 'SHA256:fixture', 'knownHost' => '9.9.9.9 ssh-ed25519 fixture']);
+    $guest->shouldNotReceive('run');
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->prepareAssignment($actor->id, 81, 90);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    config()->set('services.arianet_cloud.floating_guest_enabled', false);
+    expect($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue()
+        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('failed')
+        ->and($ops->status($actor->id, $intent['id'])['snapshot']['cloudVerified'])->toBeTrue()
+        ->and(DB::table('arianet_cloud_floating_operations')->where('id', $intent['id'])->value('active_key'))->toBeNull()
+        ->and(fip02Mutations())->toBe(1);
 });
