@@ -66,6 +66,10 @@ runs:
       run: bash tests/Shell/rw-backup-ssh-regression.sh
       shell: bash
 
+    - name: Validate RW worker backup scope
+      run: bash tests/Shell/rw-backup-worker-scope.sh
+      shell: bash
+
     - name: Validate Runflare RW backup SSH secret runtime
       run: bash tests/Shell/rw-backup-runflare-runtime.sh
       shell: bash

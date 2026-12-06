@@ -13,6 +13,12 @@ Scope: Super Admin Bot > Settings > Backup management: create, list, download, d
 - Downloads use a private 10-minute, one-time, high-entropy bearer URL, re-check root eligibility, and stream from RW to the browser without permanent Laravel storage. Treat the URL as a secret: do not log the full /internal/rw-backups/* URL in web-server, application, CDN or analytics access logs. HTTPS required. A stolen unredeemed URL can be used by its holder.
 - Deletion requires second confirmation, is blocked for the last ready backup, and locks against concurrent downloads. Each archive is independent, so removing it frees the entire archive without Restic prune.
 
+## Backup scope optimization (2026-12-06)
+
+The operator observed growth from approximately 124 MiB to 702 MiB after installing the self-hosted GitHub Actions runner under /root/actions-runner. The worker now excludes the runner's bin, bin.*, externals, externals.*, _work, _diag and actions-runner-linux-*.tar.gz; /root/remnawave-backup-* and /root/rw-backups are also excluded as redundant historical archives. /root/.cache remains excluded. No files are deleted by these exclusions. Runner configuration (including hidden files), other /root data, PostgreSQL dump, Caddy SSL data and all other original sources remain in scope. Runner binaries/workspaces must be recreated from the matching distribution and checked for local-only work before relying on this backup; re-register the runner if its saved credentials are no longer valid. Keep the archived credentials protected.
+
+The Restic source summary and the final archive byte count are available in the worker's systemd journal. Existing archives are unchanged. After merging, install the reviewed worker from the exact merged commit on RW (root:root, 0700, bash -n, no running backup); keep a rollback copy outside the backed-up paths. A Laravel deploy alone does not update the remote worker. Create a fresh backup, verify checksum and Restic check, inspect the decrypted snapshot file list without exposing secret contents, compare archive size, and test restore independently. A smaller archive or a shell regression test alone is not proof of recoverability.
+
 ## Operator setup — RW server
 
 Do NOT change a running production SSH configuration without maintaining a separate recovery session and confirming host access. Do not touch the previous validated archive.
