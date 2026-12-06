@@ -312,6 +312,7 @@ final readonly class AdminNetworkIpUi
         foreach ($data['items'] as $assignment) {
             $type = match ($assignment['type']) {
                 'node_management' => 'نود',
+                'floating_ingress' => 'آی‌پی شناور ورودی',
                 'server_primary' => 'سرور',
                 default => 'منبع',
             };
