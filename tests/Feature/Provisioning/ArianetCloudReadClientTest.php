@@ -41,7 +41,6 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
     $cloud->server(42);
     $cloud->networking(42);
     $cloud->costs(42);
-    $cloud->ipChanges(42);
     $cloud->actions();
     $cloud->serverActions(42);
     $cloud->action(12);
@@ -57,7 +56,6 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
         '/servers/42',
         '/servers/42/networking',
         '/servers/42/costs',
-        '/servers/42/ip-changes?page=1&per_page=25',
         '/actions?page=1&per_page=25',
         '/servers/42/actions?page=1&per_page=25',
         '/actions/12',
@@ -70,7 +68,7 @@ it('keeps all scoped operations GET-only with fixed paths', function (): void {
         static fn (string $path): string => 'GET https://api.ariaservice.net/cloud/v1'.$path,
         $expectedPaths,
     ));
-    Http::assertSentCount(14);
+    Http::assertSentCount(13);
 });
 
 it('rejects untrusted IDs, pagination and datacenter codes before network access', function (): void {
@@ -84,7 +82,6 @@ it('rejects untrusted IDs, pagination and datacenter codes before network access
         static fn () => $cloud->server(0),
         static fn () => $cloud->networking(-1),
         static fn () => $cloud->costs(0),
-        static fn () => $cloud->ipChanges(0),
         static fn () => $cloud->serverActions(0),
         static fn () => $cloud->action(-2),
         static fn () => $cloud->servers(0),

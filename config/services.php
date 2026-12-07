@@ -34,14 +34,14 @@ return [
     ],
 
     'arianet_cloud' => [
-        // Independent Cloud inventory token: cloud:servers:read only.
+        // One Cloud bearer token; writes additionally require the relevant explicit permission.
         'read_token' => env('ARIANET_CLOUD_READ_TOKEN'),
-        // Independent default-OFF Production permission for paid Cloud create.
+        // All mutation permissions default OFF, independently of token scopes.
         'purchase_enabled' => (bool) env('ARIANET_CLOUD_PURCHASE_ENABLED', false),
         'operations_enabled' => (bool) env('ARIANET_CLOUD_OPERATIONS_ENABLED', false),
         'maintenance_enabled' => (bool) env('ARIANET_CLOUD_MAINTENANCE_ENABLED', false),
-        'floating_operations_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_OPERATIONS_ENABLED', true),
-        'floating_guest_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_GUEST_ENABLED', true),
+        'floating_operations_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_OPERATIONS_ENABLED', false),
+        'floating_guest_enabled' => (bool) env('ARIANET_CLOUD_FLOATING_GUEST_ENABLED', false),
         'timeout' => (int) env('ARIANET_CLOUD_TIMEOUT', 10),
     ],
 

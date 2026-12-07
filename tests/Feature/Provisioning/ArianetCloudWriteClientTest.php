@@ -6,6 +6,7 @@ use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
     config()->set('services.arianet_cloud.purchase_enabled', false);
@@ -154,3 +155,25 @@ it('keeps GET reads available while the Cloud purchase switch is disabled', func
         && $request->hasHeader('Authorization', 'Bearer read-only-secret'));
     Http::assertSentCount(1);
 });
+
+it('loads independent floating mutation gates as default-off without inheriting a dotenv file', function (bool|string $provider, bool|string $guest, array $expected): void {
+    // A fresh PHP process loads the actual config before Laravel dotenv boot.
+    // Symfony's false env value removes inherited variables for this child only.
+    $process = new Process([
+        PHP_BINARY,
+        '-r',
+        'require "vendor/autoload.php"; $cloud = (require "config/services.php")["arianet_cloud"]; echo json_encode([$cloud["floating_operations_enabled"], $cloud["floating_guest_enabled"]], JSON_THROW_ON_ERROR);',
+    ], base_path(), [
+        'ARIANET_CLOUD_FLOATING_OPERATIONS_ENABLED' => $provider,
+        'ARIANET_CLOUD_FLOATING_GUEST_ENABLED' => $guest,
+    ]);
+    $process->mustRun();
+
+    expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe($expected);
+})->with([
+    'absent' => [false, false, [false, false]],
+    'explicitly disabled' => ['false', 'false', [false, false]],
+    'provider only' => ['true', false, [true, false]],
+    'guest only' => [false, 'true', [false, true]],
+    'both enabled' => ['true', 'true', [true, true]],
+]);
