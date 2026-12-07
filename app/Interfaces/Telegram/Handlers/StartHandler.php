@@ -6,7 +6,6 @@ use App\Interfaces\Telegram\Support\AdminNetworkIpUi;
 use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Interfaces\Telegram\Support\MenuRenderer;
 use App\Interfaces\Telegram\Support\PendingBuilderSelection;
-use App\Interfaces\Telegram\Support\PendingReferral;
 use App\Interfaces\Telegram\Support\PrivateTelegramUser;
 use App\Interfaces\Telegram\Support\ProductAdminDrafts;
 use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
@@ -20,7 +19,6 @@ final class StartHandler
         private readonly PrivateTelegramUser $privateUser,
         private readonly ResolveTelegramActor $resolve,
         private readonly MenuRenderer $menus,
-        private readonly PendingReferral $pending,
         private readonly ReplyMenuRenderer $replyMenus,
         private readonly PendingBuilderSelection $pendingBuilder,
         private readonly ProductAdminDrafts $productDrafts,
@@ -50,14 +48,9 @@ final class StartHandler
             AdminNetworkIpUi::forgetDraft($actor->userId);
         }
 
-        if ($actor === null && ! $bot->isCallbackQuery()) {
-            // A direct /start clears an older invitation; only the latest explicit link matters.
-            $this->pending->remember($id, $payload ?? '');
-        }
-
         if (! $bot->isCallbackQuery() && config('telegram.hybrid_menu_enabled', false) === true) {
             if ($actor === null) {
-                $this->replyMenus->showUnauthenticated($bot);
+                $this->replyMenus->showUnauthenticated($bot, $payload);
             } else {
                 $this->replyMenus->showHome($bot, $actor);
             }
@@ -65,6 +58,6 @@ final class StartHandler
             return;
         }
 
-        $this->menus->showHome($bot, $actor);
+        $this->menus->showHome($bot, $actor, $payload);
     }
 }
