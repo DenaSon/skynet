@@ -1218,7 +1218,6 @@ final readonly class AdminNodeSetupUi
                 .$this->replacementRichRow('آدرس فعلی نود', $progress['nodeAddress']);
             $addressStatus = match ($progress['nodeAddressStage']) {
                 'verified' => 'IP جدید تأیید شد',
-                'skipped' => 'طبق تأیید قبلی',
                 'ready' => 'اجرا نشد',
                 'uncertain', 'unverified' => 'تأیید نشد',
                 default => 'در انتظار بررسی',
@@ -1246,39 +1245,18 @@ final readonly class AdminNodeSetupUi
                 $rows .= $this->replacementRichRow($host['remark'], $status);
             }
 
-            if (($progress['simple'] ?? false) === true) {
-                if ($progress['stage'] === 'completed') {
-                    $message .= "\n\n✅ انتقال انجام شد. اتصال کاربران را پیش از خاموش‌کردن سرور قبلی آزمایش کنید.";
-                    $rows .= $this->replacementRichRow('نتیجه', 'انتقال انجام شد');
-                } else {
-                    $message .= "\n\n⚠️ انتقال کامل تأیید نشد. نتیجه هر بخش در بالا آمده است. تغییرات تکرار نمی‌شوند.";
-                    $rows .= $this->replacementRichRow('نتیجه', 'انتقال کامل تأیید نشد');
-                    $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$identifier, style: ButtonStyle::PRIMARY));
-                }
-            } elseif ($progress['stage'] === 'applying') {
-                $message .= "\n\n⚠️ نتیجه بعضی عملیات مشخص نیست. فقط وضعیت فعلی بررسی می‌شود و هیچ تغییری تکرار نخواهد شد.";
-                $rows .= $this->replacementRichRow('وضعیت عملیات', 'نیازمند بررسی');
+            if ($progress['stage'] === 'completed') {
+                $message .= "\n\n✅ انتقال انجام شد. اتصال کاربران را پیش از خاموش‌کردن سرور قبلی آزمایش کنید.";
+                $rows .= $this->replacementRichRow('نتیجه', 'انتقال انجام شد');
+            } else {
+                $message .= "\n\n⚠️ انتقال کامل تأیید نشد. نتیجه هر بخش در بالا آمده است. تغییرات تکرار نمی‌شوند.";
+                $rows .= $this->replacementRichRow('نتیجه', 'انتقال کامل تأیید نشد');
                 $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$identifier, style: ButtonStyle::PRIMARY));
-            } elseif ($progress['stage'] === 'awaiting_client_test') {
-                if ($progress['connected'] && ! $progress['disabled']) {
-                    $message .= "\n\nپنل Node را متصل گزارش می‌کند؛ این وضعیت به‌تنهایی دسترسی کاربران به سرور جدید را ثابت نمی‌کند. ابتدا مطمئن شوید دامنه‌ها به IP جدید resolve می‌شوند و سپس با یک کلاینت واقعی از اینترنت کاربران اتصال را آزمایش کنید. تا ثبت نتیجه، VPS قدیمی را نگه دارید.";
-                    $rows .= $this->replacementRichRow('وضعیت پنل', 'متصل · تست کاربران لازم است');
-                    $keyboard->addRow(InlineKeyboardButton::make('✅ تأیید تست واقعی کلاینت', callback_data: 'nw5:accept:'.$identifier, style: ButtonStyle::SUCCESS));
-                } else {
-                    $message .= "\n\n⏳ هنوز اتصال Node در پنل تأیید نشده است. VPS قدیمی را نگه دارید و پس از بررسی دوباره تلاش کنید.";
-                    $rows .= $this->replacementRichRow('وضعیت پنل', 'در انتظار اتصال');
-                }
-                $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی وضعیت', callback_data: 'nw5:resume:'.$identifier, style: ButtonStyle::PRIMARY));
-            } elseif ($progress['stage'] === 'completed') {
-                $message .= "\n\n✅ تست واقعی اتصال کلاینت توسط اپراتور تأیید شد. همان UUID و تنظیمات قبلی حفظ شده‌اند. حالا می‌توانید برای خاموش‌کردن VPS قدیمی برنامه‌ریزی کنید.";
-                $rows .= $this->replacementRichRow('تست کلاینت', 'تأییدشده توسط اپراتور');
             }
 
             $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت نودها', callback_data: 'node1:list:1'));
             $rich = '<h2>🔁 وضعیت جایگزینی سرور</h2><table bordered striped compact>'.$rows.'</table>'
-                .(($progress['simple'] ?? false) === true
-                    ? '<footer>پیش از خاموش‌کردن سرور قبلی، اتصال کاربران را آزمایش کنید.</footer>'
-                    : '<footer>ابتدا تغییر DNS به IP جدید و اتصال واقعی کلاینت را بررسی کنید؛ تا پیش از تأیید، سرور قبلی را نگه دارید.</footer>');
+                .'<footer>پیش از خاموش‌کردن سرور قبلی، اتصال کاربران را آزمایش کنید.</footer>';
             $this->renderReplacementRich($bot, $rich, $message, $keyboard);
         } catch (Throwable $exception) {
             $this->logSafeFailure('NW-05 replacement overview could not be prepared', $exception);
@@ -1422,26 +1400,6 @@ final readonly class AdminNodeSetupUi
         // status screen cannot be delivered. Never classify a UI error as an
         // uncertain replacement or retry the one-time operation.
         $this->replacementOverview($bot, $confirmation['id'], false);
-    }
-
-    public function acceptReplacement(Nutgram $bot, string $identifier): void
-    {
-        $root = $this->root($bot);
-        if ($root === null) {
-            return;
-        }
-        $this->acknowledgeCallback($bot);
-
-        try {
-            $this->replacement->acceptClientTest($root, $identifier);
-        } catch (Throwable $exception) {
-            $this->logSafeFailure('NW-05 client test acceptance failed', $exception);
-            $this->renderReplacement($bot, 'تأیید انجام نشد. ابتدا اتصال واقعی کلاینت و وضعیت Node را بررسی کنید.', $this->back());
-
-            return;
-        }
-
-        $this->replacementOverview($bot, $identifier, false);
     }
 
     public function reconcileReplacement(Nutgram $bot, string $identifier): void

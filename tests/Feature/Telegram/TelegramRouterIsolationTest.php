@@ -272,7 +272,6 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:nw5:ready:{uuid}';
     $expected['ADMIN'][] = 'callback:nw5:resume:{identifier}';
     $expected['ADMIN'][] = 'callback:nw5:apply:{token}';
-    $expected['ADMIN'][] = 'callback:nw5:accept:{identifier}';
     $expected['ADMIN'][] = 'callback:nw5:reconcile:{identifier}';
     // NW-03 retains Admin-only routing for confirmed Node/Host linking.
     $expected['ADMIN'][] = 'callback:nw3:resume:{identifier}';
@@ -479,8 +478,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(428)
-        ->and(count(array_unique($legacy)))->toBe(428);
+        ->and(count($legacy))->toBe(427)
+        ->and(count(array_unique($legacy)))->toBe(427);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

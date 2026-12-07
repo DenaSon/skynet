@@ -588,27 +588,11 @@ final readonly class ReplaceAdminNode
             return ['stage' => 'ready'];
         }
         $state = $this->state($actorId, $identifier);
-        if (($state['simple'] ?? false) === true) {
-            // The result is a receipt, not another preflight. An unavailable
-            // live panel must not hide already recorded per-target outcomes.
-            try {
-                $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-            } catch (Throwable) {
-                $node = ['connected' => false, 'disabled' => false, 'name' => $state['node']['name'], 'address' => '—'];
-            }
-
-            return $this->progressResult($state, $node);
-        }
-        $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-        $expectedAddresses = [$this->expectedNodeAddress($state)];
-        if ($state['stage'] === 'applying' && $state['nodeAddressStage'] === 'ready') {
-            $expectedAddresses = [$state['node']['address']];
-        } elseif ($state['stage'] === 'applying' && $state['nodeAddressStage'] === 'uncertain') {
-            $expectedAddresses[] = $state['node']['address'];
-        }
-        if (! in_array($node['address'], $expectedAddresses, true)
-            || $this->nodeIdentity($node, includeAddress: false) !== $this->nodeIdentity($state['node'], includeAddress: false)) {
-            throw new RuntimeException('Node identity or address changed during replacement.');
+        // A receipt must remain readable even when live panel telemetry is unavailable.
+        try {
+            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
+        } catch (Throwable) {
+            $node = ['connected' => false, 'disabled' => false, 'name' => $state['node']['name'], 'address' => '—'];
         }
 
         return $this->progressResult($state, $node);
@@ -645,139 +629,13 @@ final readonly class ReplaceAdminNode
         ];
     }
 
-    public function acceptClientTest(int $actorId, string $identifier): void
-    {
-        $this->access->handle($actorId);
-        $this->key($identifier);
-        Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier): void {
-            $state = $this->state($actorId, $identifier);
-            if ($state['stage'] !== 'awaiting_client_test') {
-                throw new RuntimeException('The replacement is not awaiting a client test.');
-            }
-            if (isset($state['cloudPurchaseId'])) {
-                $this->purchases->assertReadyTarget($actorId, $state['cloudPurchaseId'], $state['newIp']);
-            }
-            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-            $expectedAddress = $this->expectedNodeAddress($state);
-            if (! $this->nodeAddressVerified($state)
-                || ! $node['connected'] || $node['disabled'] || $node['address'] !== $expectedAddress
-                || $this->nodeIdentity($node, includeAddress: false) !== $this->nodeIdentity($state['node'], includeAddress: false)) {
-                throw new RuntimeException('Node connection or identity changed before client-test acceptance.');
-            }
-
-            // The panel's connected flag can still reflect the old VPS. Before
-            // accepting the operator's real-client test, re-check every new
-            // endpoint and the complete Host inventory against the new IP.
-            $this->assertHostInventory($actorId, $state['hostInventory'] ?? null);
-            $this->assertDnsRecordsAtNewIp($actorId, $state['dnsRecords'] ?? null, $state['newIp'] ?? null);
-            foreach ($state['directHosts'] as $host) {
-                if (($host['stage'] ?? null) !== 'verified') {
-                    throw new RuntimeException('A direct Host transfer is not verified.');
-                }
-                $currentHost = $this->hosts->one($actorId, $host['uuid']);
-                $expectedHost = array_intersect_key($host, array_flip([
-                    'uuid', 'remark', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuid',
-                ]));
-                $expectedHost['address'] = $state['newIp'];
-                if ($currentHost !== $expectedHost) {
-                    throw new RuntimeException('A direct Host no longer points to the replacement server.');
-                }
-            }
-
-            $state['stage'] = 'completed';
-            $state['clientTestAcceptedAt'] = now()->toIso8601String();
-            $state['clientTestAcceptedBy'] = $actorId;
-            $this->save($identifier, $state);
-
-            // The recent-setup button is no longer needed after operator acceptance.
-            // Preserve the installation and replacement checkpoints for recovery.
-            // A long-running replacement may complete after the bookmark expires.
-            if (Cache::get('nw02:last:'.$actorId) === $identifier) {
-                $this->installations->closeRecent($actorId, $identifier);
-            }
-        });
-    }
-
     /** GET-only recovery; uncertain writes are never repeated automatically. */
     public function reconcile(int $actorId, string $identifier): void
     {
         $this->access->handle($actorId);
         $this->key($identifier);
         Cache::lock('nw05:replace:'.$identifier, 300)->block(2, function () use ($actorId, $identifier): void {
-            $state = $this->state($actorId, $identifier);
-            if (($state['simple'] ?? false) === true) {
-                $this->verifyTransfer($actorId, $identifier, $state);
-
-                return;
-            }
-            if ($state['stage'] !== 'applying') {
-                throw new RuntimeException('There is no uncertain replacement write to reconcile.');
-            }
-
-            if ($state['nodeAddressStage'] === 'uncertain') {
-                $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-                if ($this->nodeIdentity($node, includeAddress: false) !== $this->nodeIdentity($state['node'], includeAddress: false)) {
-                    throw new RuntimeException('Node identity changed during uncertain replacement; manual review required.');
-                }
-                if ($node['address'] === $state['newIp']) {
-                    $state['nodeAddressStage'] = 'verified';
-                    app(NetworkIpRegistry::class)->capturePrimary('node_management', $state['node']['uuid'], $state['newIp'], $state['oldIp']);
-                } elseif ($node['address'] !== $state['node']['address']) {
-                    throw new RuntimeException('Node address has an unexpected value; manual review required.');
-                }
-                $this->save($identifier, $state);
-            }
-
-            foreach ($state['dnsRecords'] as $index => $entry) {
-                if ($entry['stage'] !== 'uncertain') {
-                    continue;
-                }
-                $record = $this->dns->oneUniqueA($actorId, $entry['zoneId'], $entry['zone'], $entry['record']['id']);
-                if ($record['name'] === $entry['hostname']
-                    && $record['content'] === $state['newIp']
-                    && $record['proxied'] === $entry['record']['proxied']) {
-                    $state['dnsRecords'][$index]['stage'] = 'verified';
-                    $this->save($identifier, $state);
-
-                    continue;
-                }
-                throw new RuntimeException('An uncertain DNS write is not verified. Do not retry it; inspect Cloudflare manually.');
-            }
-
-            foreach ($state['directHosts'] as $index => $host) {
-                if ($host['stage'] !== 'uncertain') {
-                    continue;
-                }
-                $current = $this->hosts->one($actorId, $host['uuid']);
-                $expectedHost = array_intersect_key($host, array_flip(['uuid', 'remark', 'address', 'port', 'disabled', 'profileUuid', 'inboundUuid']));
-                $expectedHost['address'] = $state['newIp'];
-                if ($current === $expectedHost) {
-                    $this->markHostAddress($state, $host['uuid'], $state['newIp']);
-                    $state['directHosts'][$index]['stage'] = 'verified';
-                    $this->save($identifier, $state);
-
-                    continue;
-                }
-                throw new RuntimeException('An uncertain Host update is not verified. Inspect Remnawave manually.');
-            }
-
-            $this->assertHostInventory($actorId, $state['hostInventory'] ?? null);
-
-            if (! $this->nodeAddressVerified($state)
-                || collect($state['dnsRecords'])->contains(static fn (array $item): bool => $item['stage'] !== 'verified')
-                || collect($state['directHosts'])->contains(static fn (array $item): bool => $item['stage'] !== 'verified')) {
-                throw new RuntimeException('Some replacement operations remain unresolved.');
-            }
-
-            $node = $this->nodes->replacementSnapshot($actorId, $state['node']['uuid']);
-            if ($node['address'] !== $this->expectedNodeAddress($state)
-                || $this->nodeIdentity($node, includeAddress: false) !== $this->nodeIdentity($state['node'], includeAddress: false)) {
-                throw new RuntimeException('Node address or identity is not verified.');
-            }
-            $this->assertDnsRecordsAtNewIp($actorId, $state['dnsRecords'] ?? null, $state['newIp'] ?? null);
-
-            $state['stage'] = 'awaiting_client_test';
-            $this->save($identifier, $state);
+            $this->verifyTransfer($actorId, $identifier, $this->state($actorId, $identifier));
         });
     }
 
@@ -841,95 +699,18 @@ final readonly class ReplaceAdminNode
         return $node['address'] === $member['targetAddress'] && $node['ip'] === $newIp;
     }
 
-    /** @param array<string,mixed> $state */
-    private function expectedNodeAddress(array $state): string
-    {
-        // Old confirmed domain-only operations must remain readable and must not
-        // gain a new Node write during rollout or GET-only reconciliation.
-        if (! array_key_exists('nodeAddressTarget', $state) && $state['nodeAddressMode'] === 'domain'
-            && $state['nodeAddressStage'] === 'skipped') {
-            return $state['node']['address'];
-        }
-
-        return $state['newIp'];
-    }
-
-    /** @param array<string,mixed> $state */
-    private function nodeAddressVerified(array $state): bool
-    {
-        return $state['nodeAddressStage'] === 'verified'
-            || (! array_key_exists('nodeAddressTarget', $state) && $state['nodeAddressMode'] === 'domain'
-                && $state['nodeAddressStage'] === 'skipped');
-    }
-
-    /**
-     * Re-read every transferred DNS record before changing the Node management address.
-     * This keeps a stale/changed DNS target from being followed by a Node PATCH.
-     */
-    private function assertDnsRecordsAtNewIp(int $actorId, mixed $entries, mixed $newIp): void
-    {
-        if (! is_array($entries) || ! is_string($newIp)) {
-            throw new RuntimeException('Replacement DNS checkpoint is unavailable.');
-        }
-
-        foreach ($entries as $entry) {
-            if (! is_array($entry)
-                || ($entry['stage'] ?? null) !== 'verified'
-                || ! is_string($entry['hostname'] ?? null)
-                || ! is_string($entry['zoneId'] ?? null)
-                || ! is_string($entry['zone'] ?? null)
-                || ! is_array($entry['record'] ?? null)
-                || ! is_string($entry['record']['id'] ?? null)
-                || ! is_bool($entry['record']['proxied'] ?? null)) {
-                throw new RuntimeException('A DNS replacement checkpoint is incomplete.');
-            }
-
-            $record = $this->dns->oneUniqueA(
-                $actorId,
-                $entry['zoneId'],
-                $entry['zone'],
-                $entry['record']['id'],
-            );
-            if ($record['name'] !== $entry['hostname']
-                || $record['content'] !== $newIp
-                || $record['proxied'] !== $entry['record']['proxied']) {
-                throw new RuntimeException('A transferred DNS record changed before the Node address update.');
-            }
-        }
-    }
-
-    /**
-     * Re-read the complete Host inventory immediately before each replacement write.
-     */
-    private function assertHostInventory(int $actorId, mixed $expected): void
-    {
-        if (! is_array($expected) || $this->hosts->replacementInventory($actorId) !== $expected) {
-            throw new RuntimeException('Host inventory changed during replacement; stop and review before continuing.');
-        }
-    }
-
-    /** @param array<string,mixed> $state */
-    private function markHostAddress(array &$state, string $uuid, string $address): void
-    {
-        foreach (['hostInventory', 'hosts', 'directHosts'] as $collection) {
-            $rows = $state[$collection] ?? null;
-            if (! is_array($rows)) {
-                continue;
-            }
-            foreach ($rows as $index => $host) {
-                if (is_array($host) && ($host['uuid'] ?? null) === $uuid) {
-                    $state[$collection][$index]['address'] = $address;
-                }
-            }
-        }
-    }
-
     /** @return array<string,mixed> */
     private function state(int $actorId, string $identifier): array
     {
         $state = Cache::get($this->key($identifier));
         if (! is_array($state) || ($state['owner'] ?? null) !== $actorId) {
             throw new RuntimeException('Replacement state expired or belongs to another operator.');
+        }
+
+        // The format marker distinguishes a retired checkpoint from a current
+        // transfer receipt. Never reinterpret or replay an old operation.
+        if (($state['simple'] ?? false) !== true) {
+            throw new RuntimeException('Retired replacement checkpoint; inspect actual Node and DNS status manually.');
         }
 
         return $state;
@@ -949,23 +730,5 @@ final readonly class ReplaceAdminNode
         }
 
         return 'nw05:state:'.$identifier;
-    }
-
-    /** @param array<string,mixed> $node */
-    private function nodeIdentity(array $node, bool $includeAddress = true): array
-    {
-        $identity = [
-            'uuid' => $node['uuid'] ?? null,
-            'name' => $node['name'] ?? null,
-            'port' => $node['port'] ?? null,
-            'disabled' => $node['disabled'] ?? null,
-            'profileUuid' => $node['profileUuid'] ?? null,
-            'inboundUuids' => $node['inboundUuids'] ?? null,
-        ];
-        if ($includeAddress) {
-            $identity['address'] = $node['address'] ?? null;
-        }
-
-        return $identity;
     }
 }

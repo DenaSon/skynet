@@ -434,9 +434,6 @@ $bot->onCallbackQueryData('nw5:resume:{identifier}', function (Nutgram $bot, str
 $bot->onCallbackQueryData('nw5:apply:{token}', function (Nutgram $bot, string $token): void {
     app(AdminNodeSetupUi::class)->applyReplacement($bot, $token);
 });
-$bot->onCallbackQueryData('nw5:accept:{identifier}', function (Nutgram $bot, string $identifier): void {
-    app(AdminNodeSetupUi::class)->acceptReplacement($bot, $identifier);
-});
 $bot->onCallbackQueryData('nw5:reconcile:{identifier}', function (Nutgram $bot, string $identifier): void {
     app(AdminNodeSetupUi::class)->reconcileReplacement($bot, $identifier);
 });

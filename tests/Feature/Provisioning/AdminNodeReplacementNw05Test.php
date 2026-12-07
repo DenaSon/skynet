@@ -619,29 +619,25 @@ it('reconciles an uncertain Node PATCH with GET only and never retries it', func
         ->and(nw05MutationCount())->toBe(3);
 })->with([true, false]);
 
-it('retains the original confirmation policy for already-started domain-only operations without new writes', function (): void {
+it('fails closed on a retired replacement receipt without changing it or contacting providers', function (): void {
     $ready = nw05ReplacementReady();
-    $api = nw05ReplacementApi();
+    nw05ReplacementApi();
     $action = app(ReplaceAdminNode::class);
     $review = $action->preview($ready['actor']->id, $ready['id']);
-    $action->apply($ready['actor']->id, $ready['id'], $review);
     $key = 'nw05:state:'.$ready['id'];
-    $state = Cache::get($key);
-    unset($state['nodeAddressTarget'], $state['simple']);
-    $state['hostInventory'] = $review['hostInventory'];
-    $state['hosts'] = $review['hosts'];
-    $state['nodeAddressStage'] = 'skipped';
-    $state['stage'] = 'applying';
-    $api->node['address'] = 'fr.coreflare.ir';
-    $api->nodes[0]['address'] = 'fr.coreflare.ir';
-    Cache::put($key, $state, now()->addHours(3));
+    $legacy = ['owner' => $ready['actor']->id, 'stage' => 'awaiting_client_test'];
+    Cache::put($key, $legacy, now()->addHours(3));
 
-    $before = nw05MutationCount();
-    $action->reconcile($ready['actor']->id, $ready['id']);
-    $action->acceptClientTest($ready['actor']->id, $ready['id']);
-    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
-        ->and($api->node['address'])->toBe('fr.coreflare.ir')
-        ->and(nw05MutationCount())->toBe($before);
+    $before = Http::recorded()->count();
+    expect(fn () => $action->progress($ready['actor']->id, $ready['id']))
+        ->toThrow(RuntimeException::class, 'Retired replacement checkpoint')
+        ->and(fn () => $action->reconcile($ready['actor']->id, $ready['id']))
+        ->toThrow(RuntimeException::class, 'Retired replacement checkpoint')
+        ->and(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
+        ->toThrow(RuntimeException::class, 'Replacement already started')
+        ->and(Cache::get($key))->toBe($legacy);
+    Http::assertSentCount($before);
+    expect(nw05MutationCount())->toBe(0);
 });
 
 it('keeps already-completed results independent of later Node status changes', function (): void {
@@ -655,26 +651,6 @@ it('keeps already-completed results independent of later Node status changes', f
         'stage' => 'completed', 'nodeAddress' => 'fr.coreflare.ir',
     ]);
     expect(nw05MutationCount())->toBe(3);
-});
-
-it('retains the legacy client acceptance check for an older checkpoint with changed DNS', function (): void {
-    $ready = nw05ReplacementReady();
-    $api = nw05ReplacementApi();
-    $action = app(ReplaceAdminNode::class);
-    $review = $action->preview($ready['actor']->id, $ready['id']);
-
-    $action->apply($ready['actor']->id, $ready['id'], $review);
-    $key = 'nw05:state:'.$ready['id'];
-    $state = Cache::get($key);
-    unset($state['simple']);
-    $state['stage'] = 'awaiting_client_test';
-    $state['hostInventory'] = $review['hostInventory'];
-    Cache::put($key, $state, now()->addHours(3));
-    $api->records[NW05_RECORD_XHTTP]['content'] = NW05_OLD_IP;
-
-    expect(fn () => $action->acceptClientTest($ready['actor']->id, $ready['id']))
-        ->toThrow(RuntimeException::class);
-    expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('awaiting_client_test');
 });
 
 it('preserves a newer recent setup when an older NW-05 replacement is completed', function (): void {
@@ -986,10 +962,11 @@ it('renders the replacement confirmation Rich-first and keeps an equivalent esca
     expect(nw05MutationCount())->toBe(0);
 });
 
-it('renders replacement progress as an RTL Rich screen and labels the panel connection as informational', function (): void {
+it('renders current partial replacement progress as RTL Rich with read-only recovery', function (): void {
     $ready = nw05ReplacementReady();
     nw05ReplacementApi();
     Cache::put('nw05:state:'.$ready['id'], [
+        'simple' => true,
         'owner' => $ready['actor']->id,
         'node' => [
             'uuid' => NW05_NODE,
@@ -1004,10 +981,10 @@ it('renders replacement progress as an RTL Rich screen and labels the panel conn
         'oldIp' => NW05_OLD_IP,
         'newIp' => NW05_NEW_IP,
         'nodeAddressMode' => 'domain',
-        'nodeAddressStage' => 'skipped',
+        'nodeAddressStage' => 'unverified',
         'dnsRecords' => [['hostname' => 'fr.coreflare.ir', 'stage' => 'verified']],
         'directHosts' => [],
-        'stage' => 'awaiting_client_test',
+        'stage' => 'partial',
     ], now()->addHours(3));
 
     $bot = Mockery::mock(Nutgram::class);
@@ -1019,8 +996,8 @@ it('renders replacement progress as an RTL Rich screen and labels the panel conn
             if ($argument instanceof InputRichMessage) {
                 expect($argument->is_rtl)->toBeTrue()
                     ->and($argument->html)->toContain('وضعیت جایگزینی سرور')
-                    ->toContain('متصل · تست کاربران لازم است')
-                    ->toContain('تغییر DNS به IP جدید');
+                    ->toContain('انتقال کامل تأیید نشد')
+                    ->toContain('پیش از خاموش‌کردن سرور قبلی');
             }
         }
 
