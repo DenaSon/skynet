@@ -419,8 +419,6 @@ final readonly class AdminArianetCloudUi
             InlineKeyboardButton::make('🕒 سوابق عملیات', callback_data: 'ari2:history:'.$id.':'.$page.':1'),
         );
         $buttons->addRow(InlineKeyboardButton::make('⚙️ عملیات سرور', callback_data: 'ari9:menu:'.$id.':'.$page));
-        $buttons->addRow(InlineKeyboardButton::make('🔎 پیش‌نمایش تعویض IPv4',
-            callback_data: 'ari4:preview:'.$id.':'.$page));
         if (! $linkUnavailable) {
             if ($link === null) {
                 $buttons->addRow(InlineKeyboardButton::make('🔗 اتصال به نود',
@@ -439,7 +437,6 @@ final readonly class AdminArianetCloudUi
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:view:'.$id.':'.$page));
         $buttons->addRow(InlineKeyboardButton::make('◀️ فهرست سرورها', callback_data: 'ari2:list:'.$page));
 
-        $fee = self::changeFee($server);
         $fields = [
             ['وضعیت', self::statusLabel($server['status'], false)],
             ['شناسه', (string) $id],
@@ -448,9 +445,6 @@ final readonly class AdminArianetCloudUi
             ['دیسک', $server['diskGb'] === null ? 'نامشخص' : self::digits($server['diskGb']).' گیگابایت'],
             ['IPv4', $server['ipv4'] ?? 'نامشخص'],
             ['IPv6', $server['ipv6'] ?? 'نامشخص'],
-            ['تعویض رایگان باقی‌مانده', $server['freeLeft'] === null ? 'نامشخص' : self::digits($server['freeLeft'])],
-            ['هزینه تعویض بعدی', $fee],
-            ['امکان تعویض IP', self::yesNo($server['changeAllowed'])],
             ['عملیات IP معلق', self::yesNo($server['pending'])],
             ['برآورد ماهانه', $cost === null || $cost['monthlyRials'] === null
                 ? 'نامشخص' : self::toman($cost['monthlyRials'])],
@@ -1059,19 +1053,6 @@ final readonly class AdminArianetCloudUi
     private static function yesNo(?bool $value): string
     {
         return $value === null ? 'نامشخص' : ($value ? 'بله' : 'خیر');
-    }
-
-    /** @param array<string,mixed> $server */
-    private static function changeFee(array $server): string
-    {
-        if ($server['freeLeft'] !== null && $server['freeLeft'] > 0) {
-            return 'رایگان ('.self::digits($server['freeLeft']).' مرتبه باقی‌مانده)';
-        }
-        if ($server['changeFeeRials'] !== null) {
-            return self::toman($server['changeFeeRials']);
-        }
-
-        return 'نامشخص';
     }
 
     private static function date(string $utc): string

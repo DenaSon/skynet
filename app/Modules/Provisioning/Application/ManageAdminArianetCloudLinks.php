@@ -7,7 +7,6 @@ namespace App\Modules\Provisioning\Application;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use RuntimeException;
@@ -191,12 +190,6 @@ final readonly class ManageAdminArianetCloudLinks
     {
         Cache::lock('arianet:cloud-node-links:mutation', 60)->block(2, function () use ($actorId, $serverId, $mode, $preview): void {
             $this->access->handle($actorId);
-            if (Schema::hasTable('arianet_cloud_ipv4_changes')
-                && DB::table('arianet_cloud_ipv4_changes')->where('active_server_id', $serverId)
-                    ->where('status', '!=', 'prepared')->exists()) {
-                throw new RuntimeException('Cloud IPv4 change is awaiting review or coordination.');
-            }
-
             if ($mode === 'link') {
                 ManageAdminArianetOperations::assertNoActive($serverId);
                 $uuid = $preview['nodeUuid'] ?? null;

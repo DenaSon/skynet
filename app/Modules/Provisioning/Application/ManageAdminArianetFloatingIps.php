@@ -340,7 +340,7 @@ final readonly class ManageAdminArianetFloatingIps
         $server = (int) $snapshot['target'];
         $primary = (string) $snapshot['targetIp'];
         ManageAdminArianetOperations::assertNoActive($server);
-        ManageAdminArianetOperations::assertNoHostOperation($primary, verifiedServerId: $server);
+        ManageAdminArianetOperations::assertNoHostOperation($primary);
         ManageAdminArianetOperations::assertHostAvailable($primary);
 
         return ['integratedAssignment' => true] + $this->guest->host($primary);
@@ -568,7 +568,7 @@ final readonly class ManageAdminArianetFloatingIps
         $this->links->assertCompatible($actor, $snapshot['serverId'], $snapshot['cutover']['node']['uuid']);
         ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
         foreach (array_unique([$snapshot['targetIp'], $old, $snapshot['ip']]) as $ip) {
-            ManageAdminArianetOperations::assertNoHostOperation($ip, verifiedServerId: $snapshot['serverId']);
+            ManageAdminArianetOperations::assertNoHostOperation($ip);
             ManageAdminArianetOperations::assertHostAvailable($ip);
         }
     }
@@ -699,7 +699,7 @@ final readonly class ManageAdminArianetFloatingIps
             try {
                 $this->assertGuestTarget($snapshot);
                 ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
-                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], verifiedServerId: $snapshot['serverId']);
+                ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp']);
                 ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
             } catch (Throwable $exception) {
                 $this->transition($id, 'prepared', 'expired', true);
@@ -950,7 +950,7 @@ final readonly class ManageAdminArianetFloatingIps
             }
             $this->assertGuestTarget($snapshot);
             ManageAdminArianetOperations::assertNoActive($snapshot['serverId']);
-            ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp'], verifiedServerId: $snapshot['serverId']);
+            ManageAdminArianetOperations::assertNoHostOperation($snapshot['targetIp']);
             ManageAdminArianetOperations::assertHostAvailable($snapshot['targetIp']);
         } catch (Throwable $exception) {
             $this->assignmentGuestFailure($id, $snapshot, $exception, 'failed');
