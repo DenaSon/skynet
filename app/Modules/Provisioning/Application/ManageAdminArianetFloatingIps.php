@@ -302,6 +302,7 @@ final readonly class ManageAdminArianetFloatingIps
         $quote = $this->inventory->floatingPurchaseQuote($actor, $datacenter);
 
         $snapshot = $quote + ['name' => 'denagate-fip-'.bin2hex(random_bytes(12))];
+
         return $this->prepare($actor, 'create', null, 'buy:'.$datacenter, $token, $snapshot);
     }
 
@@ -1062,6 +1063,7 @@ final readonly class ManageAdminArianetFloatingIps
         $this->access->handle($actor);
         $this->transition($id, $row->status, 'reviewed', true);
     }
+
     /** @return array<string,mixed> */
     private function verifiedAction(object $row): array
     {
