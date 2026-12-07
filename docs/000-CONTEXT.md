@@ -1,3 +1,7 @@
+## CLEAN-01 — primary Cloud IPv4 change retired (2026-12-07)
+
+The Arianet ARI-03 execution workflow and dedicated tests are removed; older references are historical. Existing Floating IPv4 assignment and activation, bank history, NW-05, purchases, server maintenance and shared safety controls remain. No production data is erased. Outstanding ARI-03 operations and jobs must be resolved before deployment.
+
 ## Critical operation diagnostics — phase 2 (2026-12-02)
 
 Reuse phase 1's safe event logger and root-only Admin Bot viewer for confirmed infrastructure operation failures: Arianet IPv4/cloud purchase/power/maintenance dispatch and verified failed actions, IPv4 coordination, replacement cutover, node installation and confirmed Node/Host/DNS mutations. Existing explicit state transitions, permissions, locks, network requests and no-replay behavior are unchanged. Lower-level DNS failures in replacement/IPv4 coordination are owned by the enclosing operation, not reported twice. Only fixed event/stage/reason codes, positive internal operation/server/purchase IDs, bounded provider HTTP status and validated resource UUID/record identifiers are projected. Do not export raw IP/hostname, SSH credentials, confirmation/installation tokens or upstream payloads. Do not add new diagnostics for routine preview rejection, polling failures or pending status. Existing unrelated audit logs remain. No new dependency, schema, queue, configuration, locks or live provider action. CI and real deployment/Telegram acceptance remain separate.

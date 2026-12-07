@@ -32,9 +32,7 @@ Remaining independent ARI-05 scope: rebuild (select supported image, respect reb
 
 ## Historical implementation record
 
-The earlier ARI-03A/03B/03C/03D sections below document the development sequence only. They are not active execution contracts. The single-flow contract at the top of this document is authoritative; legacy DNS-first and staged-confirmation paths are not supported.
-
-
+All ARI-03 delivery records below are historical. The CLEAN-01 retirement contract at the top is authoritative; no ARI-03 execution or recovery route remains.
 
 **Reference:** latest `master` after [PR #559](https://github.com/DenaSon/skynet/pull/559), commit `56ca4576b24969f7f246ea68f3456e7b779ed48b`.
 
@@ -77,11 +75,11 @@ live Cloudflare updates or proof of restored client connectivity.
 
 All listed PRs #548–#559 are merged on `master`. Source test success, Production deployment, live UI observation, provider write acceptance and actual client-connectivity verification are **five different evidence levels**. Do not call ARI-03 end-to-end accepted based on CI or the current read-only screens.
 
-## Actual application/configuration contract
+## Historical application/configuration contract (November 2026; superseded by CLEAN-01 and later delivery)
 
 - Provider API: `https://api.ariaservice.net/cloud/v1` (Cloud, **not** the separate VPS `/api/v1`).
 - One existing token, `ARIANET_CLOUD_READ_TOKEN`, is used for both Cloud GET and the guarded POST transport. Its scopes may include `cloud:servers:read` / `cloud:servers:write`, but token possession is **not** application authorization. `ARIANET_CLOUD_WRITE_TOKEN` is **obsolete** and no longer consumed.
-- Current config defaults: `ARIANET_CLOUD_TIMEOUT=10`, `ARIANET_CLOUD_WRITES_ENABLED=false`, `CLOUDFLARE_DNS_WRITES_ENABLED=false`. `REMNAWAVE_WRITES_ENABLED` is a pre-existing independent flag (example default `true`); do not change it globally simply to disable Arianet. The actual Runflare ENV must be verified separately.
+- Historical config defaults: `ARIANET_CLOUD_TIMEOUT=10`, `ARIANET_CLOUD_WRITES_ENABLED=false`, `CLOUDFLARE_DNS_WRITES_ENABLED=false`. `REMNAWAVE_WRITES_ENABLED` is a pre-existing independent flag (example default `true`); do not change it globally simply to disable Arianet. The actual Runflare ENV must be verified separately.
 - `ArianetCloudWriteClient` always rejects a Cloud POST in `production` **even if its flag is enabled**; the Admin Bot must not expose a Production Cloud POST control. This does not block continuation of an already verified v3 operation: its exact Cloud action ID and new IPv4 are already journaled, and the queue may perform the selected Node/DNS writes in Production when `REMNAWAVE_WRITES_ENABLED` and `CLOUDFLARE_DNS_WRITES_ENABLED` are enabled. The Arianet write gate is not rechecked and no second Cloud POST is sent.
 - Private trusted Super Admin only; not the Sales Bot, Deniz or a filtering-triggered automation. No token or raw provider response in bot messages/logs. One-use confirmations and actor-bound authorization remain required.
 - Existing tables: `arianet_cloud_node_links` (local one-to-one mapping), `arianet_cloud_ipv4_changes` (durable one-active-operation journal, plus `coordination_state` JSON checkpoint). Never drop populated journals or blindly retry uncertain writes.
@@ -506,9 +504,8 @@ Four independently reviewed phases: (1) reservation lifecycle and live ownership
 
 ### Phase 1 — scoped reservation lifecycle
 
-- A historical primary IPv4 coordination can be superseded on an exact old/new IP conflict only from a freshly verified current server context, when the former server has a positively verified provider not-found response and the saved coordination has no unresolved claimed step. Compare the exact journal checkpoint before releasing the reservation; preserve the row, action receipt, old/new addresses and coordination history. Never use list absence or age alone as proof. Unknown or still active paid outcomes, uncertain claimed steps and same-server conflicts retain their protection. A provider read failure cannot authorize release. Generic Node-only checks without Cloud ownership context retain their existing safeguards.
 - Independent counter resets and Node ordering retain their existing authorization, confirmation and ordinary short resource locks.
-- Verify recycled addresses, live/missing/unavailable former servers, uncertain steps and independent Node actions. Existing journal rows are not erased; no real provider mutation in development. CI and production acceptance are separate. Unresolved old claimed steps require a safe recovery path in phase 3, not blind release.
+- Keep exact resource identity, ordinary operation journals and existing safety checks. Retired primary-IP receipts are archived, not admission locks; resolve all outstanding actions before deploying CLEAN-01.
 
 ### Phase 2 — shared cutover and bounded continuation
 
@@ -518,11 +515,9 @@ Manual activation and NW-05 replacement retain exact approved targets, source/de
 
 Store sanitized failure evidence in existing operation receipts, including classification, allowlisted message, HTTP status and safe source metadata when available. Preserve existing GET-only reconciliation, ownership checks, manual review and uncertain-write protection for ordinary operations. No new schema, lock, queue, dependency or live write.
 
-Historical primary IPv4 claims: the existing owner-only GET reconciliation can review a claim only after at least ten minutes without a checkpoint change, an exact authoritative former-server not-found response and exact target observation at the approved new address. Store the reviewed step index and a non-executable historical stage; keep the original uncertain claim and do not capture a Node bank allocation or dispatch another write. The phase-1 current-owner guard may retire only this exact reviewed claim after freshly verified different-server context and a repeated authoritative missing-server response; preserve CAS and all history. Mismatching, inaccessible and younger claims stay protected. Primary coordination failures retain sanitized reason/HTTP/target stage in the existing journal. No new mutation route or lock.
-
 ### Phase 4A — source fault-injection and regression (operator-approved, 2026-12-05)
 
-Reuse existing fake-HTTP/guest/queue suites and disposable SQLite/MySQL CI. Verify rejected and ambiguous manual paid requests retain sanitized diagnostics. Exercise former-server 503 and non-authoritative 404, exact target mismatch, quiet window, reappearance before retirement and verified-current-owner release; keep the original claim and bank history. Existing interruption, lease contention, cache-loss, transient read, per-target mutation count, manual purchase, ownership/RBAC and cleanup tests remain required. These are source simulations, not a hard-kill of a real worker or live provider acceptance. No new schema, queue, dependency, lock, paid action or deployment setting.
+Reuse existing fake-HTTP/guest/queue suites and disposable SQLite/MySQL CI. Verify rejected and ambiguous manual paid requests retain sanitized diagnostics. Keep exact target mismatch, uncertain ordinary writes and bank history coverage. Existing interruption, lease contention, cache-loss, transient read, per-target mutation count, manual purchase, ownership/RBAC and cleanup tests remain required. These are source simulations, not a hard-kill of a real worker or live provider acceptance. No new schema, queue, dependency, lock, paid action or deployment setting.
 
 ### Phase 4B — live acceptance (separate approval required)
 
