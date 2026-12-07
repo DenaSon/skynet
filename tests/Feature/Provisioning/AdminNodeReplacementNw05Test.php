@@ -17,7 +17,6 @@ use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Application\NodeReplacementPreflightFailed;
 use App\Modules\Provisioning\Application\ReplaceAdminNode;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
-use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
+use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueFloatingIpAssignmentJob;
@@ -482,7 +483,7 @@ it('permits a manual assignment even when the IP is already recorded in the bank
     fip02Fake();
     $actor = fip02Root();
     $ops = app(ManageAdminArianetFloatingIps::class);
-    app(\App\Modules\Provisioning\Application\NetworkIpRegistry::class)->registerManual(['8.8.8.8'], \App\Modules\Provisioning\Application\NetworkIpRegistry::HEALTH_LIKELY);
+    app(NetworkIpRegistry::class)->registerManual(['8.8.8.8'], NetworkIpRegistry::HEALTH_LIKELY);
     $intent = $ops->prepareOperation($actor->id, 81, 'assign', 90);
     $ops->confirm($actor->id, $intent['id'], $intent['token']);
     expect(fip02Mutations())->toBe(1);
