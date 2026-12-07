@@ -55,10 +55,10 @@ final readonly class ManageAdminArianetCloudLinks
     }
 
     /**
-     * Present a one-time candidate selection, with direct-IP suggestions first.
-     * Hostnames are explicitly *not* assumed to resolve to the Cloud IPv4.
+     * One page of explicit link previews. The confirmation still re-reads both
+     * provider identities and checks the original saved mapping.
      *
-     * @return array{cloudName:string,cloudIpv4:string,items:list<array{uuid:string,name:string,address:string,match:string}>,page:int,pages:int}
+     * @return array{cloudName:string,cloudIpv4:string,oldNodeUuid:?string,items:list<array{mode:string,serverId:int,cloudName:string,cloudIpv4:string,nodeUuid:string,nodeName:string,nodeAddress:string,match:string,oldNodeUuid:?string}>,page:int,pages:int}
      */
     public function candidates(int $actorId, int $serverId, int $page): array
     {
@@ -72,25 +72,29 @@ final readonly class ManageAdminArianetCloudLinks
         }
 
         $linked = DB::table(self::TABLE)->pluck('cloud_server_id', 'node_uuid')->all();
-        $nodes = $this->nodes->cloudLinkCandidates($actorId);
+        $old = array_search($serverId, array_map('intval', $linked), true);
+        $oldNodeUuid = is_string($old) ? $old : null;
+        $cloudName = self::label($cloud['name']);
         $items = [];
-        foreach ($nodes as $node) {
-            // A Node linked to another server must never be selectable.
-            $otherServer = $linked[$node['uuid']] ?? null;
-            if ($otherServer !== null) {
-                // Already linked (even to this server); no duplicate choice.
+        foreach ($this->nodes->cloudLinkCandidates($actorId) as $node) {
+            if (isset($linked[$node['uuid']])) {
                 continue;
             }
             $items[] = [
-                'uuid' => $node['uuid'],
-                'name' => self::label($node['name']),
-                'address' => $node['address'],
+                'mode' => 'link',
+                'serverId' => $serverId,
+                'cloudName' => $cloudName,
+                'cloudIpv4' => $ip,
+                'nodeUuid' => $node['uuid'],
+                'nodeName' => self::label($node['name']),
+                'nodeAddress' => $node['address'],
                 'match' => self::match($node['address'], $ip),
+                'oldNodeUuid' => $oldNodeUuid,
             ];
         }
 
         usort($items, static fn (array $a, array $b): int => (self::rank($a['match']) <=> self::rank($b['match']))
-            ?: strcmp($a['name'], $b['name']));
+            ?: strcmp($a['nodeName'], $b['nodeName']));
 
         $pages = max(1, (int) ceil(count($items) / 8));
         if ($page > $pages) {
@@ -98,69 +102,30 @@ final readonly class ManageAdminArianetCloudLinks
         }
 
         return [
-            'cloudName' => self::label($cloud['name']),
+            'cloudName' => $cloudName,
             'cloudIpv4' => $ip,
+            'oldNodeUuid' => $oldNodeUuid,
             'items' => array_slice($items, ($page - 1) * 8, 8),
             'page' => $page,
             'pages' => $pages,
         ];
     }
 
-    /**
-     * Snapshot the current, independently verified Cloud and Node identities.
-     * Used to build a one-use confirmation, NOT to authorize an unconfirmed write.
-     *
-     * @return array{mode:string,serverId:int,cloudName:string,cloudIpv4:string|null,nodeUuid:string|null,nodeName:string|null,nodeAddress:string|null,match:string,oldNodeUuid:string|null}
-     */
-    public function preview(int $actorId, int $serverId, ?string $nodeUuid): array
+    /** @return array{mode:string,serverId:int,cloudName:string,oldNodeUuid:string} */
+    public function previewUnlink(int $actorId, int $serverId): array
     {
         $this->access->handle($actorId);
         self::serverId($serverId);
         $old = $this->linked($actorId, $serverId);
-        if ($nodeUuid === null) {
-            if ($old === null) {
-                throw ValidationException::withMessages(['link' => 'No Cloud Node link exists.']);
-            }
-
-            return [
-                'mode' => 'unlink',
-                'serverId' => $serverId,
-                'cloudName' => 'سرور #'.$serverId,
-                'cloudIpv4' => null,
-                'nodeUuid' => null,
-                'nodeName' => null,
-                'nodeAddress' => null,
-                'match' => 'not_applicable',
-                'oldNodeUuid' => $old['nodeUuid'],
-            ];
-        }
-
-        self::nodeUuid($nodeUuid);
-        $cloud = $this->cloud->detail($actorId, $serverId);
-        $ip = $cloud['ipv4'];
-        if (! is_string($ip)) {
-            throw new RuntimeException('Cloud server lacks a verified IPv4.');
-        }
-        $node = $this->nodes->cloudLinkNode($actorId, $nodeUuid);
-        $linkedElsewhere = DB::table(self::TABLE)->where('node_uuid', $node['uuid'])
-            ->where('cloud_server_id', '!=', $serverId)->exists();
-        if ($linkedElsewhere) {
-            throw ValidationException::withMessages(['link' => 'Node already belongs to another Cloud server.']);
-        }
-        if ($old !== null && $old['nodeUuid'] === $node['uuid']) {
-            throw ValidationException::withMessages(['link' => 'Node is already linked to this Cloud server.']);
+        if ($old === null) {
+            throw ValidationException::withMessages(['link' => 'No Cloud Node link exists.']);
         }
 
         return [
-            'mode' => 'link',
+            'mode' => 'unlink',
             'serverId' => $serverId,
-            'cloudName' => self::label($cloud['name']),
-            'cloudIpv4' => $ip,
-            'nodeUuid' => $node['uuid'],
-            'nodeName' => self::label($node['name']),
-            'nodeAddress' => $node['address'],
-            'match' => self::match($node['address'], $ip),
-            'oldNodeUuid' => $old['nodeUuid'] ?? null,
+            'cloudName' => 'سرور #'.$serverId,
+            'oldNodeUuid' => $old['nodeUuid'],
         ];
     }
 

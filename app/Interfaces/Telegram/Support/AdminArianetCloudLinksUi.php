@@ -52,17 +52,18 @@ final readonly class AdminArianetCloudLinksUi
 
             return;
         }
-
-        $token = bin2hex(random_bytes(8));
-        Cache::put(self::candidateKey($root, $token), [
-            'serverId' => $id, 'parent' => $parent, 'items' => $result['items'],
-        ], now()->addMinutes(10));
-
         $buttons = InlineKeyboardMarkup::make();
+        $token = $result['items'] === [] ? null : $this->remember($root, $id, $parent, $result['items']);
         foreach ($result['items'] as $index => $node) {
+            $label = match ($node['match']) {
+                'match' => '✅ تأیید IP مطابق: ',
+                'domain' => '🌐 تأیید دامنه بررسی‌شده: ',
+                default => '⚠️ تأیید IP متفاوت: ',
+            };
             $buttons->addRow(InlineKeyboardButton::make(
-                self::matchIcon($node['match']).' '.self::safe($node['name'], 36),
-                callback_data: 'ari3:pick:'.$id.':'.$parent.':'.$index.':'.$token,
+                $label.self::safe($node['nodeName'], 36),
+                callback_data: 'ari3:apply:'.$token.':'.$index,
+                style: $node['match'] === 'match' ? ButtonStyle::SUCCESS : ButtonStyle::DANGER,
             ));
         }
 
@@ -78,70 +79,40 @@ final readonly class AdminArianetCloudLinksUi
         if ($nav !== []) {
             $buttons->addRow(...$nav);
         }
-        $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی',
-            callback_data: 'ari3:nodes:'.$id.':'.$parent.':'.$page));
-        $buttons->addRow(InlineKeyboardButton::make('◀️ جزئیات سرور',
-            callback_data: 'ari2:view:'.$id.':'.$parent));
+        if ($token !== null) {
+            $buttons->addRow(InlineKeyboardButton::make('◀️ انصراف',
+                callback_data: 'ari3:cancel:'.$token.':'.$id.':'.$parent));
+        } else {
+            $buttons->addRow(InlineKeyboardButton::make('◀️ جزئیات سرور',
+                callback_data: 'ari2:view:'.$id.':'.$parent));
+        }
 
+        $title = $result['oldNodeUuid'] === null ? '🔗 تأیید اتصال نود' : '🔗 تأیید جایگزینی ارتباط قبلی';
+        $pageText = 'صفحه '.PersianCalendar::digits((string) $page).' از '.PersianCalendar::digits((string) $result['pages']);
+        $warning = 'با زدن دکمه تأیید، فقط ارتباط داخلی ثبت می‌شود. دامنه یا IP متفاوت را پیش از تأیید دستی بررسی کنید. تطبیق IP به معنی تأیید اتصال شبکه نیست.';
         $rows = '';
-        $simple = "<b>🔗 اتصال سرور به نود</b>\n\n"
+        $simple = '<b>'.$title.'</b>'."\n\n"
             .'سرور: '.TelegramUi::escape($result['cloudName'])
             ."\nIP سرور: ".TelegramUi::escape($result['cloudIpv4'])
-            ."\nصفحه ".PersianCalendar::digits((string) $page).' از '.PersianCalendar::digits((string) $result['pages']);
+            ."\n".$pageText;
         foreach ($result['items'] as $node) {
             $status = self::matchText($node['match']);
-            $rows .= self::row($node['name'], $node['address'].' · '.$status);
-            $simple .= "\n".TelegramUi::escape($node['name']).' · '
-                .TelegramUi::escape($node['address']).' · '.$status;
+            $rows .= self::row($node['nodeName'], $node['nodeAddress'].' · '.$status);
+            $simple .= "\n".TelegramUi::escape($node['nodeName']).' · '
+                .TelegramUi::escape($node['nodeAddress']).' · '.$status;
         }
         if ($result['items'] === []) {
             $simple .= "\nنود قابل انتخابی وجود ندارد.";
         }
-        $rich = '<h2>🔗 اتصال سرور به نود</h2>'
+        $rich = '<h2>'.$title.'</h2>'
             .'<p>سرور: '.TelegramUi::escape($result['cloudName'])
             .' · '.TelegramUi::escape($result['cloudIpv4']).'</p>'
-            .'<p>صفحه '.PersianCalendar::digits((string) $page).' از '
-            .PersianCalendar::digits((string) $result['pages']).'</p>'
+            .'<p>'.$pageText.'</p>'
             .($rows === '' ? '<p>نود قابل انتخابی وجود ندارد.</p>'
                 : '<table bordered striped compact>'.$rows.'</table>')
-            .'<footer>✅ تطبیق مستقیم IP در ابتدای فهرست است. دامنه یا IP متفاوت نیازمند بررسی دستی است. '
-            .'فقط ارتباط داخلی ذخیره می‌شود؛ تنظیمات سرور و نود تغییر نمی‌کنند.</footer>';
-        $this->render($bot, $simple, $buttons, $rich);
-    }
-
-    public function pick(Nutgram $bot, string $rawId, string $rawParent, string $rawIndex, string $token): void
-    {
-        $root = $this->root($bot);
-        if ($root === null) {
-            return;
-        }
-        $id = self::int($rawId, PHP_INT_MAX);
-        $parent = self::int($rawParent, 100);
-        $index = self::index($rawIndex);
-        $selection = preg_match('/\A[0-9a-f]{16}\z/D', $token) === 1
-            ? Cache::get(self::candidateKey($root, $token)) : null;
-
-        if ($id === null || $parent === null || $index === null || ! is_array($selection)
-            || ($selection['serverId'] ?? null) !== $id
-            || ($selection['parent'] ?? null) !== $parent
-            || ! is_string($selection['items'][$index]['uuid'] ?? null)) {
-            $this->render($bot, 'این انتخاب منقضی شده است؛ فهرست نودها را دوباره باز کنید.',
-                $id === null || $parent === null ? self::backToList()
-                    : self::retryCandidates($id, $parent, 1));
-
-            return;
-        }
-
-        try {
-            $preview = $this->links->preview($root, $id, $selection['items'][$index]['uuid']);
-        } catch (Throwable) {
-            $this->render($bot, 'اطلاعات سرور یا نود تغییر کرده است؛ دوباره بررسی کنید.',
-                self::retryCandidates($id, $parent, 1));
-
-            return;
-        }
-
-        $this->confirmScreen($bot, $root, $preview, $parent);
+            .'<p>'.TelegramUi::escape($warning).'</p>'
+            .'<footer>تأیید فقط یک‌بار و تا ۱۰ دقیقه معتبر است؛ هیچ تنظیماتی در سرویس‌دهنده تغییر نمی‌کند.</footer>';
+        $this->render($bot, $simple."\n\n".TelegramUi::escape($warning), $buttons, $rich);
     }
 
     public function unlink(Nutgram $bot, string $rawId, string $rawParent): void
@@ -158,23 +129,24 @@ final readonly class AdminArianetCloudLinksUi
             return;
         }
         try {
-            $preview = $this->links->preview($root, $id, null);
+            $preview = $this->links->previewUnlink($root, $id);
         } catch (Throwable) {
             $this->render($bot, 'ارتباط ثبت‌شده‌ای یافت نشد؛ جزئیات را دوباره بررسی کنید.',
                 self::backToDetail($id, $parent));
 
             return;
         }
-        $this->confirmScreen($bot, $root, $preview, $parent);
+        $this->confirmUnlink($bot, $root, $preview, $parent);
     }
 
-    public function apply(Nutgram $bot, string $token): void
+    public function apply(Nutgram $bot, string $token, string $rawIndex): void
     {
         $root = $this->root($bot);
         if ($root === null) {
             return;
         }
-        if (preg_match('/\A[0-9a-f]{24}\z/D', $token) !== 1) {
+        $index = self::index($rawIndex);
+        if ($index === null || preg_match('/\A[0-9a-f]{24}\z/D', $token) !== 1) {
             $this->render($bot, 'تأیید معتبر نیست؛ از ابتدا شروع کنید.', self::backToList());
 
             return;
@@ -184,15 +156,19 @@ final readonly class AdminArianetCloudLinksUi
         // the DB mutation. Replay cannot reissue a link change after failure.
         try {
             $result = Cache::lock('arianet:link:redeem:'.$root, 30)->block(2,
-                function () use ($root, $token): ?array {
-                    $state = Cache::pull(self::pendingKey($root, $token));
-                    if (! is_array($state) || ! is_array($state['preview'] ?? null)
-                        || ! is_int($state['parent'] ?? null)) {
+                function () use ($root, $token, $index): ?array {
+                    $state = Cache::get(self::pendingKey($root, $token));
+                    if (! is_array($state) || ! is_int($state['parent'] ?? null)) {
                         return null;
                     }
-                    $this->links->apply($root, $state['preview']);
+                    $preview = $state['previews'][$index] ?? null;
+                    if (! is_array($preview) || ($preview['serverId'] ?? null) !== ($state['serverId'] ?? null)) {
+                        return null;
+                    }
+                    Cache::forget(self::pendingKey($root, $token));
+                    $this->links->apply($root, $preview);
 
-                    return $state;
+                    return ['preview' => $preview, 'parent' => $state['parent']];
                 });
         } catch (Throwable) {
             $this->render($bot, 'ثبت ارتباط انجام نشد. اطلاعات را دوباره بررسی و تأیید کنید.',
@@ -236,7 +212,7 @@ final readonly class AdminArianetCloudLinksUi
                 function () use ($root, $token, $id, $parent): bool {
                     $pending = Cache::get(self::pendingKey($root, $token));
                     if (! is_array($pending) || ($pending['parent'] ?? null) !== $parent
-                        || ($pending['preview']['serverId'] ?? null) !== $id) {
+                        || ($pending['serverId'] ?? null) !== $id) {
                         return false;
                     }
                     Cache::forget(self::pendingKey($root, $token));
@@ -255,52 +231,36 @@ final readonly class AdminArianetCloudLinksUi
             self::backToDetail($id, $parent));
     }
 
-    /** @param array<string,mixed> $preview */
-    private function confirmScreen(Nutgram $bot, int $root, array $preview, int $parent): void
+    /** @param list<array<string,mixed>> $previews */
+    private function remember(int $root, int $id, int $parent, array $previews): string
     {
-        // 96-bit one-time nonce keeps cancellation callbacks below Telegram's 64-byte limit.
         $token = bin2hex(random_bytes(12));
-        Cache::put(self::pendingKey($root, $token),
-            ['preview' => $preview, 'parent' => $parent], now()->addMinutes(10));
+        Cache::put(self::pendingKey($root, $token), [
+            'serverId' => $id,
+            'parent' => $parent,
+            'previews' => $previews,
+        ], now()->addMinutes(10));
+
+        return $token;
+    }
+
+    /** @param array{mode:string,serverId:int,cloudName:string,oldNodeUuid:string} $preview */
+    private function confirmUnlink(Nutgram $bot, int $root, array $preview, int $parent): void
+    {
         $id = $preview['serverId'];
-        $unlink = $preview['mode'] === 'unlink';
-        $warning = $unlink
-            ? '⚠️ فقط ارتباط داخلی حذف می‌شود. سرور و نود دست‌نخورده می‌مانند.'
-            : match ($preview['match']) {
-                'match' => '✅ IPv4 دو طرف یکسان است.',
-                'domain' => '⚠️ آدرس نود دامنه است؛ IP مقصد به‌صورت خودکار تأیید نشده. قبل از اتصال بررسی کنید.',
-                default => '⚠️ IP نود با IP سرور متفاوت است؛ فقط اگر از هویت نود مطمئن هستید تأیید کنید.',
-            };
-        $fields = [['سرور', $preview['cloudName']]];
-        if ($unlink) {
-            $fields[] = ['ارتباط فعلی', 'نود متصل'];
-        } else {
-            $fields[] = ['نود انتخاب‌شده', $preview['nodeName']];
-            $fields[] = ['IPv4 سرور', $preview['cloudIpv4']];
-            $fields[] = ['آدرس نود', $preview['nodeAddress']];
-            if ($preview['oldNodeUuid'] !== null) {
-                $fields[] = ['نوع تغییر', 'جایگزینی ارتباط قبلی'];
-            }
-        }
-        $rows = '';
-        $simple = '<b>'.($unlink ? '⛓️ قطع ارتباط' : '🔗 تأیید اتصال نود').'</b>';
-        foreach ($fields as [$name, $value]) {
-            $rows .= self::row($name, $value);
-            $simple .= "\n".TelegramUi::escape($name).': '.TelegramUi::escape($value);
-        }
+        $token = $this->remember($root, $id, $parent, [$preview]);
+        $warning = '⚠️ فقط ارتباط داخلی حذف می‌شود. سرور و نود دست‌نخورده می‌مانند.';
         $buttons = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make(
-                $unlink ? '⛓️ تأیید قطع ارتباط' : '✅ تأیید اتصال',
-                callback_data: 'ari3:apply:'.$token,
-                style: $unlink || $preview['match'] !== 'match' ? ButtonStyle::DANGER : ButtonStyle::SUCCESS,
-            ))
+            ->addRow(InlineKeyboardButton::make('⛓️ تأیید قطع ارتباط',
+                callback_data: 'ari3:apply:'.$token.':0', style: ButtonStyle::DANGER))
             ->addRow(InlineKeyboardButton::make('◀️ انصراف',
                 callback_data: 'ari3:cancel:'.$token.':'.$id.':'.$parent));
-        $rich = '<h2>'.($unlink ? '⛓️ قطع ارتباط' : '🔗 تأیید اتصال نود').'</h2>'
-            .'<table bordered striped compact>'.$rows.'</table>'
-            .'<p>'.TelegramUi::escape($warning).'</p>'
-            .'<footer>این تأیید فقط یک‌بار و تا ۱۰ دقیقه معتبر است. هیچ تنظیماتی در سرویس‌دهنده تغییر نمی‌کند.</footer>';
-        $this->render($bot, $simple."\n\n".TelegramUi::escape($warning), $buttons, $rich);
+        $rich = '<h2>⛓️ قطع ارتباط</h2><table bordered striped compact>'
+            .self::row('سرور', $preview['cloudName'])
+            .'</table><p>'.TelegramUi::escape($warning).'</p>'
+            .'<footer>این تأیید فقط یک‌بار و تا ۱۰ دقیقه معتبر است.</footer>';
+        $this->render($bot, '<b>⛓️ قطع ارتباط</b>'."\n".TelegramUi::escape($preview['cloudName'])
+            ."\n\n".TelegramUi::escape($warning), $buttons, $rich);
     }
 
     private function root(Nutgram $bot): ?int
@@ -385,11 +345,6 @@ final readonly class AdminArianetCloudLinksUi
         return preg_match('/\A[0-7]\z/D', $input) === 1 ? (int) $input : null;
     }
 
-    private static function candidateKey(int $root, string $token): string
-    {
-        return 'arianet:link:candidates:'.$root.':'.$token;
-    }
-
     private static function pendingKey(int $root, string $token): string
     {
         return 'arianet:link:pending:'.$root.':'.$token;
@@ -398,15 +353,6 @@ final readonly class AdminArianetCloudLinksUi
     private static function safe(string $text, int $limit): string
     {
         return mb_substr(trim((string) preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $text)), 0, $limit);
-    }
-
-    private static function matchIcon(string $match): string
-    {
-        return match ($match) {
-            'match' => '✅',
-            'domain' => '🌐',
-            default => '⚠️',
-        };
     }
 
     private static function matchText(string $match): string

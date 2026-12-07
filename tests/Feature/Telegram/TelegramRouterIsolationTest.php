@@ -416,8 +416,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:ari8:r:{id}:{uuid}';
     // ARI-02B: local Cloud-to-Node mapping confirmation is root-only.
     foreach ([
-        'nodes:{id}:{parent}:{page}', 'pick:{id}:{parent}:{index}:{token}',
-        'unlink:{id}:{parent}', 'apply:{token}', 'cancel:{token}:{id}:{parent}',
+        'nodes:{id}:{parent}:{page}',
+        'unlink:{id}:{parent}', 'apply:{token}:{index}', 'cancel:{token}:{id}:{parent}',
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari3:'.$name;
     }
@@ -479,8 +479,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(431)
-        ->and(count(array_unique($legacy)))->toBe(431);
+        ->and(count($legacy))->toBe(430)
+        ->and(count(array_unique($legacy)))->toBe(430);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {
