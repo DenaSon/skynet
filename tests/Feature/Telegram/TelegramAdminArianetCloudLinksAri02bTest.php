@@ -30,7 +30,6 @@ const ARI3_NODE_WRONG = '550e8400-e29b-41d4-a716-446655440083';
 beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['991901', '991902']);
     config()->set('services.arianet_cloud.read_token', 'ari3-read-secret');
-    config()->set('services.arianet_cloud.write_token', null);
     config()->set('services.remnawave.url', 'https://rw.ari3.test');
     config()->set('services.remnawave.token', 'ari3-rw-read-secret');
     config()->set('services.remnawave.writes_enabled', false);
@@ -176,6 +175,19 @@ function ari3OnlyGets(): void
     }
 }
 
+/** Select an actual displayed preview rather than constructing a second intent. */
+function ari3Preview(int $actor, int $server, string $uuid): array
+{
+    $items = app(ManageAdminArianetCloudLinks::class)->candidates($actor, $server, 1)['items'];
+    foreach ($items as $item) {
+        if ($item['nodeUuid'] === $uuid) {
+            return $item;
+        }
+    }
+
+    throw new RuntimeException('Expected Node preview was not offered.');
+}
+
 it('proposes exact IPv4 match first and flags domain and different IPv4 as unverified', function (): void {
     $root = ari3Root();
     $state = ari3State();
@@ -183,7 +195,7 @@ it('proposes exact IPv4 match first and flags domain and different IPv4 as unver
 
     $result = app(ManageAdminArianetCloudLinks::class)->candidates($root->id, ARI3_SERVER, 1);
 
-    expect(array_column($result['items'], 'uuid'))->toBe([
+    expect(array_column($result['items'], 'nodeUuid'))->toBe([
         ARI3_NODE_MATCH, ARI3_NODE_DOMAIN, ARI3_NODE_WRONG,
     ]);
     expect(array_column($result['items'], 'match'))->toBe(['match', 'domain', 'mismatch']);
@@ -197,7 +209,7 @@ it('stores a one-to-one mapping with stable IDs and supports explicit reassignme
     ari3Fake($state);
     $action = app(ManageAdminArianetCloudLinks::class);
 
-    $first = $action->preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
+    $first = ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
     expect($first['match'])->toBe('match');
     $action->apply($root->id, $first);
 
@@ -205,13 +217,13 @@ it('stores a one-to-one mapping with stable IDs and supports explicit reassignme
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(1);
     expect(DB::table('arianet_cloud_node_links')->value('created_by'))->toBe($root->id);
 
-    $replacement = $action->preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN);
+    $replacement = ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN);
     expect($replacement['match'])->toBe('domain');
     $action->apply($root->id, $replacement);
     expect($action->linked($root->id, ARI3_SERVER))->toBe(['nodeUuid' => ARI3_NODE_DOMAIN]);
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(1);
 
-    $unlink = $action->preview($root->id, ARI3_SERVER, null);
+    $unlink = $action->previewUnlink($root->id, ARI3_SERVER);
     $action->apply($root->id, $unlink);
     expect($action->linked($root->id, ARI3_SERVER))->toBeNull();
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
@@ -223,9 +235,10 @@ it('refuses linking a Node already reserved for a different Cloud server', funct
     $state = ari3State();
     ari3Fake($state);
     $action = app(ManageAdminArianetCloudLinks::class);
-    $action->apply($root->id, $action->preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH));
+    $stale = ari3Preview($root->id, ARI3_OTHER_SERVER, ARI3_NODE_MATCH);
+    $action->apply($root->id, ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH));
 
-    expect(fn () => $action->preview($root->id, ARI3_OTHER_SERVER, ARI3_NODE_MATCH))
+    expect(fn () => $action->apply($root->id, $stale))
         ->toThrow(ValidationException::class);
     expect($action->candidates($root->id, ARI3_OTHER_SERVER, 1)['items'])
         ->toHaveCount(2);
@@ -239,13 +252,13 @@ it('refuses stale preview when Cloud IP or Node management address changes', fun
     ari3Fake($state);
     $action = app(ManageAdminArianetCloudLinks::class);
 
-    $ipPreview = $action->preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
+    $ipPreview = ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
     $state['cloudIp'] = '62.144.51.205';
     expect(fn () => $action->apply($root->id, $ipPreview))
         ->toThrow(ValidationException::class);
     $state['cloudIp'] = '62.144.51.204';
 
-    $nodePreview = $action->preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
+    $nodePreview = ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH);
     $state['nodeIp'] = '62.144.51.206';
     expect(fn () => $action->apply($root->id, $nodePreview))
         ->toThrow(ValidationException::class);
@@ -259,9 +272,9 @@ it('blocks a stale replacement and unlink without changing the newer saved mappi
     ari3Fake($state);
     $action = app(ManageAdminArianetCloudLinks::class);
 
-    $action->apply($root->id, $action->preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH));
-    $staleUnlink = $action->preview($root->id, ARI3_SERVER, null);
-    $action->apply($root->id, $action->preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN));
+    $action->apply($root->id, ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_MATCH));
+    $staleUnlink = $action->previewUnlink($root->id, ARI3_SERVER);
+    $action->apply($root->id, ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN));
     expect(fn () => $action->apply($root->id, $staleUnlink))
         ->toThrow(ValidationException::class);
     expect($action->linked($root->id, ARI3_SERVER))->toBe(['nodeUuid' => ARI3_NODE_DOMAIN]);
@@ -275,50 +288,49 @@ it('denies all mapping access to an untrusted actor before calling providers', f
 
     expect(fn () => $action->linked($user->id, ARI3_SERVER))->toThrow(AuthorizationException::class);
     expect(fn () => $action->candidates($user->id, ARI3_SERVER, 1))->toThrow(AuthorizationException::class);
-    expect(fn () => $action->preview($user->id, ARI3_SERVER, ARI3_NODE_MATCH))
+    expect(fn () => $action->previewUnlink($user->id, ARI3_SERVER))
         ->toThrow(AuthorizationException::class);
     expect(fn () => $action->apply($user->id, ['mode' => 'unlink', 'serverId' => ARI3_SERVER]))
         ->toThrow(AuthorizationException::class);
     Http::assertNothingSent();
 });
 
-it('shows a safe Rich link candidate list and explicit one-use confirmation in Admin Bot', function (): void {
+it('shows a single Rich preview page and consumes the entire one-use confirmation after a selection', function (): void {
     ari3Root();
     $state = ari3State();
     ari3Fake($state);
     $bot = ari3Bot();
-    $chosen = null;
+    $confirm = null;
 
     $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
-        ->assertRaw(static function (NutgramRequest $request) use (&$chosen): bool {
-            $chosen = ari3Callback($request, 'ari3:pick:'.ARI3_SERVER.':1:0:');
-
-            return $chosen !== null
-                && str_contains(ari3Rich($request), 'اتصال سرور به نود')
-                && str_contains(ari3Rich($request), '&lt;b&gt;Match node&lt;/b&gt;')
-                && ! str_contains(ari3Rich($request), '<script>')
-                && ari3Callback($request, 'ari2:view:'.ARI3_SERVER.':1') !== null;
-        }, index: 1);
-
-    $confirm = null;
-    $bot->hearCallbackQueryData($chosen)->reply()
         ->assertRaw(static function (NutgramRequest $request) use (&$confirm): bool {
             $confirm = ari3Callback($request, 'ari3:apply:');
 
-            return $confirm !== null && str_contains(ari3Rich($request), 'IPv4 دو طرف یکسان است')
+            return $confirm !== null && str_ends_with($confirm, ':0')
+                && str_contains(ari3Rich($request), 'تأیید اتصال نود')
+                && str_contains(ari3Rich($request), '&lt;b&gt;Match node&lt;/b&gt;')
+                && str_contains(ari3Rich($request), '62.144.51.204')
+                && ! str_contains(ari3Rich($request), '<script>')
+                && ari3Callback($request, 'ari3:pick:') === null
                 && ari3Callback($request, 'ari3:cancel:') !== null;
         }, index: 1);
 
+    expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
+    Http::assertSentCount(2);
     $bot->hearCallbackQueryData($confirm)->reply()
         ->assertRaw(static fn (NutgramRequest $request): bool => str_contains((string) (ari3Payload($request)['text'] ?? ''), 'ارتباط سرور ابری و نود'),
             index: 1);
-
     expect(DB::table('arianet_cloud_node_links')->where('cloud_server_id', ARI3_SERVER)
         ->value('node_uuid'))->toBe(ARI3_NODE_MATCH);
+    Http::assertSentCount(4);
+
     $bot->hearCallbackQueryData($confirm)->reply()
         ->assertRaw(static fn (NutgramRequest $request): bool => str_contains((string) (ari3Payload($request)['text'] ?? ''), 'قبلاً استفاده شده'),
             index: 1);
-    expect(DB::table('arianet_cloud_node_links')->count())->toBe(1);
+    $bot->hearCallbackQueryData(substr($confirm, 0, -1).'1')->reply();
+    expect(DB::table('arianet_cloud_node_links')->count())->toBe(1)
+        ->and(DB::table('arianet_cloud_node_links')->value('node_uuid'))->toBe(ARI3_NODE_MATCH);
+    Http::assertSentCount(4);
     ari3OnlyGets();
 });
 
@@ -327,7 +339,7 @@ it('shows linked node details, allows confirmable unlink and does not mutate pro
     $state = ari3State();
     ari3Fake($state);
     $action = app(ManageAdminArianetCloudLinks::class);
-    $action->apply($root->id, $action->preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN));
+    $action->apply($root->id, ari3Preview($root->id, ARI3_SERVER, ARI3_NODE_DOMAIN));
     $bot = ari3Bot();
     $bot->hearCallbackQueryData('ari2:view:'.ARI3_SERVER.':1')->reply()
         ->assertRaw(static fn (NutgramRequest $request): bool => str_contains(ari3Rich($request), 'Domain node')
@@ -347,94 +359,104 @@ it('shows linked node details, allows confirmable unlink and does not mutate pro
     ari3OnlyGets();
 });
 
-it('invalid, expired and cancelled callbacks fail closed without local writes', function (): void {
+it('invalid, expired and cancelled confirmations fail closed without local writes', function (): void {
     ari3Root();
     $state = ari3State();
     ari3Fake($state);
     $bot = ari3Bot();
 
-    $bot->hearCallbackQueryData('ari3:pick:'.ARI3_SERVER.':1:0:deadbeefdeadbeef')->reply();
-    $bot->hearCallbackQueryData('ari3:apply:'.str_repeat('a', 32))->reply();
+    $bot->hearCallbackQueryData('ari3:apply:'.str_repeat('a', 24).':0')->reply();
+    $bot->hearCallbackQueryData('ari3:apply:'.str_repeat('a', 32).':0')->reply();
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
 
-    $chosen = null;
-    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
-        ->assertRaw(static function (NutgramRequest $r) use (&$chosen): bool {
-            $chosen = ari3Callback($r, 'ari3:pick:'.ARI3_SERVER.':1:0:');
-
-            return $chosen !== null;
-        }, index: 1);
+    $confirm = null;
     $cancel = null;
-    $bot->hearCallbackQueryData($chosen)->reply()
-        ->assertRaw(static function (NutgramRequest $r) use (&$cancel): bool {
+    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
+        ->assertRaw(static function (NutgramRequest $r) use (&$confirm, &$cancel): bool {
+            $confirm = ari3Callback($r, 'ari3:apply:');
             $cancel = ari3Callback($r, 'ari3:cancel:');
 
-            return $cancel !== null;
+            return $confirm !== null && $cancel !== null;
         }, index: 1);
-    $token = explode(':', $cancel)[2];
+    $bot->hearCallbackQueryData(substr($confirm, 0, -1).'7')->reply();
     $bot->hearCallbackQueryData($cancel)->reply();
-    $bot->hearCallbackQueryData('ari3:apply:'.$token)->reply();
+    $bot->hearCallbackQueryData($confirm)->reply();
+    expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
+
+    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
+        ->assertRaw(static function (NutgramRequest $r) use (&$confirm): bool {
+            $confirm = ari3Callback($r, 'ari3:apply:');
+
+            return $confirm !== null;
+        }, index: 1);
+    $this->travel(11)->minutes();
+    $bot->hearCallbackQueryData($confirm)->reply();
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
     ari3OnlyGets();
 });
 
-it('revocation, forged callbacks and group chats cannot authorize local linking', function (): void {
+it('revocation and group chats cannot authorize local linking', function (): void {
     $root = ari3Root();
     $state = ari3State();
     ari3Fake($state);
     $bot = ari3Bot();
-    $chosen = null;
-    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
-        ->assertRaw(static function (NutgramRequest $r) use (&$chosen): bool {
-            $chosen = ari3Callback($r, 'ari3:pick:'.ARI3_SERVER.':1:0:');
-
-            return $chosen !== null;
-        }, index: 1);
-
     $confirmed = null;
-    $bot->hearCallbackQueryData($chosen)->reply()
+    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
         ->assertRaw(static function (NutgramRequest $r) use (&$confirmed): bool {
             $confirmed = ari3Callback($r, 'ari3:apply:');
 
             return $confirmed !== null;
         }, index: 1);
 
+    ari3Bot(private: false)->hearCallbackQueryData($confirmed)->reply();
     $root->syncRoles([]);
     $bot->hearCallbackQueryData($confirmed)->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
-    ari3Bot(private: false)->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply();
-
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
     ari3OnlyGets();
 });
 
-it('warns clearly before domain or mismatched-IP confirmation without auto-linking', function (): void {
+it('labels domain and different-IP approvals explicitly and requires a manual confirmation', function (): void {
     ari3Root();
     $state = ari3State();
     ari3Fake($state);
     $bot = ari3Bot();
+    $domain = null;
+    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
+        ->assertRaw(static function (NutgramRequest $r) use (&$domain): bool {
+            $rows = ari3Payload($r)['reply_markup']['inline_keyboard'];
+            $domain = $rows[1][0]['callback_data'] ?? null;
 
-    foreach ([
-        1 => 'آدرس نود دامنه است',
-        2 => 'IP نود با IP سرور متفاوت است',
-    ] as $index => $warning) {
-        $chosen = null;
-        $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
-            ->assertRaw(static function (NutgramRequest $r) use (&$chosen, $index): bool {
-                $chosen = ari3Callback($r, 'ari3:pick:'.ARI3_SERVER.':1:'.$index.':');
+            return is_string($domain) && str_ends_with($domain, ':1')
+                && str_contains($rows[1][0]['text'], 'تأیید دامنه بررسی‌شده')
+                && str_contains($rows[2][0]['text'], 'تأیید IP متفاوت')
+                && ($rows[1][0]['style'] ?? null) === 'danger'
+                && ($rows[2][0]['style'] ?? null) === 'danger'
+                && str_contains(ari3Rich($r), 'دامنه یا IP متفاوت را پیش از تأیید دستی بررسی کنید');
+        }, index: 1);
+    expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
 
-                return $chosen !== null;
-            }, index: 1);
+    $bot->hearCallbackQueryData($domain)->reply();
+    expect(DB::table('arianet_cloud_node_links')->value('node_uuid'))->toBe(ARI3_NODE_DOMAIN);
+    ari3OnlyGets();
+});
 
-        $bot->hearCallbackQueryData($chosen)->reply()
-            ->assertRaw(static function (NutgramRequest $r) use ($warning): bool {
-                $markup = json_encode(ari3Payload($r)['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+it('rejects a stale single-page confirmation when its selected endpoint changes', function (): void {
+    ari3Root();
+    $state = ari3State();
+    ari3Fake($state);
+    $bot = ari3Bot();
+    $confirm = null;
+    $bot->hearCallbackQueryData('ari3:nodes:'.ARI3_SERVER.':1:1')->reply()
+        ->assertRaw(static function (NutgramRequest $r) use (&$confirm): bool {
+            $confirm = ari3Callback($r, 'ari3:apply:');
 
-                return str_contains(ari3Rich($r), $warning)
-                    && str_contains($markup, '"style":"danger"');
-            }, index: 1);
-    }
-
+            return $confirm !== null;
+        }, index: 1);
+    $state['nodeIp'] = '62.144.51.206';
+    $bot->hearCallbackQueryData($confirm)->reply();
+    $state['nodeIp'] = '62.144.51.204';
+    $bot->hearCallbackQueryData($confirm)->reply();
     expect(DB::table('arianet_cloud_node_links')->count())->toBe(0);
     ari3OnlyGets();
 });

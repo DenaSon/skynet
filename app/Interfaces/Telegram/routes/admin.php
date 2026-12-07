@@ -682,14 +682,11 @@ $bot->onCommand('servers', function (Nutgram $bot): void {
 $bot->onCallbackQueryData('ari3:nodes:{id}:{parent}:{page}', function (Nutgram $bot, string $id, string $parent, string $page): void {
     app(AdminArianetCloudLinksUi::class)->candidates($bot, $id, $parent, $page);
 });
-$bot->onCallbackQueryData('ari3:pick:{id}:{parent}:{index}:{token}', function (Nutgram $bot, string $id, string $parent, string $index, string $token): void {
-    app(AdminArianetCloudLinksUi::class)->pick($bot, $id, $parent, $index, $token);
-});
 $bot->onCallbackQueryData('ari3:unlink:{id}:{parent}', function (Nutgram $bot, string $id, string $parent): void {
     app(AdminArianetCloudLinksUi::class)->unlink($bot, $id, $parent);
 });
-$bot->onCallbackQueryData('ari3:apply:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminArianetCloudLinksUi::class)->apply($bot, $token);
+$bot->onCallbackQueryData('ari3:apply:{token}:{index}', function (Nutgram $bot, string $token, string $index): void {
+    app(AdminArianetCloudLinksUi::class)->apply($bot, $token, $index);
 });
 $bot->onCallbackQueryData('ari3:cancel:{token}:{id}:{parent}', function (Nutgram $bot, string $token, string $id, string $parent): void {
     app(AdminArianetCloudLinksUi::class)->cancel($bot, $token, $id, $parent);
