@@ -49,7 +49,7 @@ final readonly class ManageAdminArianetOperations
     public function choices(int $actor, int $serverId, string $operation): array
     {
         $this->access->handle($actor);
-        if (! $this->maintenanceEnabled() || ! in_array($operation, ['rebuild', 'change_plan'], true)) {
+        if (! $this->maintenanceEnabled() || $operation !== 'rebuild') {
             throw new RuntimeException('Cloud maintenance is disabled.');
         }
         $server = $this->read->server($serverId)['data'];
@@ -57,42 +57,12 @@ final readonly class ManageAdminArianetOperations
             || ! is_int($server['plan_id'] ?? null)) {
             throw new RuntimeException('Cloud server identity cannot be verified.');
         }
-        if ($operation === 'rebuild') {
-            if (! is_int($server['disk_gb'] ?? null)) {
-                throw new RuntimeException('Existing disk size cannot be verified.');
-            }
-            $images = $this->catalog->imagesForDisk($actor, $server['datacenter'], $server['disk_gb']);
+        if (! is_int($server['disk_gb'] ?? null)) {
+            throw new RuntimeException('Existing disk size cannot be verified.');
+        }
+        $images = $this->catalog->imagesForDisk($actor, $server['datacenter'], $server['disk_gb']);
 
-            return array_map(static fn (array $image): array => ['value' => $image['image'], 'label' => $image['name']], $images);
-        }
-        if (! in_array($server['status'] ?? null, ['off', 'stopped', 'powered_off', 'poweredoff'], true)) {
-            throw new RuntimeException('Stop the server before changing its plan.');
-        }
-        $current = $this->catalog->plan($actor, $server['datacenter'], $server['plan_id'], orderable: false);
-        $rows = $this->read->plans($server['datacenter'])['data'];
-        if (! array_is_list($rows) || count($rows) > 200) {
-            throw new RuntimeException('Cloud plan catalog is unverified.');
-        }
-        $choices = [];
-        foreach ($rows as $row) {
-            if (! is_array($row) || ! is_int($row['id'] ?? null) || $row['id'] < 1 || $row['id'] === $current['id']
-                || ($row['datacenter'] ?? null) !== $server['datacenter']
-                || ($row['is_active'] ?? null) !== true || ($row['availability']['available'] ?? null) !== true
-                || ($row['currency'] ?? null) !== 'IRR'
-                || ! is_int($row['vcpu'] ?? null) || ! is_int($row['ram_mb'] ?? null) || ! is_int($row['disk_gb'] ?? null)
-                || $row['vcpu'] < $current['cores'] || $row['ram_mb'] < $current['memoryMb'] || $row['disk_gb'] < $current['diskGb']
-                || ! is_int($server['disk_gb'] ?? null) || $row['disk_gb'] < $server['disk_gb']
-                || ! is_int($row['hourly_price'] ?? null) || $row['hourly_price'] < $current['hourlyRials']
-                || ! is_int($row['monthly_price'] ?? null) || $row['monthly_price'] < $current['monthlyRials']) {
-                continue;
-            }
-            $choices[] = [
-                'value' => (string) $row['id'],
-                'label' => $row['vcpu'].' vCPU · '.$row['ram_mb'].' MB RAM · '.$row['disk_gb'].' GB Disk',
-            ];
-        }
-
-        return $choices;
+        return array_map(static fn (array $image): array => ['value' => $image['image'], 'label' => $image['name']], $images);
     }
 
     /** @return list<string> */
@@ -138,6 +108,7 @@ final readonly class ManageAdminArianetOperations
     }
 
     /** Original purchase stays immutable; only a completed upgrade can supersede its plan. */
+    /** Historical completed upgrades remain valid purchase identity evidence. */
     public static function verifiedPlan(int $serverId, int $original): int
     {
         if (! Schema::hasTable(self::TABLE)) {
@@ -278,7 +249,7 @@ final readonly class ManageAdminArianetOperations
         });
 
         try {
-            $receipt = in_array($row->operation, ['rebuild', 'change_plan', 'delete'], true)
+            $receipt = in_array($row->operation, ['rebuild', 'delete'], true)
                 ? $this->write->maintenanceAction($serverId, $row->operation, $row->target ?? '')
                 : $this->write->powerAction($serverId, $row->operation);
             DB::table(self::TABLE)->where('id', $row->id)->update([
@@ -378,6 +349,7 @@ final readonly class ManageAdminArianetOperations
                     return;
                 }
                 $server = $this->read->server($serverId)['data'];
+                // Read-only settlement of an already accepted historical upgrade.
                 if ($row->operation === 'change_plan') {
                     if (($server['id'] ?? null) === $serverId && ($server['plan_id'] ?? null) === (int) $row->target) {
                         $this->finish((int) $row->id, 'completed');
@@ -543,7 +515,7 @@ final readonly class ManageAdminArianetOperations
             throw new RuntimeException('Cloud purchase is pending.');
         }
         $server = $this->read->server($serverId)['data'];
-        $maintenance = in_array($operation, ['rebuild', 'change_plan', 'delete'], true);
+        $maintenance = in_array($operation, ['rebuild', 'delete'], true);
         if (($server['id'] ?? null) !== $serverId || ! is_string($server['name'] ?? null)
             || ! is_string($server['status'] ?? null)
             || (! $maintenance && (! in_array($operation, self::available($server['status']), true) || $target !== ''))
@@ -569,21 +541,7 @@ final readonly class ManageAdminArianetOperations
                 }
                 $this->assertUnused($actor, $server);
             }
-            if ($operation === 'change_plan') {
-                if (! in_array($server['status'], ['off', 'stopped', 'powered_off', 'poweredoff'], true)
-                    || ! in_array($target, array_column($this->choices($actor, $serverId, $operation), 'value'), true)
-                    || ! is_string($server['datacenter'] ?? null) || ! is_int($server['plan_id'] ?? null)) {
-                    throw new RuntimeException('Cloud upgrade cannot be verified.');
-                }
-                $old = $this->catalog->plan($actor, $server['datacenter'], $server['plan_id'], orderable: false);
-                $new = $this->catalog->plan($actor, $server['datacenter'], (int) $target);
-                if ($new['cores'] < $old['cores'] || $new['memoryMb'] < $old['memoryMb']
-                    || $new['diskGb'] < $server['disk_gb'] || $new['diskGb'] < $old['diskGb']
-                    || $new['hourlyRials'] < $old['hourlyRials'] || $new['monthlyRials'] < $old['monthlyRials']) {
-                    throw new RuntimeException('Cloud plan is no longer an eligible upgrade.');
-                }
-                $extra = ['oldPlan' => $old, 'newPlan' => $new];
-            } elseif ($operation === 'rebuild') {
+            if ($operation === 'rebuild') {
                 if (! in_array($target, array_column($this->choices($actor, $serverId, $operation), 'value'), true)) {
                     throw new RuntimeException('Cloud system image cannot be verified.');
                 }

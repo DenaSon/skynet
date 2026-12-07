@@ -97,6 +97,8 @@ final readonly class AdminArianetPurchaseUi
                 .$ram.' · '.($plan['diskGb'] === null ? 'N/A' : number_format($plan['diskGb'])).' GB Disk'."\u{2069}";
             $price = $plan['hourlyRials'] === null ? 'قیمت نامشخص'
                 : 'ساعتی '.TelegramUi::tomanPersian($plan['hourlyRials']).' تومان';
+            $price .= ' · ماهانه '.($plan['monthlyRials'] === null ? 'نامشخص'
+                : TelegramUi::tomanPersian($plan['monthlyRials']).' تومان');
             $buttons->addRow(InlineKeyboardButton::make(
                 '📦 انتخاب '.$name, callback_data: 'ari8:images:'.$datacenter.':'.$plan['id'],
             ));
@@ -118,7 +120,7 @@ final readonly class AdminArianetPurchaseUi
         }
         $buttons->addRow(InlineKeyboardButton::make('◀️ دیتاسنترها', callback_data: 'ari8:begin'));
         $rich = '<h2>📦 انتخاب پلن</h2><p>دیتاسنتر: '.TelegramUi::escape($datacenter).'</p>'
-            .'<table bordered striped compact>'.$rows.'</table>';
+            .($rows === '' ? '<p>پلنی برای نمایش وجود ندارد.</p>' : '<table bordered striped compact>'.$rows.'</table>');
         $this->render($bot, $simple, $buttons, $rich);
     }
 

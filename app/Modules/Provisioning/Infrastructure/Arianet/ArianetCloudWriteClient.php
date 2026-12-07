@@ -79,7 +79,7 @@ final class ArianetCloudWriteClient
     /** @return array{action_id:int} */
     public function maintenanceAction(int $serverId, string $operation, string $target = ''): array
     {
-        if ($serverId < 1 || ! in_array($operation, ['rebuild', 'change_plan', 'delete'], true)
+        if ($serverId < 1 || ! in_array($operation, ['rebuild', 'delete'], true)
             || config('services.arianet_cloud.operations_enabled') !== true
             || config('services.arianet_cloud.maintenance_enabled') !== true) {
             throw new RuntimeException('Cloud maintenance is disabled or invalid.');
@@ -89,12 +89,6 @@ final class ArianetCloudWriteClient
                 throw new InvalidArgumentException('Invalid system image.');
             }
             $json = $this->post('/servers/'.$serverId.'/actions/rebuild', ['image' => $target], 202);
-        } elseif ($operation === 'change_plan') {
-            $plan = filter_var($target, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            if ($plan === false || (string) $plan !== $target) {
-                throw new InvalidArgumentException('Invalid Cloud plan.');
-            }
-            $json = $this->post('/servers/'.$serverId.'/actions/change_plan', ['plan_id' => $plan], 202);
         } else {
             if ($target !== '') {
                 throw new InvalidArgumentException('Invalid delete target.');
@@ -184,7 +178,7 @@ final class ArianetCloudWriteClient
                     ? 'Cloud server creation is disabled in production.'
                     : 'Arianet Cloud purchase is disabled.');
             }
-        } elseif (preg_match('~^/servers/[1-9][0-9]*/actions/(rebuild|change_plan)$~D', $path) === 1
+        } elseif (preg_match('~^/servers/[1-9][0-9]*/actions/rebuild$~D', $path) === 1
             || ($method === 'DELETE' && preg_match('~^/servers/[1-9][0-9]*\?keep_backups=false&delete_snapshots=false$~D', $path) === 1)) {
             if (config('services.arianet_cloud.operations_enabled') !== true
                 || config('services.arianet_cloud.maintenance_enabled') !== true) {

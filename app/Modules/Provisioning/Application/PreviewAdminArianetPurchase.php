@@ -47,11 +47,11 @@ final readonly class PreviewAdminArianetPurchase
     }
 
     /** @return array<string,mixed> */
-    public function plan(int $actorId, string $datacenter, int $planId, bool $orderable = true): array
+    public function plan(int $actorId, string $datacenter, int $planId): array
     {
         $this->access->handle($actorId);
         if ($planId < 1 || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $datacenter) !== 1
-            || ($orderable && ! in_array($datacenter, array_column($this->datacenters($actorId), 'code'), true))) {
+            || ! in_array($datacenter, array_column($this->datacenters($actorId), 'code'), true)) {
             throw new InvalidArgumentException('Datacenter or plan is not orderable.');
         }
         $rows = $this->cloud->plans($datacenter)['data'] ?? null;
@@ -64,8 +64,8 @@ final readonly class PreviewAdminArianetPurchase
             throw new RuntimeException('Selected plan is not available.');
         }
         $row = $matches[0];
-        if (($orderable && (($row['is_active'] ?? null) !== true
-                || ($row['availability']['available'] ?? null) !== true))
+        if (($row['is_active'] ?? null) !== true
+            || ($row['availability']['available'] ?? null) !== true
             || ($row['currency'] ?? null) !== 'IRR'
             || ! self::positive($row['vcpu'] ?? null)
             || ! self::positive($row['ram_mb'] ?? null)
