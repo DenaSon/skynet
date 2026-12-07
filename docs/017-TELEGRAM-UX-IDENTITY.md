@@ -58,13 +58,9 @@ Use the native CopyTextButton to copy the complete current Host remark without a
 
 One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. Preserve status/recovery actions for legacy checkpoints. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
 
-## ARI-03 — simplified IPv4 change (2026-11-30)
+## CLEAN-01 — Cloud server detail (2026-12-07)
 
-The IPv4 preview acknowledges the private Admin callback before provider reads, reuses the same request's Cloud/Node discovery for the display-only dependency inspection, and shows retry/back navigation on unavailable data. Write preparation and execution keep their existing independent fresh reads. A definite unavailable Telegram edit target may fall back to a new native message; no provider write or persistent cache is introduced.
-
-All coordination callback parameters are constrained to numeric fields at routing time so a versioned action cannot also match an older, shorter callback pattern. Legacy buttons remain read-only; existing operation ID/version checks and the one-shot Cloud request are unchanged.
-
-New linked operations: one confirmation of the Cloud fee and selected Node/domains; then show progress for Cloud IPv4 → management Node IP → Cloudflare A records. Reuse existing status and resume callbacks for the same operation; never show a second write confirmation or mandatory client-test acceptance in the normal path. For a verified or manually reviewed Cloud change without a usable plan, offer a recovery preview of the old/new IP, exact Node and DNS targets, then a green one-use confirmation that resumes only Node/DNS coordination without a new Cloud request or fee. Old versioned callbacks remain read-only. Keep explicit read-only reconciliation for uncertain provider writes. No internal phase names or GET terminology in new operator copy.
+Remove primary IPv4 change preview, confirmation, progress, dependency audit and recovery navigation. Keep server IP copy, provider action history (including historical changes), costs, Cloud operations, explicit Node link and floating-address management. No old ARI-03 callback may authorize an action.
 
 ## ARI-06 — Cloud operations UX (2026-11-24)
 
