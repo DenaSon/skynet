@@ -124,9 +124,8 @@ final readonly class ManageAdminArianetOperations
     }
 
     /** Check the Cloud journal pointer when entering a Node workflow. */
-    public static function assertNoHostOperation(string $ip, ?int $rotationId = null, ?int $verifiedServerId = null): void
+    public static function assertNoHostOperation(string $ip, ?int $verifiedServerId = null): void
     {
-        SmartFloatingIpRotationGuard::assertFree(address: $ip, except: $rotationId);
         if (Schema::hasTable(self::TABLE)) {
             // Reuse the database cache, not the short-lived workflow cache.
             // The exact journal row, rather than the pointer's age, determines protection.
@@ -228,9 +227,8 @@ final readonly class ManageAdminArianetOperations
     }
 
     /** Prevent IPv4 changes even when operations are switched off after a write. */
-    public static function assertNoActive(int $serverId, ?int $rotationId = null): void
+    public static function assertNoActive(int $serverId): void
     {
-        SmartFloatingIpRotationGuard::assertFree(serverId: $serverId, except: $rotationId);
         if (! Schema::hasTable(self::TABLE)) {
             if (config('services.arianet_cloud.operations_enabled') === true) {
                 throw new RuntimeException('Cloud operations migration is missing.');
@@ -615,7 +613,6 @@ final readonly class ManageAdminArianetOperations
     /** @return array<string,mixed> */
     private function snapshot(int $actor, int $serverId, string $operation, string $target): array
     {
-        SmartFloatingIpRotationGuard::assertFree(serverId: $serverId);
         if ($serverId < 1 || DB::table('arianet_cloud_ipv4_changes')->where('active_server_id', $serverId)
             ->where(function (Builder $query): void {
                 $query->where('status', '!=', 'prepared')->orWhere('expires_at', '>=', now());

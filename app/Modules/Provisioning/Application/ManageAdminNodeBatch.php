@@ -68,7 +68,6 @@ final readonly class ManageAdminNodeBatch
             }
             foreach ($uuids as $uuid) {
                 if (! in_array($mode, ['reset', 'reorder'], true)) {
-                    SmartFloatingIpRotationGuard::assertFree(nodeUuid: $uuid);
                 }
                 if (($live[$uuid] ?? null) !== $original[$uuid]) {
                     throw ValidationException::withMessages(['nodes' => 'Selected nodes changed.']);

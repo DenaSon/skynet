@@ -254,7 +254,6 @@ final readonly class ManageAdminNodes
         bool $addressOnly = false,
         bool $managementEndpointOnly = false,
         ?Closure $beforeChange = null,
-        ?int $rotationId = null,
     ): array {
         $this->access->handle($actorId);
         $this->authorizeWrite($actorId);
@@ -275,9 +274,8 @@ final readonly class ManageAdminNodes
         ];
 
         return Cache::lock('nodes:mutation', 60)->block(1, function () use (
-            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly, $managementEndpointOnly, $beforeChange, $rotationId,
+            $actorId, $expected, $expectedEndpoint, $expectedUuid, $address, $addressOnly, $managementEndpointOnly, $beforeChange,
         ): array {
-            SmartFloatingIpRotationGuard::assertFree(nodeUuid: $expectedUuid, address: $address, except: $rotationId);
             $current = $managementEndpointOnly
                 ? $this->managementEndpointSnapshot($actorId, $expectedUuid)
                 : $this->replacementSnapshot($actorId, $expectedUuid);
@@ -466,7 +464,6 @@ final readonly class ManageAdminNodes
         // Serialize all Node mutations (create, single-node and batch) while
         // validating the latest profile/inbound state under the same lock.
         return Cache::lock('nodes:mutation', 60)->block(1, function () use ($actorId, $name, $address, $profileUuid, $chosen, $port): string {
-            SmartFloatingIpRotationGuard::assertFree(address: $address);
             $profiles = $this->profiles($actorId);
             if (! in_array(strtolower($profileUuid), array_column($profiles, 'uuid'), true)) {
                 throw ValidationException::withMessages(['node' => 'Profile changed.']);
