@@ -122,6 +122,7 @@ function ari2Fake(bool $brokenCost = false, bool $brokenList = false): void
                 'status' => 'success', 'started_at' => '2026-11-21T12:00:00Z']],
                 'meta' => ['pagination' => ['page' => 1, 'per_page' => 5, 'last_page' => 1]]]);
         }
+
         return Http::response(['error' => 'unexpected API path'], 404);
     });
 }
