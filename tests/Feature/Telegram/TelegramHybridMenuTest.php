@@ -1,6 +1,5 @@
 <?php
 
-use App\Interfaces\Telegram\Support\PendingShopVolume;
 use App\Interfaces\Telegram\Support\ReplyMenuLabels;
 use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
 use App\Modules\Identity\Application\ResolveTelegramActor;
@@ -14,6 +13,7 @@ use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\ReplyKeyboardMarkup;
+use SergiX44\Nutgram\Telegram\Types\Keyboard\ReplyKeyboardRemove;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
 use Spatie\Permission\Models\Role;
 
@@ -47,39 +47,28 @@ function hybridLabels(ReplyKeyboardMarkup $keyboard): array
     );
 }
 
-it('shows a two-column persistent home keyboard for active members', function (): void {
+it('removes the old member keyboard and points to the configured Sales Bot', function (): void {
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.bot_username', 'DenaGateBot');
     $user = User::factory()->create(['name' => 'Hybrid Member']);
     $bot = hybridBot(931001, $user);
 
     $bot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، Hybrid Member.");
+        ->assertReplyText("خرید، اعتبار و سرویس‌های شما در بات فروش دناگیت در دسترس هستند.\n\n🛒 بات فروش: https://t.me/DenaGateBot");
 
     $actor = app(ResolveTelegramActor::class)->handle(931001);
-    $keyboard = app(ReplyMenuRenderer::class)->homeKeyboard($actor);
-    expect($keyboard->resize_keyboard)->toBeTrue()
-        ->and($keyboard->is_persistent)->toBeTrue()
-        ->and(count($keyboard->keyboard))->toBe(3)
-        ->and(count($keyboard->keyboard[0]))->toBe(2)
-        ->and(hybridLabels($keyboard))->toContain(ReplyMenuLabels::BUY, ReplyMenuLabels::SUBSCRIPTIONS)
-        ->not->toContain(ReplyMenuLabels::ADMIN, ReplyMenuLabels::SALES_WALLET, ReplyMenuLabels::WALLET);
+    expect(app(ReplyMenuRenderer::class)->homeKeyboard($actor))->toBeInstanceOf(ReplyKeyboardRemove::class);
 });
 
-it('routes reply labels before the custom-volume text matcher', function (): void {
+it('redirects old commerce labels without registering purchases or charging credit', function (): void {
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.bot_username', 'DenaGateBot');
     $user = User::factory()->create();
     $bot = hybridBot(931002, $user);
-    app(PendingShopVolume::class)->remember($user->id, 'vpn', 30);
-
-    $bot->hearText(ReplyMenuLabels::ACCOUNT)->reply()
-        ->assertReplyText("👤 حساب من\n\nنام: {$user->name}\nشناسه DenaGate: {$user->id}\nنقش‌ها: کاربر\nوضعیت: 🟢 فعال");
-
-    expect(app(PendingShopVolume::class)->peek($user->id))->toBeNull();
-
-    $bot->hearText(ReplyMenuLabels::BUY)->reply()
-        ->assertReplyText("🛒 خرید اشتراک\n\nدر حال حاضر اشتراکی برای خرید موجود نیست.");
-
-    $bot->hearText(ReplyMenuLabels::SUBSCRIPTIONS)->reply()->assertCalled('sendMessage');
-    $bot->hearText(ReplyMenuLabels::HOME)->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، {$user->name}.");
+    foreach ([ReplyMenuLabels::BUY, ReplyMenuLabels::SUBSCRIPTIONS, ReplyMenuLabels::CATALOG,
+        ReplyMenuLabels::INVITE, ReplyMenuLabels::SALES_WALLET, ReplyMenuLabels::BUILDER] as $label) {
+        $bot->hearText($label)->reply()->assertReplyText("خرید، اعتبار و سرویس‌های شما در بات فروش دناگیت در دسترس هستند.\n\n🛒 بات فروش: https://t.me/DenaGateBot");
+    }
 
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0);
@@ -96,14 +85,14 @@ it('keeps non-menu text and legacy commands and callbacks working', function ():
     $bot->hearCallbackQueryData('menu:account')->reply()
         ->assertCalled('answerCallbackQuery')
         ->assertCalled('editMessageText');
-    $bot->hearCallbackQueryData('menu:home')->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('menu:home')->reply()->assertCalled('sendMessage');
 });
 
 it('rejects forged menu labels sent by ordinary members', function (): void {
     $user = User::factory()->create();
     $bot = hybridBot(931004, $user);
 
-    foreach ([ReplyMenuLabels::ADMIN, ReplyMenuLabels::ROLES, ReplyMenuLabels::SALES_WALLET, ReplyMenuLabels::WALLET] as $label) {
+    foreach ([ReplyMenuLabels::ADMIN, ReplyMenuLabels::ROLES] as $label) {
         $bot->hearText($label)->reply()
             ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
     }
@@ -162,19 +151,17 @@ it('gates privileged reply buttons by trusted root and finance feature switches'
         ->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
 });
 
-it('shows wallet only to resellers without implying admin authority', function (): void {
+it('redirects resellers without granting access to the Admin menu', function (): void {
     Role::findOrCreate('reseller', 'web');
     $user = User::factory()->create();
     $user->assignRole('reseller');
     $bot = hybridBot(931007, $user);
     $actor = app(ResolveTelegramActor::class)->handle(931007);
 
-    $labels = hybridLabels(app(ReplyMenuRenderer::class)->homeKeyboard($actor));
-    expect($labels)->toContain(ReplyMenuLabels::SALES_WALLET)
-        ->not->toContain(ReplyMenuLabels::ADMIN);
-
-    $bot->hearText(ReplyMenuLabels::SALES_WALLET)->reply()->assertCalled('sendMessage');
-    $bot->hearText(ReplyMenuLabels::WALLET)->reply()->assertCalled('sendMessage');
+    expect(app(ReplyMenuRenderer::class)->homeKeyboard($actor))->toBeInstanceOf(ReplyKeyboardRemove::class);
+    $bot->hearText(ReplyMenuLabels::SALES_WALLET)->reply()->assertReplyText('بات فروش دناگیت فعلاً در دسترس نیست.');
+    $bot->hearText(ReplyMenuLabels::WALLET)->reply()->assertReplyText('بات فروش دناگیت فعلاً در دسترس نیست.');
+    $bot->hearText(ReplyMenuLabels::ADMIN)->reply()->assertReplyText('دسترسی مجاز نیست. منوی شما به‌روز شد.');
 });
 
 it('ignores group labels and removes stale keyboard for disabled or unlinked users', function (): void {
@@ -203,7 +190,7 @@ it('can be rolled back by disabling the feature flag without intercepting messag
 
     $bot->hearText(ReplyMenuLabels::ACCOUNT)->reply()->assertNoReply();
     $bot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، {$user->name}.");
+        ->assertReplyText('بات فروش دناگیت فعلاً در دسترس نیست.');
 });
 
 it('lets private users remove an old persistent keyboard after rollback', function (): void {

@@ -77,10 +77,10 @@ it('refreshes the persistent keyboard for an authorized Admin on start and prese
     $bot->hearText(ReplyMenuLabels::HOME)->reply()
         ->assertReplyText("🛡️ مدیریت DenaGate\n\nبخش موردنظر را از منوی پایین انتخاب کنید.");
 
-    // A label from an old keyboard, and original commands, still work after UI retirement.
+    // A label from an old keyboard redirects; the old buying commands are retired.
     $bot->hearText(ReplyMenuLabels::BUY)->reply()->assertCalled('sendMessage');
-    $bot->hearText('/buy')->reply()->assertCalled('sendMessage');
-    $bot->hearText('/orders')->reply()->assertCalled('sendMessage');
+    $bot->hearText('/buy')->reply()->assertNoReply();
+    $bot->hearText('/orders')->reply()->assertNoReply();
     expect(DB::table('sales_orders')->count())->toBe(0);
 });
 
@@ -119,12 +119,12 @@ it('shows only authorized real Admin operations for trusted roots and gates fina
     $bot->hearText(ReplyMenuLabels::FINANCE_SECTION)->reply()->assertCalled('sendMessage');
 });
 
-it('keeps non-admin navigation unchanged and removes the Admin landing after role revocation', function (): void {
+it('redirects non-admin users and removes the Admin landing after role revocation', function (): void {
     config()->set('telegram.hybrid_menu_enabled', false);
     $member = User::factory()->create(['name' => 'Regular User']);
     $memberBot = mb04Bot(984004, $member);
     $memberBot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، Regular User.");
+        ->assertReplyText('بات فروش دناگیت فعلاً در دسترس نیست.');
     $memberBot->hearText('/admin')->reply()->assertReplyText('دسترسی مجاز نیست.');
 
     $admin = User::factory()->admin()->create();
@@ -134,7 +134,7 @@ it('keeps non-admin navigation unchanged and removes the Admin landing after rol
 
     $admin->syncRoles(['member']);
     $bot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، {$admin->name}.");
+        ->assertReplyText('بات فروش دناگیت فعلاً در دسترس نیست.');
     $bot->hearCallbackQueryData('menu:admin:users')->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
 });

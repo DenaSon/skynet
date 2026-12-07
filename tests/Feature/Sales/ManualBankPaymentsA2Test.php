@@ -95,7 +95,7 @@ it('is disabled by default and leaves every order pending', function (): void {
         ->and(fn () => a2Submit(990110, $order))->toThrow(AuthorizationException::class);
 
     $bot = a2Bot(990110);
-    $bot->hearCallbackQueryData('shop:pay:'.$order)->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('shop:pay:'.$order)->reply()->assertNoReply();
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
         ->and(DB::table('sales_fulfillment_outbox')->count())->toBe(0)
         ->and(DB::table('sales_orders')->where('id', $order)->value('status'))->toBe('pending_payment');
@@ -268,7 +268,7 @@ it('denies revoked root, expired actor tokens and forged private chat identities
     $bot->hearMessage(['message_id' => 500, 'photo' => [['file_id' => 'a2-file-abc', 'file_unique_id' => 'a2-uniq-abc', 'width' => 600, 'height' => 600]]])->reply()->assertNoReply();
 });
 
-it('handles the private Nutgram photo submission and root action without sending provider traffic', function (): void {
+it('preserves historical Admin receipt review but rejects retired customer photo intake', function (): void {
     a2Setup();
     config()->set('sales.manual_bank_review_enabled', true);
     $buyer = a2Account(990119);
@@ -283,8 +283,11 @@ it('handles the private Nutgram photo submission and root action without sending
 
     $bot->hearMessage(['message_id' => 501, 'photo' => [
         ['file_id' => 'photo-file-a2', 'file_unique_id' => 'photo-unique-a2', 'width' => 600, 'height' => 600],
-    ]])->reply()->assertCalled('sendPhoto', 2); // Both trusted roots retain legacy alerts while delivery is OFF.
+    ]])->reply()->assertNoReply();
+    expect(DB::table('sales_bank_payment_claims')->count())->toBe(0);
 
+    // Seed an existing historical claim through the unchanged application action.
+    a2Submit(990119, $order);
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(1)
         ->and(DB::table('sales_orders')->where('id', $order)->value('status'))->toBe('pending_payment');
 
