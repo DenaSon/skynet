@@ -797,7 +797,10 @@ final readonly class ManageAdminArianetFloatingIps
     public function cancel(int $actor, int $id, string $token): void
     {
         $this->access->handle($actor);
-        $this->prepared($actor, $id, $token);
+        $row = $this->prepared($actor, $id, $token);
+        if (isset(self::decode($row->snapshot)['rotationId'])) {
+            throw new RuntimeException('Floating IP confirmation is invalid or consumed.');
+        }
         $this->transition($id, 'prepared', 'cancelled', true);
     }
 
@@ -1049,7 +1052,7 @@ final readonly class ManageAdminArianetFloatingIps
     {
         $this->access->handle($actor);
         $row = $this->journalRow($id);
-        if (! in_array($row->status, ['reserved', 'uncertain', 'accepted'], true)
+        if (isset(self::decode($row->snapshot)['rotationId']) || ! in_array($row->status, ['reserved', 'uncertain', 'accepted'], true)
             || now()->lessThan(Carbon::parse($row->updated_at)->addMinutes(10))) {
             throw new RuntimeException('Floating IP operation is not ready for review.');
         }

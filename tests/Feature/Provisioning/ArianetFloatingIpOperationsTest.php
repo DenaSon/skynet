@@ -488,3 +488,21 @@ it('permits a manual assignment even when the IP is already recorded in the bank
     $ops->confirm($actor->id, $intent['id'], $intent['token']);
     expect(fip02Mutations())->toBe(1);
 });
+
+it('keeps retired historical approvals readable without executing or changing their receipts', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    $intent = $ops->preparePurchase($actor->id, 'ovh');
+    $snapshot = $intent['snapshot'] + ['rotationId' => 999];
+    DB::table('arianet_cloud_floating_operations')->where('id', $intent['id'])->update([
+        'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+    ]);
+    $before = $ops->status($actor->id, $intent['id']);
+    expect(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->cancel($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->reviewUnknown($actor->id, $intent['id']))->toThrow(RuntimeException::class);
+    $ops->reconcile($actor->id, $intent['id']);
+    expect($ops->status($actor->id, $intent['id']))->toBe($before)
+        ->and(fip02Mutations())->toBe(0);
+});

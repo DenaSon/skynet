@@ -318,11 +318,12 @@ final readonly class AdminArianetFloatingIpUi
             $fields['شناسه عملیات ارائه‌دهنده'] = $row['actionId'] === null ? 'نامشخص' : (string) $row['actionId'];
         }
         $keyboard = InlineKeyboardMarkup::make();
-        if (in_array($row['status'], ['accepted', 'prepared', 'uncertain', 'reserved'], true)
-            || (($guest || $integrated) && $row['status'] === 'completed')) {
+        $historical = isset($row['snapshot']['rotationId']);
+        if (! $historical && (in_array($row['status'], ['accepted', 'prepared', 'uncertain', 'reserved'], true)
+            || (($guest || $integrated) && $row['status'] === 'completed'))) {
             $keyboard->addRow(InlineKeyboardButton::make('🔄 بررسی نتیجه', callback_data: 'fip2:check:'.$id));
         }
-        if (in_array($row['status'], ['accepted', 'uncertain', 'reserved'], true)) {
+        if (! $historical && in_array($row['status'], ['accepted', 'uncertain', 'reserved'], true)) {
             $keyboard->addRow(InlineKeyboardButton::make('بررسی دستی', callback_data: 'fip2:review:'.$id));
         }
         if (! $primaryReturn && $row['floatingId'] !== null && ! ($row['operation'] === 'delete' && $row['status'] === 'completed')) {
@@ -365,6 +366,9 @@ final readonly class AdminArianetFloatingIpUi
                 default => '',
             };
         }
+        if ($historical) {
+            $note = 'این نتیجه از سوابق ثبت‌شده است؛ وضعیت فعلی را در جزئیات آی‌پی بررسی کنید.';
+        }
         $this->render($bot, $activation ? 'نتیجه تعویض آی‌پی نود' : 'وضعیت عملیات آی‌پی شناور', $fields, $keyboard, $note);
     }
 
@@ -377,6 +381,9 @@ final readonly class AdminArianetFloatingIpUi
         try {
             $id = self::number($rawId);
             $row = $this->operations->status($actor, $id);
+            if (isset($row['snapshot']['rotationId'])) {
+                throw new RuntimeException('Operation is not pending review.');
+            }
             $key = 'fip2:review:'.$actor.':'.$id;
             if ($apply) {
                 if (Cache::pull($key) !== true) {
@@ -486,13 +493,6 @@ final readonly class AdminArianetFloatingIpUi
         }
 
         return $fields;
-    }
-
-    private static function addBlockingIpv4Review(InlineKeyboardMarkup $keyboard, mixed $failure): void
-    {
-        if (is_array($failure) && is_int($failure['blocking_server_id'] ?? null) && $failure['blocking_server_id'] > 0) {
-            $keyboard->addRow(InlineKeyboardButton::make('بررسی عملیات قبلی آی‌پی', callback_data: 'ari7:status:'.$failure['blocking_server_id'].':1'));
-        }
     }
 
     /** @return array<string,string> */

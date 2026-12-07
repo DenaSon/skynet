@@ -277,6 +277,7 @@ final class CriticalOperationLog
         ...ArianetCloudActionFailed::DIAGNOSTICS,
     ];
 
+    // Historical log display only; no new rotation events are emitted.
     public const ROTATION_CHECKPOINTS = ['queued', 'purchasing', 'purchased', 'assigning', 'assigned', 'configuring', 'ready', 'activating',
         'retire_ready', 'retiring_guest', 'guest_retired', 'retiring_assignment', 'assignment_retired', 'retiring_resource'];
 
@@ -372,7 +373,7 @@ final class CriticalOperationLog
     }
 
     /** @param array<string,int> $ids */
-    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null, ?string $checkpoint = null): void
+    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null): void
     {
         if (! isset(self::EVENTS[$event], self::STAGES[$stage]) || self::reported($exception)) {
             return;
@@ -403,10 +404,6 @@ final class CriticalOperationLog
         if (in_array($event, ['ipv4_change', 'node_replacement', 'cloud_purchase', 'cloud_operation', 'node_installation', 'node_operation', 'host_operation', 'dns_operation'], true)) {
             $context += self::infrastructureDetails($exception);
         }
-        if ($checkpoint !== null && in_array($checkpoint, self::ROTATION_CHECKPOINTS, true)) {
-            $context['checkpoint'] = $checkpoint;
-        }
-
         if (self::validTarget($targetId)) {
             $context['target_id'] = $targetId;
         }
@@ -420,31 +417,6 @@ final class CriticalOperationLog
             self::$reported[$exception] = true;
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
-            return;
-        }
-
-        if (isset($context['error_id'])) {
-            DispatchOperationalAlert::enqueue($event, $context);
-        }
-    }
-
-    /** A verified duplicate is an expected stop, not an exception or an uncertain write. */
-    public static function floatingIpDuplicate(int $operationId, int $serverId): void
-    {
-        $event = 'floating_ip_duplicate';
-        $context = [
-            'stage' => 'preflight',
-            'reason_code' => 'floating_ip_duplicate',
-            'operation_id' => $operationId,
-            'server_id' => $serverId,
-        ];
-        try {
-            if (config('telegram_notifications.operational_alerts_enabled', false) === true) {
-                $context['error_id'] = 'ERR-'.strtoupper(bin2hex(random_bytes(8)));
-            }
-            Log::warning('denagate.operation.'.$event, $context);
-        } catch (Throwable) {
-            // Diagnostics must never alter the saved duplicate checkpoint.
             return;
         }
 
