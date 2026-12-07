@@ -424,7 +424,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     // ARI-02A: GET-only private trusted-root Cloud inventory/UI, Admin Bot only.
     foreach ([
         'list:{page}', 'view:{id}:{page}', 'cost:{id}:{page}',
-        'history:{id}:{listPage}:{page}', 'dc', 'plans:{datacenter}:{page}',
+        'history:{id}:{listPage}:{page}',
     ] as $name) {
         $expected['ADMIN'][] = 'callback:ari2:'.$name;
     }
@@ -479,8 +479,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(430)
-        ->and(count(array_unique($legacy)))->toBe(430);
+        ->and(count($legacy))->toBe(428)
+        ->and(count(array_unique($legacy)))->toBe(428);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

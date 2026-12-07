@@ -398,29 +398,6 @@ final readonly class ReadAdminArianetCloud
         return ['items' => $items, 'page' => $page, 'pages' => $result['pages']];
     }
 
-    /** @return list<array{code:string,name:string}> */
-    public function datacenters(int $actorId): array
-    {
-        $this->access->handle($actorId);
-        $data = $this->listData($this->cloud->datacenters(), 'datacenters');
-        if (count($data) > 30) {
-            throw new RuntimeException('Cloud datacenter list is too long.');
-        }
-        $items = [];
-        foreach ($data as $row) {
-            $code = is_string($row) ? $row : (is_array($row) ? ($row['code'] ?? null) : null);
-            if (! is_string($code) || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $code) !== 1) {
-                throw new RuntimeException('Invalid Cloud datacenter code.');
-            }
-            $items[$code] = [
-                'code' => $code,
-                'name' => is_array($row) ? self::short($row['name'] ?? $code, 35) : $code,
-            ];
-        }
-
-        return array_values($items);
-    }
-
     /** @return array<string, mixed> */
     public function plans(int $actorId, string $datacenter, int $page): array
     {

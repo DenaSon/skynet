@@ -91,7 +91,6 @@ final readonly class AdminArianetCloudUi
             // A missing journal must not hide the existing server inventory.
         }
         $buttons->addRow(InlineKeyboardButton::make('🌐 آی‌پی‌های شناور', callback_data: 'fip:list:1'));
-        $buttons->addRow(InlineKeyboardButton::make('📦 پلن‌های ابری', callback_data: 'ari2:dc'));
         $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:list:'.$page));
         $buttons->addRow(InlineKeyboardButton::make('◀️ شبکه', callback_data: 'menu:admin:servers'));
 
@@ -512,9 +511,6 @@ final readonly class AdminArianetCloudUi
         }
         if ($this->operations->maintenanceEnabled() && ! $busy && ManageAdminArianetOperations::available($server['status']) !== []) {
             $buttons->addRow(InlineKeyboardButton::make('💿 نصب مجدد سیستم‌عامل', callback_data: 'ari9:choices:'.$id.':'.$page.':rebuild:1'));
-            if ($server['status'] !== 'running') {
-                $buttons->addRow(InlineKeyboardButton::make('📦 تغییر پلن', callback_data: 'ari9:choices:'.$id.':'.$page.':change_plan:1'));
-            }
             $buttons->addRow(InlineKeyboardButton::make('🔴 حذف سرور', callback_data: 'ari9:p:'.$id.':'.$page.':delete'));
         }
         $buttons->addRow(InlineKeyboardButton::make('🔄 بررسی وضعیت', callback_data: 'ari9:refresh:'.$id.':'.$page));
@@ -543,7 +539,7 @@ final readonly class AdminArianetCloudUi
         if (! $this->operations->enabled()) {
             $message .= "\nعملیات سرور فعلاً غیرفعال است.";
         } elseif (! $this->operations->maintenanceEnabled()) {
-            $message .= "\nنصب مجدد، تغییر پلن و حذف فعلاً غیرفعال‌اند.";
+            $message .= "\nنصب مجدد و حذف فعلاً غیرفعال‌اند.";
         }
         $this->render($bot, '<b>⚙️ عملیات سرور</b>'."\n\n".TelegramUi::escape($message), $buttons,
             '<h2>⚙️ عملیات سرور</h2><p>'.TelegramUi::escape($message).'</p>');
@@ -683,14 +679,10 @@ final readonly class AdminArianetCloudUi
             'poweron' => 'روشن شدن سرور به معنی سلامت اتصال کاربران نیست.',
             'delete' => 'حذف دائمی است؛ دیسک اصلی و پشتیبان‌های وابسته پاک می‌شوند. اسنپ‌شات‌ها و منابع مستقل باقی می‌مانند و ممکن است هزینه داشته باشند.',
             'rebuild' => 'تمام داده‌های دیسک اصلی پاک می‌شوند. رمز جدید در بات نمایش داده نمی‌شود؛ در صورت نیاز از پنل آریاسرویس رمز را بازنشانی کنید و دسترسی و Fingerprint جدید SSH را بررسی کنید.',
-            'change_plan' => 'نرخ پایه جدید پلن اعمال می‌شود. بازگشت به پلن کوچک‌تر ممکن نیست؛ روشن کردن سرور تأیید جداگانه دارد.',
             default => 'این عملیات ممکن است اتصال کاربران را قطع کند. هزینه سرور با خاموش شدن متوقف نمی‌شود.',
         };
         $extra = match ($operation) {
             'rebuild' => "\nسیستم‌عامل: ".$snapshot['image'],
-            'change_plan' => "\nپلن فعلی: ".$snapshot['oldPlan']['name'].' · '.self::toman($snapshot['oldPlan']['hourlyRials']).' / ساعت'
-                ."\nپلن جدید: ".$snapshot['newPlan']['name'].' · '.self::toman($snapshot['newPlan']['hourlyRials']).' / ساعت'
-                ."\nبرآورد ماهانه جدید: ".self::toman($snapshot['newPlan']['monthlyRials']).' (نرخ پایه)',
             'delete' => "\nبرآورد ماهانه فعلی: ".self::toman($snapshot['monthlyRials']),
             default => '',
         };
@@ -839,97 +831,6 @@ final readonly class AdminArianetCloudUi
                 : '<table bordered striped compact>'.$rows.'</table>')
             .'<footer>وضعیت عملیات از API آریاسرویس دریافت شده است؛ عملیات جدیدی اجرا نمی‌شود.</footer>';
         $this->render($bot, $simple.($rows === '' ? "\nعملیاتی ثبت نشده است." : ''), $buttons, $rich);
-    }
-
-    public function datacenters(Nutgram $bot): void
-    {
-        $root = $this->root($bot);
-        if ($root === null) {
-            return;
-        }
-        $buttons = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('🔄 تلاش مجدد', callback_data: 'ari2:dc'))
-            ->addRow(InlineKeyboardButton::make('◀️ سرورهای ابری', callback_data: 'ari2:list:1'));
-        try {
-            $datacenters = $this->cloud->datacenters($root);
-        } catch (Throwable) {
-            $this->render($bot, 'دریافت دیتاسنترها ممکن نیست؛ دوباره تلاش کنید.', $buttons);
-
-            return;
-        }
-        $buttons = InlineKeyboardMarkup::make();
-        foreach ($datacenters as $dc) {
-            $buttons->addRow(InlineKeyboardButton::make('🌍 '.self::short($dc['name'], 35),
-                callback_data: 'ari2:plans:'.$dc['code'].':1'));
-        }
-        $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:dc'));
-        $buttons->addRow(InlineKeyboardButton::make('◀️ سرورهای ابری', callback_data: 'ari2:list:1'));
-        $rich = '<h2>📦 پلن‌های سرور ابری</h2><p>دیتاسنتر را انتخاب کنید.</p>'
-            .'<footer>پلن‌ها فقط برای مشاهده هستند؛ خریدی انجام نمی‌شود.</footer>';
-        $this->render($bot, "📦 پلن‌های سرور ابری\n\n"
-            .($datacenters === [] ? 'فعلاً دیتاسنتری قابل انتخاب نیست.' : 'یک دیتاسنتر انتخاب کنید.'), $buttons, $rich);
-    }
-
-    public function plans(Nutgram $bot, string $datacenter, string $requestedPage): void
-    {
-        $root = $this->root($bot);
-        if ($root === null) {
-            return;
-        }
-        $page = self::number($requestedPage, 100);
-        if ($page === null || preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $datacenter) !== 1) {
-            $this->render($bot, 'انتخاب معتبر نیست.', InlineKeyboardMarkup::make()
-                ->addRow(InlineKeyboardButton::make('◀️ دیتاسنترها', callback_data: 'ari2:dc')));
-
-            return;
-        }
-        $buttons = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('🔄 تلاش مجدد', callback_data: 'ari2:plans:'.$datacenter.':'.$page))
-            ->addRow(InlineKeyboardButton::make('◀️ دیتاسنترها', callback_data: 'ari2:dc'));
-        try {
-            $plans = $this->cloud->plans($root, $datacenter, $page);
-        } catch (Throwable) {
-            $this->render($bot, 'دریافت پلن‌ها ممکن نیست؛ دوباره تلاش کنید.', $buttons);
-
-            return;
-        }
-        $buttons = InlineKeyboardMarkup::make();
-        $nav = [];
-        if ($page > 1) {
-            $nav[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: 'ari2:plans:'.$datacenter.':'.($page - 1));
-        }
-        if ($page < $plans['pages']) {
-            $nav[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: 'ari2:plans:'.$datacenter.':'.($page + 1));
-        }
-        if ($nav !== []) {
-            $buttons->addRow(...$nav);
-        }
-        $buttons->addRow(InlineKeyboardButton::make('🔄 تازه‌سازی', callback_data: 'ari2:plans:'.$datacenter.':'.$page));
-        $buttons->addRow(InlineKeyboardButton::make('◀️ دیتاسنترها', callback_data: 'ari2:dc'));
-
-        $rows = '';
-        $simple = '<b>📦 پلن‌های '.TelegramUi::escape($datacenter).'</b>'
-            ."\nصفحه ".self::digits($page).' از '.self::digits($plans['pages']);
-        foreach ($plans['items'] as $plan) {
-            $name = $plan['name'].' #'.$plan['id'];
-            $ram = $plan['memoryMb'] === null ? 'N/A RAM'
-                : ($plan['memoryMb'] % 1024 === 0
-                    ? number_format(intdiv($plan['memoryMb'], 1024)).' GB RAM'
-                    : number_format($plan['memoryMb']).' MB RAM');
-            $specs = "\u{2066}".($plan['cores'] === null ? 'N/A' : number_format($plan['cores'])).' vCPU · '
-                .$ram.' · '.($plan['diskGb'] === null ? 'N/A' : number_format($plan['diskGb'])).' GB Disk'."\u{2069}";
-            $price = 'ساعتی: '.self::money($plan['hourlyRials'])
-                .' · ماهانه: '.self::money($plan['monthlyRials']);
-            $rows .= self::row($name, $specs).self::row('هزینه پایه', $price);
-            $simple .= "\n\n<b>".TelegramUi::escape($name).'</b>'
-                ."\n".TelegramUi::escape($specs)
-                ."\n".TelegramUi::escape($price);
-        }
-        $rich = '<h2>📦 پلن‌های '.TelegramUi::escape($datacenter).'</h2><p>صفحه '
-            .self::digits($page).' از '.self::digits($plans['pages']).'</p>'
-            .($rows === '' ? '<p>پلنی برای نمایش وجود ندارد.</p>'
-                : '<table bordered striped compact>'.$rows.'</table>');
-        $this->render($bot, $simple.($rows === '' ? "\nپلنی یافت نشد." : ''), $buttons, $rich);
     }
 
     private function root(Nutgram $bot): ?int

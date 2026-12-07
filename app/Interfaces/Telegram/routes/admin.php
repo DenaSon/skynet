@@ -836,13 +836,6 @@ $bot->onCallbackQueryData('ari2:cost:{id}:{page}', function (Nutgram $bot, strin
 $bot->onCallbackQueryData('ari2:history:{id}:{listPage}:{page}', function (Nutgram $bot, string $id, string $listPage, string $page): void {
     app(AdminArianetCloudUi::class)->history($bot, $id, $listPage, $page);
 });
-$bot->onCallbackQueryData('ari2:dc', function (Nutgram $bot): void {
-    app(AdminArianetCloudUi::class)->datacenters($bot);
-});
-$bot->onCallbackQueryData('ari2:plans:{datacenter}:{page}', function (Nutgram $bot, string $datacenter, string $page): void {
-    app(AdminArianetCloudUi::class)->plans($bot, $datacenter, $page);
-});
-
 $bot->onCallbackQueryData('menu:admin:servers', function (Nutgram $bot): void {
     app(AdminProviderOverviewUi::class)->show($bot);
 });

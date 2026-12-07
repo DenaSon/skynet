@@ -1,3 +1,7 @@
+## CLEAN-03 — Cloud plan upgrade retirement (2026-12-07; operator-approved)
+
+Retire new plan upgrades and the duplicate Cloud plan browser; retain the purchase catalog, existing purchase/maintenance gates and historical upgrade receipts. Earlier ARI-05 plan-upgrade references are archival only. See the [Arianet roadmap](050-ARIANET-CLOUD-ROADMAP.md).
+
 ## CLEAN-01 — Retire primary Cloud IPv4 change (2026-12-07; operator-approved)
 
 Remove ARI-03 from the Admin Bot, write transport, queue, application actions, exclusive interlocks and tests. Retain historical data/migrations, ordinary Floating IPv4 and NW-05, Cloud purchases and power/maintenance, and provider-side pending action protection. Historical references to ARI-03 and its old environment flag below describe past delivery only, not current executable scope. See [Arianet roadmap](050-ARIANET-CLOUD-ROADMAP.md). No destructive migration or live provider action. Pre-deploy audit and exact-head CI required.
