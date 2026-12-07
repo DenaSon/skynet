@@ -122,18 +122,6 @@ function ari2Fake(bool $brokenCost = false, bool $brokenList = false): void
                 'status' => 'success', 'started_at' => '2026-11-21T12:00:00Z']],
                 'meta' => ['pagination' => ['page' => 1, 'per_page' => 5, 'last_page' => 1]]]);
         }
-        if ($url === $base.'/datacenters') {
-            return Http::response(['data' => [['code' => 'ovh', 'name' => 'OVH']]]);
-        }
-        if ($url === $base.'/plans?datacenter=ovh') {
-            return Http::response(['data' => [
-                ['id' => 8, 'name' => 'S2', 'cores' => 1, 'memory_mb' => 2048, 'disk_gb' => 30,
-                    'prices' => [['location' => 'ovh',
-                        'price_hourly' => ['net' => 20343, 'currency' => 'IRR'],
-                        'price_monthly' => ['net' => 14850390, 'currency' => 'IRR']]]],
-            ]]);
-        }
-
         return Http::response(['error' => 'unexpected API path'], 404);
     });
 }
