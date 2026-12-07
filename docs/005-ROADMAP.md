@@ -1,3 +1,7 @@
+## CLEAN-05A — Retire original-bot customer commerce (2026-12-07; operator-approved)
+
+Remove the original token's customer commerce route registry and exclusive Shop/Subscription/Join/Invite code and tests. Preserve independent Sales routes, business Actions, historical records, shared identity and all Admin finance review. Source cutover is held until legacy F09 pending order and old payment/top-up admission checks are verified. See [multi-bot roadmap](018-REMNAWAVE-STAGING-MULTIBOT-ROADMAP.md). Subsequent CLEAN-05B cleans remaining unreachable branches in shared presenters.
+
 ## CLEAN-04 — Final Arianet configuration cleanup (2026-12-07; operator-approved)
 
 Retire the temporary permissive floating-operation/guest defaults and unused primary-IP history wrapper; keep all current Arianet, Floating IP and historical audit contracts. See [Arianet roadmap](050-ARIANET-CLOUD-ROADMAP.md) for the explicit Production ENV pre-deploy gate. No production mutation or other module refactor.
