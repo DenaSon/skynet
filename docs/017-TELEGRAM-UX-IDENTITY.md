@@ -1,3 +1,7 @@
+## CLEAN-02 — Cloud/Node link confirmation (2026-12-07)
+
+Show Cloud IPv4 and each eligible Node name/address and match warning on one RTL confirmation page. The button explicitly confirms the displayed choice; unverified hostname or differing IP requires manual operator verification and uses danger styling. Cancel or confirm consumes the page token; changing or unlinking a saved mapping is explicit. No automatic mapping or remote mutation. Existing Admin-only checks, HTML fallback, paging and old-mapping comparison remain.
+
 ## Floating IPv4 navigation — 2026-12-07
 
 The retired smart rotation workflow has no Admin menu, callbacks or status actions. Retain the ordinary ready-address switch and Cloud Floating IPv4 purchase, assignment, Linux configuration, manual activation and removal routes, root/private access, RTL Rich fallback, and read-only historical receipts.
