@@ -63,24 +63,23 @@ it('does not replace the original exception if the logging channel is unavailabl
     }
 });
 
-it('preserves the infrastructure checkpoint, original safe cause and source location without exposing provider secrets', function (): void {
+it('preserves the original safe infrastructure cause and source location without exposing provider secrets', function (): void {
     Log::spy();
-    $cause = new RuntimeException('Approved smart rotation targets or SSH identity changed.');
+    $cause = new RuntimeException('Floating IP confirmation is invalid or consumed.');
     CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => 10, 'server_id' => 90, 'child_id' => 11],
-        new RuntimeException('Bearer private-provider-secret', 0, $cause), checkpoint: 'queued');
+        new RuntimeException('Bearer private-provider-secret', 0, $cause));
 
     Log::shouldHaveReceived('error')->once()->withArgs(static function (string $message, array $context): bool {
         expect($message)->toBe('denagate.operation.cloud_operation')
-            ->and($context['diagnostic'])->toBe('Approved smart rotation targets or SSH identity changed.')
-            ->and($context['checkpoint'])->toBe('queued')
+            ->and($context['diagnostic'])->toBe('Floating IP confirmation is invalid or consumed.')
             ->and($context['exception_type'])->toBe(RuntimeException::class)
             ->and($context['exception_location'])->toMatch('~^tests/Feature/Runtime/CriticalOperationLogTest\.php:\d+$~')
             ->and($context['child_id'])->toBe(11)
             ->and(json_encode($context, JSON_THROW_ON_ERROR))->not->toContain('private-provider-secret');
         $rows = LogSanitizer::operationRows($context);
-        expect(implode("\n", $rows))->toContain('Approved smart rotation targets or SSH identity changed.', 'queued', 'RuntimeException', 'CriticalOperationLogTest.php');
+        expect(implode("\n", $rows))->toContain('Floating IP confirmation is invalid or consumed.', 'RuntimeException', 'CriticalOperationLogTest.php');
         $group = LogSanitizer::operationRows($context, includeDiagnostics: false);
-        expect(implode("\n", $group))->not->toContain('Approved smart rotation', 'RuntimeException', 'CriticalOperationLogTest.php');
+        expect(implode("\n", $group))->not->toContain('Floating IP confirmation', 'RuntimeException', 'CriticalOperationLogTest.php');
 
         return true;
     });
@@ -89,7 +88,7 @@ it('preserves the infrastructure checkpoint, original safe cause and source loca
 it('never exports arbitrary infrastructure exception text or forged diagnostic fields', function (): void {
     Log::spy();
     CriticalOperationLog::failure('cloud_operation', 'continuation', ['operation_id' => 10],
-        new ConnectionException('Bearer hidden-secret https://private.test/token'), checkpoint: 'secret-checkpoint');
+        new ConnectionException('Bearer hidden-secret https://private.test/token'));
     Log::shouldHaveReceived('error')->once()->withArgs(static function (string $message, array $context): bool {
         expect($context['exception_type'])->toBe(ConnectionException::class)
             ->and($context)->not->toHaveKeys(['diagnostic', 'checkpoint'])

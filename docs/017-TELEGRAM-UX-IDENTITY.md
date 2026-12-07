@@ -1,6 +1,6 @@
-## Smart IPv4 rotation — select source address (2026-12-06)
+## Floating IPv4 navigation — 2026-12-07
 
-From the existing smart rotation button, list verified same-server primary and assigned floating addresses. Selection does not purchase. The next preview shows exact affected domains, direct Hosts, whether management Node addresses change, old-address retention conditions and existing price/SSH confirmation. Preserve the existing one-confirmation, status, failure and recovery controls. Ingress-only operations show «بدون تغییر» for management address and preserve the other addresses.
+The retired smart rotation workflow has no Admin menu, callbacks or status actions. Retain the ordinary ready-address switch and Cloud Floating IPv4 purchase, assignment, Linux configuration, manual activation and removal routes, root/private access, RTL Rich fallback, and read-only historical receipts.
 
 ## Sales final stabilization — operator-approved (2026-12-03)
 
@@ -688,22 +688,6 @@ Reuse CriticalOperationLog, the configured filtering group, existing asynchronou
 ## Admin Network menu — operator-approved (2026-12-04)
 
 Root Control Panel replaces the visible Servers entry with «🌐 شبکه» and moves Nodes and Route Check into that existing screen. Filtering remains directly accessible in Control Panel. Keep the existing Rich/native overview, feature-gated Add Server, Cloud Servers, IP Bank, Monitoring, Hosts, Profiles, DNS, Panel Users, refresh and simple-view actions. Floating IPv4 stays within Cloud Servers. All old callback identifiers and /servers, delegated read-only server navigation and root/private authorization remain unchanged. Network children return to «شبکه»; the network overview returns to Control Panel. This supersedes the older placement of Nodes in Control Panel only. UI-only; no schema, provider or business logic change. Source tests and live Telegram acceptance are separate.
-
-## Smart IPv4 rotation (FIP-05B)
-
-Private trusted Super Admin: Network → Nodes → selected Node → «⚡ تعویض هوشمند آی‌پی». Show the live cost, selected domains, direct Host count, primary address, pinned SSH fingerprint and one explicit confirmation. Status uses the saved checkpoint (no estimated percentage), is reopenable from Node detail, and offers manual refresh, same-intent continuation or read-only review. Show duplicate evidence and purchased-resource link, retain the old address, and distinguish verified address changes from real client connectivity. Use supported Telegram success styling and RTL Rich-first with escaped HTML fallback; no internal phase names in customer-facing text.
-
-## Smart rotation retirement
-
-The preview names the old-IP retention or retirement policy. After a successful switch, the status screen displays the DNS-cache wait and the existing regional reachability result. With both ready, the private root operator can record a successful test of the updated subscription and confirm no external dependency remains. The same saved operation then performs the three cleanup stages. No reservation while waiting for the test. Show completed deletion only after provider verification; preserve the distinction between incomplete cleanup, unknown result and verified address change. No extra purchase or repeat write.
-
-## Smart IPv4 rotation — shared ingress
-
-The private Admin preview and progress show all affected Nodes, distinguishing shared management endpoints from Hosts-only service scope on Nodes with separate management addresses. One purchase and one confirmation covers the exact approved DNS/Host/Node targets. Preserve distinct management hostnames and existing proxy flags. Start from the Node whose current management IPv4 belongs to the source Cloud server. For retirement, test all affected services before recording real client acceptance. No new navigation or callback family.
-
-Smart rotation bank duplicate: show «آی‌پی تکراری دریافت شد» with warning severity in private logs and Radar, and explain that assignment stopped because the address already exists in the bank. Existing operational deep links must open both warnings and errors, with the same root/private authorization. The retained-resource review and duplicate evidence screen remain unchanged.
-
-On smart-rotation preflight or subsequent Admin interaction failure, display the safe diagnostic and an actionable Persian explanation, with direct links to the existing node, operation status, Floating IPv4 inventory, cost/quota and log screens. Never expose raw provider payloads or credentials. A preview retry cannot purchase; confirmation is always explicit.
 
 ## Admin navigation polish — operator-approved (2026-12-05)
 
