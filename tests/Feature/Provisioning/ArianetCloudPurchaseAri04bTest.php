@@ -26,7 +26,6 @@ uses(RefreshDatabase::class);
 beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['993301', '993302']);
     config()->set('services.arianet_cloud.read_token', 'ari04b-fixture-token');
-    config()->set('services.arianet_cloud.writes_enabled', false);
     config()->set('services.arianet_cloud.purchase_enabled', true);
     config()->set('services.arianet_cloud.timeout', 10);
     Http::preventStrayRequests();
@@ -240,7 +239,7 @@ it('ARI-04B denies other actors, revocation and the default-off purchase gate wi
     Http::assertNotSent(static fn (Request $r): bool => $r->method() === 'POST');
 });
 
-it('ARI-04B Production purchase gate is independent of the old IPv4 write permission', function (): void {
+it('ARI-04B requires the independent purchase gate in Production', function (): void {
     Http::fake(['https://api.ariaservice.net/cloud/v1/servers' => Http::response([
         'data' => ['id' => 918],
         'servers' => [['data' => ['id' => 918], 'action_id' => 702]],
@@ -249,16 +248,12 @@ it('ARI-04B Production purchase gate is independent of the old IPv4 write permis
     app()->detectEnvironment(static fn (): string => 'production');
     try {
         config()->set('services.arianet_cloud.purchase_enabled', false);
-        config()->set('services.arianet_cloud.writes_enabled', true);
         expect(fn () => app(ArianetCloudWriteClient::class)->createServer('DenaServer', 'ovh', 7, 'ubuntu-24.04', 132))
             ->toThrow(RuntimeException::class, 'disabled in production');
 
-        config()->set('services.arianet_cloud.writes_enabled', false);
         config()->set('services.arianet_cloud.purchase_enabled', true);
         expect(app(ArianetCloudWriteClient::class)->createServer('DenaServer', 'ovh', 7, 'ubuntu-24.04', 132))
             ->toBe(['server_id' => 918, 'action_id' => 702]);
-        expect(fn () => app(ArianetCloudWriteClient::class)->changeIpv4(42))
-            ->toThrow(RuntimeException::class, 'disabled');
         ari04bOnlyCreatePost();
     } finally {
         app()->detectEnvironment(static fn (): string => 'testing');

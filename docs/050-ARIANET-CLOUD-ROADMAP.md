@@ -1,3 +1,7 @@
+## CLEAN-01 — ARI-03 retired (2026-12-07; operator-approved)
+
+Primary IPv4 change is no longer available from DenaGate, including standalone changes, its dedicated queue job, exact mutation endpoint, exclusive interlocks, old approval/recovery routes and dedicated source/MySQL tests. Keep `arianet_cloud_ipv4_changes` and existing migrations unchanged for audit and preserve historic provider action/log display. Server purchase uses only `ARIANET_CLOUD_PURCHASE_ENABLED` in every environment; the former global ARI-03 write flag is removed. Ordinary server operations, Cloud/Node links, FIP-01–04 (including automatic Linux guest assignment and manual ready-address switch), bank history and NW-05 remain. Keep provider pending IP/action checks for externally initiated operations and shared safety locks. No new dependency, migration, production mutation or data deletion. Before deployment the operator must disable the old gate, reconcile any accepted/uncertain operations in the current version or provider panel, and verify zero active reservations and zero queued/running continuation jobs across actual worker connections. The remaining ARI-03 references in historical delivery records below are archival, not executable requirements.
+
 ## FIP-05 retired — operator-approved 2026-12-07
 
 Remove smart Floating IPv4 rotation, its Admin entry points, callbacks, worker, orchestration, exclusive interlocks, rollout flag and workflow tests. Manual FIP-01–04 purchase, assignment/transfer with automatic Linux guest setup, configuration, activation, unassignment/deletion, IP bank, standby probes, and ordinary NW-05 replacement remain. Preserve existing journal rows, migrations, historical ingress allocations and log display; old approvals cannot be executed. No automatic purchase or retirement, data deletion, new dependency or live provider action. Before deploying, verify the disabled flag in running processes, no active FIP-05 receipts or outstanding queue jobs, and operator resolution of Cloud actions. Source CI and live manual regression remain separate. Historical implementation details are available in Git history.
@@ -10,37 +14,9 @@ After exact action ID, command and resource identity verification, record known 
 
 The Admin Bot assignment/transfer preview binds the destination running server's primary IPv4, pinned SSH host key and the existing /32 method to one explicit confirmation. The existing provider assignment is submitted once. After exact action and resource GET verification, the existing asynchronous provider queue configures the destination Linux guest with the existing FIP-03 script. The same durable journal and server lease protect dispatch; the Cloud checkpoint is saved before SSH. Completion requires managed persistent guest configuration and a matching SSH fingerprint on the floating address (not proof of VPN connectivity or reboot). Completed integrated receipts qualify for the existing manual activation path. Details display last recorded Linux and SSH evidence, not live status. If pre-dispatch guest checks fail after Cloud success, release the intent and permit independent guest configuration. Ambiguous guest outcomes are read-only reconciled or explicitly reviewed before another guest attempt; checking an accepted Cloud receipt can enqueue continuation without repeating the Cloud POST. The existing standalone configure/remove and legacy Cloud receipts remain available. A transfer requires prior manual removal of the source guest configuration; no automatic removal or unassign/release, primary IP, gateway, Remnawave, Cloudflare or IP-bank mutation. No new table, dependency, ENV setting or queue connection. Source tests and actual provider/SSH acceptance are separate.
 
-## ARI-03 — final coordination reliability (2026-12-02; operator-approved)
-
-Reuse the confirmed targets and safe DNS snapshots from the existing dependency audit. Shared Node/DNS actions retain the exact target check, existing resource mutex, one address-only PATCH and verification GET; no duplicated outer target reads. Claim each step atomically immediately before its PATCH, after the resource lock and reads. A pre-write conflict or failed GET leaves the step ready; transient transport/429/5xx and lock contention release the existing job within its bounded attempts. A claimed write or failed verification remains uncertain and is never automatically repeated; retain GET-only reconciliation. Slow continuations may yield between verified steps rather than start another step near the worker deadline. MySQL compares JSON checkpoints as JSON values; SQLite retains its existing CAS. Preserve authorization, exact endpoint/Host/DNS collision safety, one paid Cloud POST, existing flags and historical recovery. Safe operation logs now include provider HTTP status, target and pre-write or verification reason; no raw provider body or credentials. Extend existing CI with the coordination feature suite on disposable MySQL. No migration, new lock, queue, dependency, live provider write or automatic retry of an uncertain PATCH. Hard worker termination during a single slow provider call remains possible; live deployment and affected-operation recovery are separate acceptance checks.
-
-# Arianet Cloud integration — current ARI-03 contract (2026-12-01)
-
-## ARI-03 — single-flow IPv4 cutover
-
-One private Super Admin confirmation authorizes the exact Cloud server, quoted fee, selected Node endpoint and exact managed DNS targets. The paid Cloud IPv4 POST is sent once. After its exact action receipt and new public IPv4 are verified, the existing provider queue automatically performs:
-
-1. Address-only update of the selected Remnawave Node.
-2. Updates to the exact selected Cloudflare A records.
-3. Automatic completion once both provider states are verified.
-
-There is no second confirmation, no per-step queue delay and no mandatory client-test acceptance. A real client test is useful operational follow-up, but it does not hold the journal open or block the next operation.
-
-**Only target-relevant checks remain:** selected Node UUID, management IPv4 and port; exact Host ownership/membership; exact DNS record ID, hostname, current IPv4 and proxy state; managed references to old/new IPs; and actual peer endpoint collisions. Unrelated inventory changes and mutable Node/Host metadata do not block the operation. Do not compare complete Node or Host inventories.
-
-**Concurrency and recovery:** each provider write is claimed with a conditional journal update before the request. The coordination layer holds no cache lock during provider HTTP. Node/DNS actions retain their existing resource-level protection. A verified step advances immediately. An uncertain step is never replayed; only GET reconciliation may mark it verified. The Cloud POST remains one-shot and protected by its existing server/IP reservation.
-
-The initial Cloud mutation requires the Arianet write gate. After Cloud success, continuation requires Cloud GET access and the independent Remnawave/Cloudflare write gates; it never checks the Arianet write gate again. New operations use the single automatic-ipv4 mode. Unsupported v1/v2 plans are not executable and are marked superseded when a fresh Cloud preview is prepared; their old steps are never replayed. Preserve a pre-plan journal whose verified new IP is still live. Existing automatic intents may match the historical exact full-snapshot hash or the current target-only hash, then use the same canonical plan. If an already verified or manually reviewed Cloud change has no executable plan, an exceptional root-only target preview and one-use confirmation may prepare the same Node/DNS plan without repeating the Cloud POST or charging again. The recovery preview uses an expiring token without a new lock, and the existing journal compare-and-set prevents overwriting a concurrent plan. DNS writes compare only exact target fields, not revision timestamps. No second confirmation is added to the normal path.
-
-**Persistence:** reuse arianet_cloud_ipv4_changes and its existing coordination_state JSON. No new table, migration, package or ENV setting is required. Do not truncate migration history or delete the journal table. No real provider write or production IP change is implied by source tests or merge.
-
-## ARI-03 and NW-05 boundary
-
-ARI-03 is the paid Arianet Cloud IP-change flow. NW-05 is the independent server-replacement flow. They may reuse the existing Node address-only and Cloudflare DNS actions, but NW-05 must not depend on ARI-03 fees, reservations or journal state.
-
 ## ARI-06 — Final Hardening (2026-11-24; source PR, acceptance pending)
 
-Operator approved narrowly scoped final hardening after reporting live ARI-05 tests. No new dependency, global lifecycle lock, migration, provider privileges or automatic provider retry. Explicit 4xx rejections in server operations release the consumed intent as failed; ambiguous outcomes remain blocked only for the affected server and can be manually reviewed after ten minutes, fresh terminal/idle provider evidence, and a private one-use operator confirmation. Reviewed is not success; never infer success or replay the previous request. The operator must independently verify the provider panel. Both flat and paginated action inventories are supported, bounded by response size and 100 pages; incomplete/unknown action history fails closed. Latest operation remains reachable after deletion. Existing plan availability no longer gates rebuild; verified completed upgrades may supersede the purchase plan without editing original receipts. Node installation retains its five-minute admission lease; a separate per-IP active-checkpoint pointer protects Cloud operations without extending that lease. Node installation and replacement use per-IP coordination and existing cache checkpoints (three-hour expiry, refreshed with progress), protecting only affected addresses; rollback protection ends on explicit client acceptance or expiry of the existing resumable checkpoint. Expired workflow evidence requires operator review before destructive maintenance. DNS dependency verification remains fail-closed; no arbitrary 20-address limit. Final confirmation re-reads dependencies inside the same per-IP lease and rejects changed or expired previews. Cloud power and maintenance use the existing database cache to map an IP to the exact durable operation row before dispatch; only an active dispatched row blocks, irrespective of the three-hour Node workflow checkpoint. IPv4 protection reads both recorded addresses directly from its existing journal. Terminal rows release protection without waiting for a TTL. Before deployment, verify that earlier dispatched Cloud operations have been reconciled; the new address index cannot reconstruct historical addresses. Source CI and live operational acceptance remain separate.
+Operator approved narrowly scoped final hardening after reporting live ARI-05 tests. No new dependency, global lifecycle lock, migration, provider privileges or automatic provider retry. Explicit 4xx rejections in server operations release the consumed intent as failed; ambiguous outcomes remain blocked only for the affected server and can be manually reviewed after ten minutes, fresh terminal/idle provider evidence, and a private one-use operator confirmation. Reviewed is not success; never infer success or replay the previous request. The operator must independently verify the provider panel. Both flat and paginated action inventories are supported, bounded by response size and 100 pages; incomplete/unknown action history fails closed. Latest operation remains reachable after deletion. Existing plan availability no longer gates rebuild; verified completed upgrades may supersede the purchase plan without editing original receipts. Node installation retains its five-minute admission lease; a separate per-IP active-checkpoint pointer protects Cloud operations without extending that lease. Node installation and replacement use per-IP coordination and existing cache checkpoints (three-hour expiry, refreshed with progress), protecting only affected addresses; rollback protection ends on explicit client acceptance or expiry of the existing resumable checkpoint. Expired workflow evidence requires operator review before destructive maintenance. DNS dependency verification remains fail-closed; no arbitrary 20-address limit. Final confirmation re-reads dependencies inside the same per-IP lease and rejects changed or expired previews. Cloud power and maintenance use the existing database cache to map an IP to the exact durable operation row before dispatch; only an active dispatched row blocks, irrespective of the three-hour Node workflow checkpoint. Terminal rows release protection without waiting for a TTL. Before deployment, verify that earlier dispatched Cloud operations have been reconciled; the new address index cannot reconstruct historical addresses. Source CI and live operational acceptance remain separate.
 
 ## ARI-05B/C — rebuild, plan upgrade and safe delete (2026-11-24; source review pending)
 
@@ -48,7 +24,7 @@ Extend the same operations submenu and durable journal; separate default-OFF mai
 
 ## ARI-05 — Cloud server operations (2026-11-24; operator-approved)
 
-One «⚙️ عملیات سرور» submenu in the existing private root Cloud detail. ARI-05A source: state-dependent poweron, graceful shutdown and reboot, fresh identity and one-use confirmation, per-server durable journal, independent default-OFF `ARIANET_CLOUD_OPERATIONS_ENABLED`, GET-only matching action and final server state, and no blind replay. Reuse the existing IPv4 lock and block competing pending IPv4 operations; retain all previous Cloud detail actions. One additive journal migration is required before enablement; never drop populated history. A linked/live server may be interrupted only with explicit operator confirmation. No actual provider writes in development. Hard reset/poweroff are excluded.
+One «⚙️ عملیات سرور» submenu in the existing private root Cloud detail. ARI-05A source: state-dependent poweron, graceful shutdown and reboot, fresh identity and one-use confirmation, per-server durable journal, independent default-OFF `ARIANET_CLOUD_OPERATIONS_ENABLED`, GET-only matching action and final server state, and no blind replay. Reuse existing resource locks and block provider-side pending actions; retain all previous Cloud detail actions. One additive journal migration is required before enablement; never drop populated history. A linked/live server may be interrupted only with explicit operator confirmation. No actual provider writes in development. Hard reset/poweroff are excluded.
 
 Remaining independent ARI-05 scope: rebuild (select supported image, respect rebuild protection, main-disk loss, reverify SSH identity), change plan (stopped only, eligible upgrades, fresh IRR price and no shrinking), and delete (explicit irreversible confirmation, delete protection, prove no Node/Host/DNS dependencies, no automatic snapshot/resource deletion or protection removal). These are not implemented by ARI-05A. Use the same submenu and journal in subsequent reviewed PRs. See [official Cloud API](https://docs.ariaservice.net/en/cloud-api). Live operations require separate explicit confirmation and provider verification.
 
@@ -56,9 +32,7 @@ Remaining independent ARI-05 scope: rebuild (select supported image, respect reb
 
 ## Historical implementation record
 
-The earlier ARI-03A/03B/03C/03D sections below document the development sequence only. They are not active execution contracts. The single-flow contract at the top of this document is authoritative; legacy DNS-first and staged-confirmation paths are not supported.
-
-
+All ARI-03 delivery records below are historical. The CLEAN-01 retirement contract at the top is authoritative; no ARI-03 execution or recovery route remains.
 
 **Reference:** latest `master` after [PR #559](https://github.com/DenaSon/skynet/pull/559), commit `56ca4576b24969f7f246ea68f3456e7b779ed48b`.
 
@@ -101,11 +75,11 @@ live Cloudflare updates or proof of restored client connectivity.
 
 All listed PRs #548–#559 are merged on `master`. Source test success, Production deployment, live UI observation, provider write acceptance and actual client-connectivity verification are **five different evidence levels**. Do not call ARI-03 end-to-end accepted based on CI or the current read-only screens.
 
-## Actual application/configuration contract
+## Historical application/configuration contract (November 2026; superseded by CLEAN-01 and later delivery)
 
 - Provider API: `https://api.ariaservice.net/cloud/v1` (Cloud, **not** the separate VPS `/api/v1`).
 - One existing token, `ARIANET_CLOUD_READ_TOKEN`, is used for both Cloud GET and the guarded POST transport. Its scopes may include `cloud:servers:read` / `cloud:servers:write`, but token possession is **not** application authorization. `ARIANET_CLOUD_WRITE_TOKEN` is **obsolete** and no longer consumed.
-- Current config defaults: `ARIANET_CLOUD_TIMEOUT=10`, `ARIANET_CLOUD_WRITES_ENABLED=false`, `CLOUDFLARE_DNS_WRITES_ENABLED=false`. `REMNAWAVE_WRITES_ENABLED` is a pre-existing independent flag (example default `true`); do not change it globally simply to disable Arianet. The actual Runflare ENV must be verified separately.
+- Historical config defaults: `ARIANET_CLOUD_TIMEOUT=10`, `ARIANET_CLOUD_WRITES_ENABLED=false`, `CLOUDFLARE_DNS_WRITES_ENABLED=false`. `REMNAWAVE_WRITES_ENABLED` is a pre-existing independent flag (example default `true`); do not change it globally simply to disable Arianet. The actual Runflare ENV must be verified separately.
 - `ArianetCloudWriteClient` always rejects a Cloud POST in `production` **even if its flag is enabled**; the Admin Bot must not expose a Production Cloud POST control. This does not block continuation of an already verified v3 operation: its exact Cloud action ID and new IPv4 are already journaled, and the queue may perform the selected Node/DNS writes in Production when `REMNAWAVE_WRITES_ENABLED` and `CLOUDFLARE_DNS_WRITES_ENABLED` are enabled. The Arianet write gate is not rechecked and no second Cloud POST is sent.
 - Private trusted Super Admin only; not the Sales Bot, Deniz or a filtering-triggered automation. No token or raw provider response in bot messages/logs. One-use confirmations and actor-bound authorization remain required.
 - Existing tables: `arianet_cloud_node_links` (local one-to-one mapping), `arianet_cloud_ipv4_changes` (durable one-active-operation journal, plus `coordination_state` JSON checkpoint). Never drop populated journals or blindly retry uncertain writes.
@@ -327,108 +301,6 @@ presentation remain separate post-deploy checks; no live mapping is
 created automatically by this PR.
 
 
-## ARI-03A — Read-only IPv4 change preview (2026-11-23; PR)
-
-**Operator-approved scope:** Add one native Rich RTL «🔎 پیش‌نمایش تعویض IPv4»
-button to existing Cloud server details. For a private trusted Super Admin,
-read a fresh Cloud server snapshot and show its old IPv4, live
-`ip_change.allowed`, `pending`, `free_left`, number of previous changes and
-verified IRR fee. Read the existing Cloud Server ID ↔ Remnawave Node UUID
-mapping; show the Node management address and distinguish matching direct
-IPv4 from mismatched IPv4 and domain-based addresses. If a Node management
-hostname belongs to an existing allowed Cloudflare zone, reuse the existing
-`ManageCloudflareDns::replacementRecord` **GET-only** validation to show one
-unique editable A record's current IPv4 and proxy state. Any unavailable,
-ambiguous, out-of-zone or unsupported DNS remains **unverified**.
-
-**Safety boundary:** This is not execution readiness/authorization. The
-preview is not stored, creates no operation intent and contains **no**
-confirmation, submit, POST, PATCH or mutation route. No Cloud write Client,
-Remnawave update or Cloudflare write call is reached; all provider calls are
-GET. Display errors as unavailable, not absent; missing or non-IRR fees as
-unknown, not free. Show a warning about IP-change impact, direct IP Node
-address changes, and the incomplete scope of DNS discovery. Specifically,
-**subscription Host domains, external DNS, CDN/protocol targets, other
-Cloudflare records and actual connectivity are not exhaustively inspected**
-by ARI-03A, and therefore may require manual planning in ARI-03B/C.
-Never claim a positive match guarantees safe change or client reachability.
-
-**Acceptance:** Private root-only route isolation, safe Rich RTL and HTML
-fallback, exact source IP and fee display, native copy/current-IP button,
-refresh/back controls, tested Cloud/RW/Cloudflare GET-only integration,
-same/different/unavailable DNS, direct-IP and hostname cases, missing mapping,
-missing fee, denied and group requests; CI PHP 8.4, PHPStan, Pint and
-applicable MySQL smoke. Live Telegram/Runflare GET preview requires
-separate operator acceptance after deployment.
-
-**Explicitly out of scope:** Cloud IP replacement, Cloudflare DNS updates,
-Remnawave Node/Host address changes, purchase, root confirmation, automatic
-reconciliation/probes, persistent events, settings, ENV, database migrations,
-additional packages or new scheduler jobs. Keep `ARIANET_CLOUD_WRITES_ENABLED`
-false; ARI-03B and ARI-03C require independent operator approvals and PRs.
-
-
-## ARI-03B — Staging-only one-shot Cloud IPv4 write (2026-11-23)
-
-**Approved handoff:** ARI-03A has been confirmed visually on a real
-production Cloud server; Node `GermanyOVH` / `fr.coreflare.ir` currently
-points to its original IP. Changing this server's IP without coordinating DNS
-and Remnawave would disrupt active clients. ARI-03B therefore implements an
-**independently staged, non-production-only** write path, not production
-authorization. No Production write is permitted even if
-`ARIANET_CLOUD_WRITES_ENABLED` is accidentally enabled.
-
-**Application:** The trusted-root Admin Bot can (only in staging where the
-existing Cloud write transport is deliberately enabled) prepare one ten-minute,
-actor-bound Cloud IP-change confirmation. Before preparation and immediately
-before apply the Action reads a fresh Cloud/Node/managed-DNS snapshot,
-requiring a running Cloud server, public old IPv4, `ip_change.allowed=true`,
-`pending=false`, verified free quota, and an explicit valid IRR fee when
-quota is exhausted. The linked RW Node must have a matching direct IPv4 or an
-allowed, unique, unproxied Cloudflare A record matching the old IPv4. It also
-rejects stale price, quota, IP, Node or DNS changes. Confirmation must be
-one-time and cannot be shared between operators.
-
-**Durability:** A small additive `arianet_cloud_ipv4_changes` journal stores
-immutable old IP, baseline fee, fingerprint and a single active slot per Cloud
-server. Before any outgoing provider POST it durably marks a confirmation
-`reserved`. The ARI-01B transport then sends precisely one POST
-`/servers/{id}/actions/change_ipv4`, including `confirm_paid: true` only
-for a currently verified paid change. A 202 is `accepted`, not success.
-An uncertain timeout, 429, 5xx or malformed receipt remains blocked
-`uncertain`. A rejected/ambiguous result never triggers automatic retry.
-The only supported cancellation releases a **prepared, never-sent** token;
-accepted/uncertain operations stay reserved.
-
-**Reconciliation:** An operator requests a bounded GET of the exact
-`action_id`; require id, command and server resource identity to match.
-For action `success`, read the server's new public IPv4 and verify it differs
-from the old one. Mark `awaiting_coordination` and keep the active slot
-reserved; do not call this completed client connectivity. Missing identity,
-unverified IP, failed or uncertain actions require manual review, with no
-automatic write retry or DNS/Remnawave changes.
-
-**UI:** Rich RTL and authorized HTML fallback, with trusted Super Admin
-authorization on both callback and application. The prepare button is
-**absent on Production**. Native buttons for confirm/cancel, and operator
-status/reconcile are Admin-only; no Sales/Business bot routes added.
-
-**Safety & acceptance:** CI uses fake provider HTTP with exact single POST,
-staging-only gate, changed price/IP/Node/DNS, role revocation, replay,
-one-active-server DB constraint, definite/uncertain outcomes and GET
-reconciliation. MySQL migration/rollback, PHP 8.4, PHPStan and Pint required.
-Runflare Production must retain `ARIANET_CLOUD_WRITES_ENABLED=false` and
-`ARIANET_CLOUD_WRITE_TOKEN` unset. A controlled **disposable staging Cloud
-server** with verified independent DNS/Node setup and explicit operator
-approval is still required before any live API write; do not use the currently
-mapped Production server for a test.
-
-**Next ARI-03C (not authorized by this phase):** coordinate all assigned
-Remnawave Host endpoints, Node DNS, Cloudflare records and real client
-connectivity before permitting production IP replacement. Production
-execution remains hard-disabled in this phase. No new settings or ENV,
-background jobs, billing transactions or provider mutations are performed
-during deployment.
 ## ARI-01C — one Arianet API token, strict write gates (2026-11-23)
 
 The operator has one Arianet Cloud Bearer API token. Arianet documentation
@@ -446,148 +318,6 @@ non-production operation. Enabling write scopes on the existing token does not
 enable any server mutation. Do not alter live Production credentials or flags
 in this PR. A staging-only disposable server and separately authorized real
 test are still needed. Every existing GET remains available with the same token.
-## ARI-03C1 — Host/Node/DNS coordination impact audit (2026-11-23)
-
-**Operator-approved ARI-03C scope, first safe increment.** A private,
-trusted-root read-only report is linked from the existing Cloud IPv4 preview
-and summarizes all known Remnawave Host/Node and Cloudflare dependencies.
-The report reuses the current `PreviewAdminArianetIpv4Change`,
-`ChangeAdminArianetIpv4::status`, `ManageAdminNodes`,
-`ManageAdminHosts::replacementInventory` and the existing allowlisted
-`ManageCloudflareDns::replacementRecord` GET checks. No alternative
-provider adapter, no extra API credentials, no new dependency or scheduler.
-
-**Evidence and bounded behavior:** For the linked Node, inspect its live
-profile, inbounds, management address/port and its complete bounded Host
-inventory (up to 300 hosts). Include explicitly assigned Hosts, direct-IP
-endpoints, managed unique A records and management DNS. Host membership
-shared with peers, legacy Hosts without confirmed Node membership,
-unverified DNS, mismatched IP, unsafe Proxy on management DNS,
-peer-Node endpoint overlap and unsafe/unavailable provider data all block a
-clean report. Incomplete Host/DNS ownership is **not** interpreted as an
-empty/nonexistent dependency. Limit summarized Host and DNS details to ten;
-do not N+1 query every unrelated Host hostname. An existing
-`awaiting_coordination` IPv4 change is read by ID and its old/new IPs
-are shown separately, requiring the live Cloud IPv4 to match the new IP.
-Missing or ambiguous data is displayed as requiring manual review.
-
-**User experience:** Native Rich RTL summary and escaped Host/DNS tables,
-same authorized HTML fallback and refresh/back controls. No technical phase
-names, raw tokens/provider envelopes, or implicit success promise in the UI.
-The report makes clear that a clean match does **not** attest actual client
-reachability, CDN targets, out-of-zone/external DNS or comprehensive packet
-routing. A non-root/group request never reads provider data.
-
-**No writes in ARI-03C1:** This phase only analyzes dependencies and does
-not mutate Cloudflare A records, Remnawave Node/Host state, the Cloud IPv4
-or billing. `ARIANET_CLOUD_WRITES_ENABLED=false` in Production remains
-mandatory; the write transport remains hard-blocked there. A subsequent
-**ARI-03C2** needs a separately reviewed staged, durable step-by-step
-DNS/Host/Node coordination and operator-verified client connection test
-before any permission for Production IPv4 operations. The existing
-NW-05 replacement write checkpoints should be reused rather than
-duplicating their logic. Never auto-retry ambiguous DNS or Provider writes.
-
-**Acceptance:** PHP 8.4 full suite, PHPStan, Pint, disposable MySQL
-smoke, Admin-only route inventory, provider GET-only assertions, live-shape
-Host/DNS/Node fixtures, shared and ambiguous Host detection, Cloud
-post-change target read, missing mapping, denied/groups and native Rich
-rendering. Real Telegram and DNS inventory QA after release remains
-operator evidence separate from CI.
-
-## ARI-03C2 — staging-only durable DNS/Host/Node coordination (2026-11-23)
-
-**Approved incremental implementation:** The operator verified the ARI-03C1
-real Telegram impact audit: seven Host entries, including endpoints associated
-with other providers/regions, one direct-IP Host on a different IPv4, and
-A records for UAE and Netherlands that do not point to the Arianet server.
-This is **NOT** sufficient evidence to mutate those Hosts or DNS records.
-The current audit correctly reports "نیازمند رسیدگی" and must fail closed
-for a staged coordination preparation. No ownership inference from shared
-Profile/Inbound or an apparently similar hostname may override conflicting
-Remote Node/Host membership.
-
-**Execution boundary:** ARI-03C2 is available only outside Production,
-and only with the *existing* Remnawave and Cloudflare independently gated
-write transports deliberately enabled. The Arianet Cloud API write switch
-remains default OFF; the Cloud write transport and this coordination action
-are both hard-blocked in Production. No new secrets, API connectors, queue
-jobs or schedulers. No live Provider requests occur as part of CI/deployment.
-
-**Plan preparation:** Only after ARI-03B has a durable active status
-`awaiting_coordination` with a verified *new* Cloud IPv4 may the trusted
-private root prepare this plan. Reuse the ARI-03C1 GET impact audit and
-current `ManageAdminNodes`, `ManageAdminHosts`, `ManageCloudflareDns`
-snapshots. Reject *all* reported issues, ambiguous legacy/shared Host
-membership, DNS content different from the immutable old IPv4, wrong Node
-mapping, unavailable records and non-public IPv4. Save the bounded, exact
-expected provider identities and ordered DNS → direct-IP Host → direct-IP
-Node steps in an additive JSON column of the existing durable
-`arianet_cloud_ipv4_changes` row. Do not create a parallel lifecycle.
-
-**One-step execution:** A root must explicitly press the next individual
-step button. Re-check the Cloud and complete Node/Host inventory plus
-current step identity under the existing Cloud operation lock. Mark that
-step `uncertain` durably **before** the first provider mutation. Reuse
-`ManageCloudflareDns::changeA` with strict A-record uniqueness and
-preserved Proxy, `ManageAdminHosts::updateReplacementAddress` for
-direct-IP Hosts, and `ManageAdminNodes::updateReplacementAddress` for
-direct-IP Nodes. The existing Actions revalidate protected identities.
-After every mutation independently GET-confirm the desired new IPv4 and
-protected fields, marking the step verified; never replay a consumed step
-callback. If the HTTP response or PHP process fails, leave it uncertain,
-and let the operator reconcile **only with GET**, never automatic retry.
-Do not automatically roll back partially applied provider settings.
-
-**Operator acceptance:** After all steps verify, mark
-`awaiting_client_test`. The operator must independently test a real
-client through an affected connection before explicitly accepting. Recheck
-Node connection and all DNS/Host/Node endpoints before completing the
-journal and releasing its active Cloud server reservation. Do not equate
-Remnawave connected status with proof of actual client traffic.
-
-**Safety gaps and release:** The production VPS may not be used as a
-disposable test target; authorization of any live Cloud/CF/RW mutation
-requires separate explicit operator approval. The app implements only
-staging execution for this milestone. Real client, CDN/external DNS,
-filtering and transport quality must be tested independently.
-The current seven-Host ambiguous production audit blocks any attempt
-to prepare/execute a coordination plan. Fix membership/assignment
-evidence through the normal reviewed operations, not by forcing the
-write flow. Testing uses fake HTTP/Telegram/MySQL (not real Provider)
-plus CI PHP 8.4, PHPStan, Pint and MySQL/rollback. Production must
-keep `ARIANET_CLOUD_WRITES_ENABLED=false` and all other provider
-write gates at their existing approved values. No ENV changes required
-for read-only Prod UI.
-
-## ARI-03C ownership correction — shared Profiles are not Host ownership
-
-The production audit showed UAE, NL and a direct-IP Host belonging to
-other servers among seven Cloud Node dependencies because empty Host
-membership was treated as a match when a Config Profile/Inbound was shared.
-Profiles and Inbounds are reusable across Nodes, NOT ownership evidence.
-
-- Host explicitly assigned to selected Node UUID: included. Multiple Node
-  membership stays shared/blocked until resolved.
-- Host with empty Node membership and exact old IP or Node hostname:
-  included as legacy/ambiguous and blocked pending manual verification.
-- Host explicitly assigned only to another Node: excluded and counted
-  separately, though exact address collisions still block.
-- Host with empty membership and another endpoint: excluded and counted
-  separately, even if its Profile/Inbound matches the selected Node.
-  Any such matching Profile/Inbound leaves the overall audit BLOCKED until
-  actual Host ownership is verified, rather than incorrectly declaring ready.
-- UI separates explicitly assigned, shared, ambiguous and unrelated counts;
-  unrelated Host domains do not trigger any DNS checks.
-
-ARI-03C2 continues to fail closed when Host assignment is unresolved, and
-revalidates membership before each write. No Provider writes, ENV, schema,
-dependencies or payment changes. Verify the actual Frankfurt Host assignment
-in Remnawave before any live node replacement or production operation.
-
-
----
-
 ## ARI-04 — Cloud VPS purchase and existing Node replacement (live acceptance pending)
 
 **User goal recorded on 2026-11-23:** exercise an actual Arianet Cloud Write by purchasing **one** Cloud VPS **inside the private Admin Bot**, then using it to replace one existing Remnawave Node while retaining the Node's identity and client configurations. This expresses the future product goal, **not approval to charge the Arianet account, enable Production writes, modify real DNS/Remnawave data or retire a server now**.
@@ -774,9 +504,8 @@ Four independently reviewed phases: (1) reservation lifecycle and live ownership
 
 ### Phase 1 — scoped reservation lifecycle
 
-- A historical primary IPv4 coordination can be superseded on an exact old/new IP conflict only from a freshly verified current server context, when the former server has a positively verified provider not-found response and the saved coordination has no unresolved claimed step. Compare the exact journal checkpoint before releasing the reservation; preserve the row, action receipt, old/new addresses and coordination history. Never use list absence or age alone as proof. Unknown or still active paid outcomes, uncertain claimed steps and same-server conflicts retain their protection. A provider read failure cannot authorize release. Generic Node-only checks without Cloud ownership context retain their existing safeguards.
 - Independent counter resets and Node ordering retain their existing authorization, confirmation and ordinary short resource locks.
-- Verify recycled addresses, live/missing/unavailable former servers, uncertain steps and independent Node actions. Existing journal rows are not erased; no real provider mutation in development. CI and production acceptance are separate. Unresolved old claimed steps require a safe recovery path in phase 3, not blind release.
+- Keep exact resource identity, ordinary operation journals and existing safety checks. Retired primary-IP receipts are archived, not admission locks; resolve all outstanding actions before deploying CLEAN-01.
 
 ### Phase 2 — shared cutover and bounded continuation
 
@@ -786,11 +515,9 @@ Manual activation and NW-05 replacement retain exact approved targets, source/de
 
 Store sanitized failure evidence in existing operation receipts, including classification, allowlisted message, HTTP status and safe source metadata when available. Preserve existing GET-only reconciliation, ownership checks, manual review and uncertain-write protection for ordinary operations. No new schema, lock, queue, dependency or live write.
 
-Historical primary IPv4 claims: the existing owner-only GET reconciliation can review a claim only after at least ten minutes without a checkpoint change, an exact authoritative former-server not-found response and exact target observation at the approved new address. Store the reviewed step index and a non-executable historical stage; keep the original uncertain claim and do not capture a Node bank allocation or dispatch another write. The phase-1 current-owner guard may retire only this exact reviewed claim after freshly verified different-server context and a repeated authoritative missing-server response; preserve CAS and all history. Mismatching, inaccessible and younger claims stay protected. Primary coordination failures retain sanitized reason/HTTP/target stage in the existing journal. No new mutation route or lock.
-
 ### Phase 4A — source fault-injection and regression (operator-approved, 2026-12-05)
 
-Reuse existing fake-HTTP/guest/queue suites and disposable SQLite/MySQL CI. Verify rejected and ambiguous manual paid requests retain sanitized diagnostics. Exercise former-server 503 and non-authoritative 404, exact target mismatch, quiet window, reappearance before retirement and verified-current-owner release; keep the original claim and bank history. Existing interruption, lease contention, cache-loss, transient read, per-target mutation count, manual purchase, ownership/RBAC and cleanup tests remain required. These are source simulations, not a hard-kill of a real worker or live provider acceptance. No new schema, queue, dependency, lock, paid action or deployment setting.
+Reuse existing fake-HTTP/guest/queue suites and disposable SQLite/MySQL CI. Verify rejected and ambiguous manual paid requests retain sanitized diagnostics. Keep exact target mismatch, uncertain ordinary writes and bank history coverage. Existing interruption, lease contention, cache-loss, transient read, per-target mutation count, manual purchase, ownership/RBAC and cleanup tests remain required. These are source simulations, not a hard-kill of a real worker or live provider acceptance. No new schema, queue, dependency, lock, paid action or deployment setting.
 
 ### Phase 4B — live acceptance (separate approval required)
 

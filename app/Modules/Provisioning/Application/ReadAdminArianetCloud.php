@@ -301,12 +301,7 @@ final readonly class ReadAdminArianetCloud
             'ipv6' => self::ip($row['ipv6'] ?? null, FILTER_FLAG_IPV6),
             'diskGb' => self::nonnegative($row['disk_gb'] ?? null),
             'planId' => self::positive($row['plan_id'] ?? null),
-            'changeAllowed' => is_bool($change['allowed'] ?? null) ? $change['allowed'] : null,
-            'freeLeft' => self::nonnegative($change['free_left'] ?? null),
-            'changeUsed' => self::nonnegative($change['used'] ?? null),
             'pending' => is_bool($change['pending'] ?? null) ? $change['pending'] : null,
-            'changeFeeRials' => ($change['currency'] ?? null) === 'IRR'
-                ? self::nonnegative($change['fee'] ?? null) : null,
         ];
     }
 

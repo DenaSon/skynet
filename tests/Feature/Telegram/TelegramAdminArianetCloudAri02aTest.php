@@ -23,7 +23,6 @@ const ARI2_SERVER_ID = 101305418924;
 beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['991901', '991902']);
     config()->set('services.arianet_cloud.read_token', 'readonly-fixture-key');
-    config()->set('services.arianet_cloud.writes_enabled', false);
     config()->set('services.arianet_cloud.write_token', null);
     Http::preventStrayRequests();
 });
@@ -238,7 +237,7 @@ it('renders the bounded Cloud inventory as native RTL Rich and preserves paging/
     Http::assertSentCount(2);
 });
 
-it('renders server details with safe copy button, real IP fee and explicit read-only navigation', function (): void {
+it('renders server details with safe copy button and no retired IP-change navigation', function (): void {
     ari2Root();
     ari2Fake();
 
@@ -250,10 +249,11 @@ it('renders server details with safe copy button, real IP fee and explicit read-
 
             return str_contains($html, '۶۲') === false
                 && str_contains($html, '62.144.51.204')
-                && str_contains($html, '۲۵۰٬۰۰۰ تومان')
+                && ! str_contains($html, 'هزینه تعویض بعدی')
                 && str_contains($keyboard, '"copy_text":{"text":"62.144.51.204"}')
                 && ari2Has($request, 'ari2:cost:'.ARI2_SERVER_ID.':1')
                 && ari2Has($request, 'ari2:history:'.ARI2_SERVER_ID.':1:1')
+                && ! str_contains($keyboard, 'ari4:')
                 && ! str_contains($keyboard, 'change_ipv4')
                 && ! str_contains($keyboard, 'confirm_paid');
         }, index: 1);

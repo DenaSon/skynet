@@ -19,7 +19,6 @@ beforeEach(function (): void {
     config()->set('services.arianet_cloud.operations_enabled', true);
     config()->set('services.arianet_cloud.maintenance_enabled', true);
     config()->set('services.arianet_cloud.purchase_enabled', false);
-    config()->set('services.arianet_cloud.writes_enabled', false);
     Http::preventStrayRequests();
 });
 

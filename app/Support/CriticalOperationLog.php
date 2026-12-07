@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Support;
 
 use App\Interfaces\Telegram\Notifications\DispatchOperationalAlert;
-use App\Modules\Provisioning\Application\ArianetIpv4ReviewRequired;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudActionFailed;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteRejected;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteUncertain;
@@ -401,7 +400,7 @@ final class CriticalOperationLog
             }
         }
 
-        if (in_array($event, ['ipv4_change', 'node_replacement', 'cloud_purchase', 'cloud_operation', 'node_installation', 'node_operation', 'host_operation', 'dns_operation'], true)) {
+        if (in_array($event, ['node_replacement', 'cloud_purchase', 'cloud_operation', 'node_installation', 'node_operation', 'host_operation', 'dns_operation'], true)) {
             $context += self::infrastructureDetails($exception);
         }
         if (self::validTarget($targetId)) {
@@ -432,11 +431,6 @@ final class CriticalOperationLog
     public static function infrastructureFailureDetails(Throwable $exception): array
     {
         $details = ['reason_code' => self::reason($exception)] + self::infrastructureDetails($exception);
-        for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
-            if ($cause instanceof ArianetIpv4ReviewRequired) {
-                $details['blocking_server_id'] = $cause->serverId;
-            }
-        }
         for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
             $status = self::diagnosticHttpStatus($cause);
             if ($status === null && $cause instanceof ArianetCloudWriteRejected

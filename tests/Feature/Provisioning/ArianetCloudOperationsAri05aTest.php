@@ -20,7 +20,6 @@ beforeEach(function (): void {
     config()->set('services.arianet_cloud.read_token', 'ari05a-fixture');
     config()->set('services.arianet_cloud.operations_enabled', true);
     config()->set('services.arianet_cloud.purchase_enabled', false);
-    config()->set('services.arianet_cloud.writes_enabled', false);
     Http::preventStrayRequests();
 });
 
@@ -107,7 +106,6 @@ it('ARI-05A blocks replay of an uncertain operation and does not accept unsuppor
 it('ARI-05A isolates the power switch from other Cloud write permissions', function (): void {
     ari05aFake();
     config()->set('services.arianet_cloud.operations_enabled', false);
-    config()->set('services.arianet_cloud.writes_enabled', true);
     config()->set('services.arianet_cloud.purchase_enabled', true);
     expect(fn () => app(ArianetCloudWriteClient::class)->powerAction(918, 'reboot'))->toThrow(RuntimeException::class);
     Http::assertNothingSent();
@@ -222,23 +220,4 @@ it('ARI-06 retains exact active Cloud address protection after workflow cache ex
     $ops->prepare($actor->id, 918, 'reboot');
     ManageAdminArianetOperations::assertNoHostOperation('194.5.192.133');
     expect(collect(Http::recorded())->filter(fn (array $entry): bool => $entry[0]->method() === 'POST'))->toHaveCount(1);
-});
-
-it('ARI-06 protects both recorded IPv4 addresses only while the durable change is active', function (): void {
-    $actor = ari05aRoot();
-    $id = DB::table('arianet_cloud_ipv4_changes')->insertGetId([
-        'cloud_server_id' => 918, 'active_server_id' => 918, 'actor_user_id' => $actor->id,
-        'token_hash' => str_repeat('a', 64), 'snapshot_hash' => str_repeat('b', 64),
-        'old_ipv4' => '194.5.192.133', 'new_ipv4' => '194.5.192.134',
-        'fee_rials' => 0, 'free_left' => 1, 'status' => 'awaiting_coordination',
-        'expires_at' => now()->subHours(4), 'created_at' => now()->subHours(5), 'updated_at' => now()->subHours(4),
-    ]);
-
-    expect(fn () => ManageAdminArianetOperations::assertNoHostOperation('194.5.192.133'))->toThrow(RuntimeException::class)
-        ->and(fn () => ManageAdminArianetOperations::assertNoHostOperation('194.5.192.134'))->toThrow(RuntimeException::class);
-    ManageAdminArianetOperations::assertNoHostOperation('194.5.192.135');
-
-    DB::table('arianet_cloud_ipv4_changes')->where('id', $id)->update(['active_server_id' => null, 'status' => 'completed']);
-    ManageAdminArianetOperations::assertNoHostOperation('194.5.192.133');
-    ManageAdminArianetOperations::assertNoHostOperation('194.5.192.134');
 });

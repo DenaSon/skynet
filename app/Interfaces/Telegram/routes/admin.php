@@ -11,10 +11,6 @@ use App\Interfaces\Telegram\Support\AdminAnnouncementsUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudLinksUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudUi;
 use App\Interfaces\Telegram\Support\AdminArianetFloatingIpUi;
-use App\Interfaces\Telegram\Support\AdminArianetIpv4CoordinationUi;
-use App\Interfaces\Telegram\Support\AdminArianetIpv4DependenciesUi;
-use App\Interfaces\Telegram\Support\AdminArianetIpv4PreviewUi;
-use App\Interfaces\Telegram\Support\AdminArianetIpv4WriteUi;
 use App\Interfaces\Telegram\Support\AdminArianetPurchaseUi;
 use App\Interfaces\Telegram\Support\AdminBusinessReportUi;
 use App\Interfaces\Telegram\Support\AdminCloudflareDnsUi;
@@ -679,96 +675,6 @@ $bot->onCallbackQueryData('metrics:page:{days}:{page}', function (Nutgram $bot, 
 
 $bot->onCommand('servers', function (Nutgram $bot): void {
     app(AdminProviderOverviewUi::class)->show($bot);
-});
-
-// ARI-03: one automatic Node-IP then Cloudflare-DNS continuation.
-$bot->onCallbackQueryData('ari7:status:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:continue:{id}:{page}:{operationId}', function (Nutgram $bot, string $id, string $page, string $operationId): void {
-    app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'continue', $id, $page, $operationId);
-})->whereNumber('id')->whereNumber('page')->whereNumber('operationId');
-$bot->onCallbackQueryData('ari7:reconcile:{id}:{page}:{operationId}', function (Nutgram $bot, string $id, string $page, string $operationId): void {
-    app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'reconcile', $id, $page, $operationId);
-})->whereNumber('id')->whereNumber('page')->whereNumber('operationId');
-
-$bot->onCallbackQueryData('ari7:recover:{id}:{page}:{operationId}', function (Nutgram $bot, string $id, string $page, string $operationId): void {
-    app(AdminArianetIpv4CoordinationUi::class)->act($bot, 'recover', $id, $page, $operationId);
-})->whereNumber('id')->whereNumber('page')->whereNumber('operationId');
-$bot->onCallbackQueryData('ari7:recover-confirm:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
-    app(AdminArianetIpv4CoordinationUi::class)->confirmRecovery($bot, $id, $page, $token);
-})->whereNumber('id')->whereNumber('page');
-
-// Stale keyboards only refresh the current status; they cannot authorize writes.
-$bot->onCallbackQueryData('ari7:plan:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:continue:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:reconcile:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:step:{id}:{page}:{index}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $index, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:verify-manual:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:accept:{id}:{page}:{operationId}:{version}', function (Nutgram $bot, string $id, string $page, string $operationId, string $version): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:prepare:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:plan:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:continue:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:step:{id}:{page}:{index}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:reconcile:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-$bot->onCallbackQueryData('ari7:accept:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4CoordinationUi::class)->show($bot, $id, $page);
-})->whereNumber('id')->whereNumber('page');
-
-// ARI-03C: root-only GET impact audit of related Nodes, Hosts and DNS.
-$bot->onCallbackQueryData('ari6:impact:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4DependenciesUi::class)->show($bot, $id, $page);
-});
-
-// ARI-03: private one-use IPv4 confirmation and read-only recovery.
-$bot->onCallbackQueryData('ari5:begin:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4WriteUi::class)->prepare($bot, $id, $page);
-});
-$bot->onCallbackQueryData('ari5:apply:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
-    app(AdminArianetIpv4WriteUi::class)->apply($bot, $id, $page, $token);
-});
-$bot->onCallbackQueryData('ari5:cancel:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
-    app(AdminArianetIpv4WriteUi::class)->cancel($bot, $id, $page, $token);
-});
-$bot->onCallbackQueryData('ari5:status:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4WriteUi::class)->status($bot, $id, $page);
-});
-$bot->onCallbackQueryData('ari5:reconcile:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4WriteUi::class)->status($bot, $id, $page, true);
-});
-
-$bot->onCallbackQueryData('ari5:review:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4WriteUi::class)->review($bot, $id, $page);
-});
-$bot->onCallbackQueryData('ari5:close:{id}:{page}:{token}', function (Nutgram $bot, string $id, string $page, string $token): void {
-    app(AdminArianetIpv4WriteUi::class)->closeReview($bot, $id, $page, $token);
-});
-
-// ARI-03A: root-only read-only IPv4 change preview (no confirmation or writes).
-$bot->onCallbackQueryData('ari4:preview:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
-    app(AdminArianetIpv4PreviewUi::class)->show($bot, $id, $page);
 });
 
 // ARI-02B: local Cloud/Node identity mapping with one-use root confirmation.

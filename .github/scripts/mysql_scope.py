@@ -49,7 +49,6 @@ CRM_TESTS = {
 }
 
 NETWORK_TESTS = {
-    "tests/Feature/Provisioning/ArianetIpv4CoordinationAri03c2Test.php",
     "tests/Feature/Provisioning/ArianetFloatingIpOperationsTest.php",
     "tests/Feature/Provisioning/NetworkIpRegistryTest.php",
     "tests/Feature/Provisioning/ReadNetworkIpRegistryTest.php",

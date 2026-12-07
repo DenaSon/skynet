@@ -414,34 +414,6 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     // ARI-04C: private readiness and supervised replacement handoff.
     $expected['ADMIN'][] = 'callback:ari8:ready:{id}:{page}';
     $expected['ADMIN'][] = 'callback:ari8:r:{id}:{uuid}';
-    // ARI-03: one automatic Node/DNS flow; stale versioned callbacks are read-only.
-    foreach ([
-        'status:{id}:{page}',
-        'continue:{id}:{page}:{operationId}', 'reconcile:{id}:{page}:{operationId}',
-        'recover:{id}:{page}:{operationId}', 'recover-confirm:{id}:{page}:{token}',
-        'plan:{id}:{page}:{operationId}:{version}', 'plan:{id}:{page}',
-        'prepare:{id}:{page}',
-        'continue:{id}:{page}:{operationId}:{version}', 'continue:{id}:{page}',
-        'reconcile:{id}:{page}:{operationId}:{version}', 'reconcile:{id}:{page}',
-        'step:{id}:{page}:{index}:{operationId}:{version}', 'step:{id}:{page}:{index}',
-        'verify-manual:{id}:{page}:{operationId}:{version}',
-        'accept:{id}:{page}:{operationId}:{version}', 'accept:{id}:{page}',
-    ] as $name) {
-        $expected['ADMIN'][] = 'callback:ari7:'.$name;
-    }
-    // ARI-03C: read-only Cloud/Node/Host/DNS impact audit, Admin Bot only.
-    $expected['ADMIN'][] = 'callback:ari6:impact:{id}:{page}';
-    // ARI-03B: staged, root-confirmed one-shot Cloud IPv4 change, never Sales.
-    foreach ([
-        'begin:{id}:{page}', 'apply:{id}:{page}:{token}',
-        'cancel:{id}:{page}:{token}', 'status:{id}:{page}',
-        'reconcile:{id}:{page}', 'review:{id}:{page}',
-        'close:{id}:{page}:{token}',
-    ] as $name) {
-        $expected['ADMIN'][] = 'callback:ari5:'.$name;
-    }
-    // ARI-03A: private GET-only IPv4 change preview (no provider writes).
-    $expected['ADMIN'][] = 'callback:ari4:preview:{id}:{page}';
     // ARI-02B: local Cloud-to-Node mapping confirmation is root-only.
     foreach ([
         'nodes:{id}:{parent}:{page}', 'pick:{id}:{parent}:{index}:{token}',
@@ -507,8 +479,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(457)
-        ->and(count(array_unique($legacy)))->toBe(457);
+        ->and(count($legacy))->toBe(431)
+        ->and(count(array_unique($legacy)))->toBe(431);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

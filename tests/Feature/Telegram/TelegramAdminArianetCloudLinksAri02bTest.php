@@ -31,7 +31,6 @@ beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['991901', '991902']);
     config()->set('services.arianet_cloud.read_token', 'ari3-read-secret');
     config()->set('services.arianet_cloud.write_token', null);
-    config()->set('services.arianet_cloud.writes_enabled', false);
     config()->set('services.remnawave.url', 'https://rw.ari3.test');
     config()->set('services.remnawave.token', 'ari3-rw-read-secret');
     config()->set('services.remnawave.writes_enabled', false);
