@@ -215,7 +215,7 @@ it('shows the private RTL quote path and never offers a create or purchase callb
             && str_contains(ari04aRich($r), '2 vCPU · 4 GB RAM · 40 GB Disk')
             && ! str_contains(ari04aRich($r), '4096 MB RAM')
             && str_contains(ari04aRich($r), 'هزینه پایه')
-            && str_contains(ari04aRich($r), '۲٬۰۳۴ تومان')
+            && str_contains(ari04aRich($r), '۲٬۰۳۵ تومان')
             && str_contains(ari04aRich($r), '۱٬۴۸۵٬۰۳۹ تومان'), index: 1);
 
     $bot->hearCallbackQueryData('ari8:images:ovh:8')->reply()

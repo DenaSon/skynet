@@ -533,13 +533,12 @@ final readonly class ManageAdminArianetOperations
                 || ! in_array($server['status'], ['running', 'off', 'stopped', 'powered_off', 'poweredoff'], true)) {
                 throw new RuntimeException('Cloud server maintenance state cannot be verified.');
             }
-            if ($operation === 'delete' || $operation === 'rebuild') {
-                $protection = $operation === 'delete' ? 'protection_delete' : 'protection_rebuild';
-                if (($server[$protection] ?? null) !== false || $link !== null) {
-                    throw new RuntimeException('Server protection or Node link blocks this operation.');
-                }
-                $this->assertUnused($actor, $server);
+            $protection = $operation === 'delete' ? 'protection_delete' : 'protection_rebuild';
+            if (($server[$protection] ?? null) !== false || $link !== null) {
+                throw new RuntimeException('Server protection or Node link blocks this operation.');
             }
+            $this->assertUnused($actor, $server);
+
             if ($operation === 'rebuild') {
                 if (! in_array($target, array_column($this->choices($actor, $serverId, $operation), 'value'), true)) {
                     throw new RuntimeException('Cloud system image cannot be verified.');
