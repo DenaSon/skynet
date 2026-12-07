@@ -1588,11 +1588,11 @@ it('ARI-04C carries the verified purchase to NW-02 and refuses stale queued dest
     expect(nw05MutationCount())->toBe(0);
 });
 
-it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actual concurrent execution', function (): void {
+it('ignores retired Cloud IPv4 history and NW-05 receipts but protects actual concurrent execution', function (): void {
     $ready = nw05ReplacementReady();
     DB::table('arianet_cloud_ipv4_changes')->insert([
         'cloud_server_id' => 101244544731,
-        'active_server_id' => 101244544731,
+        'active_server_id' => null,
         'actor_user_id' => $ready['actor']->id,
         'token_hash' => hash('sha256', 'nw05-stale'),
         'snapshot_hash' => hash('sha256', 'nw05-stale-snapshot'),
@@ -1600,7 +1600,7 @@ it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actua
         'new_ipv4' => NW05_OLD_IP,
         'fee_rials' => 0,
         'free_left' => 1,
-        'status' => 'awaiting_coordination',
+        'status' => 'completed',
         'action_id' => 229,
         'expires_at' => now()->addMinutes(10),
         'created_at' => now(),
@@ -1622,7 +1622,7 @@ it('ignores historical Cloud IPv4 journals and NW-05 receipts but protects actua
     expect($action->progress($ready['actor']->id, $ready['id'])['stage'])->toBe('completed')
         ->and($api->node['address'])->toBe(NW05_NEW_IP)
         ->and(nw05MutationCount())->toBe(3)
-        ->and(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('awaiting_coordination')
+        ->and(DB::table('arianet_cloud_ipv4_changes')->value('status'))->toBe('completed')
         ->and(Cache::get('nw05:host:'.NW05_NEW_IP))->toBeNull();
     Cache::forget('nw02:active-host:'.NW05_OLD_IP);
     ManageAdminArianetOperations::assertHostAvailable(NW05_OLD_IP);

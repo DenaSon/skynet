@@ -180,7 +180,9 @@ final class ArianetCloudWriteClient
             }
         } elseif ($path === '/servers') {
             if (config('services.arianet_cloud.purchase_enabled') !== true) {
-                throw new RuntimeException('Arianet Cloud purchase is disabled.');
+                throw new RuntimeException(app()->environment('production')
+                    ? 'Cloud server creation is disabled in production.'
+                    : 'Arianet Cloud purchase is disabled.');
             }
         } elseif (preg_match('~^/servers/[1-9][0-9]*/actions/(rebuild|change_plan)$~D', $path) === 1
             || ($method === 'DELETE' && preg_match('~^/servers/[1-9][0-9]*\?keep_backups=false&delete_snapshots=false$~D', $path) === 1)) {
