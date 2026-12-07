@@ -474,10 +474,6 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:fip3:guest:{id}:{operation}';
     $expected['ADMIN'][] = 'callback:f4:list:{uuid}:{page}';
     $expected['ADMIN'][] = 'callback:f4:pick:{uuid}:{id}';
-    // Smart rotation is private Admin only.
-    foreach (['begin:{uuid}', 'pick:{uuid}:{id}', 'confirm:{id}:{token}', 'cancel:{id}:{token}', 'status:{id}', 'resume:{id}', 'inspect:{id}', 'close:{id}', 'accept:{id}'] as $route) {
-        $expected['ADMIN'][] = 'callback:f5:'.$route;
-    }
     // SUP-DIAG-01: root-only, owner-verified customer diagnostics never register in Sales.
     $expected['ADMIN'][] = 'callback:sd:{kind}:{id}:{orderId}:{userPage}:{mode}:{servicePage}:{days}';
     $expected['SALES'][] = 'photo:*';

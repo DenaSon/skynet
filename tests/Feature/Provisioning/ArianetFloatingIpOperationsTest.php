@@ -5,8 +5,6 @@ declare(strict_types=1);
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageAdminArianetFloatingIps;
-use App\Modules\Provisioning\Application\ManageSmartFloatingIpRotation;
-use App\Modules\Provisioning\Application\NetworkIpRegistry;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudWriteClient;
 use App\Modules\Provisioning\Infrastructure\NodeSetup\FloatingIpv4Guest;
 use App\Modules\Provisioning\Jobs\ContinueFloatingIpAssignmentJob;
@@ -15,7 +13,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Mockery\MockInterface;
 use SergiX44\Nutgram\Nutgram;
@@ -29,7 +26,6 @@ beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['996501', '996502']);
     config()->set('services.arianet_cloud.read_token', 'fip02-fixture');
     config()->set('services.arianet_cloud.floating_operations_enabled', true);
-    config()->set('services.arianet_cloud.smart_rotation_enabled', true);
     config()->set('services.arianet_cloud.writes_enabled', false);
     config()->set('services.arianet_cloud.purchase_enabled', false);
     config()->set('services.arianet_cloud.operations_enabled', false);
@@ -373,130 +369,6 @@ it('FIP-03 never replays uncertain SSH writes and reconciles removal by inspecti
         ->and(fip02Mutations())->toBe(0);
 });
 
-it('FIP-05A blocks a bank duplicate at strict assignment preparation and again at confirmation without changing the manual path', function (): void {
-    fip02Fake();
-    $actor = fip02Root();
-    $ops = app(ManageAdminArianetFloatingIps::class);
-    $intent = $ops->prepareOperation($actor->id, 81, 'assign', 90, strictBank: true);
-    app(NetworkIpRegistry::class)->registerManual(['8.8.8.8'], NetworkIpRegistry::HEALTH_LIKELY);
-
-    expect(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class)
-        ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('expired')
-        ->and(fn () => $ops->prepareOperation($actor->id, 81, 'assign', 90, strictBank: true))->toThrow(RuntimeException::class)
-        ->and(fip02Mutations())->toBe(0);
-
-    $manual = $ops->prepareOperation($actor->id, 81, 'assign', 90);
-    $ops->confirm($actor->id, $manual['id'], $manual['token']);
-    expect(fip02Mutations())->toBe(1);
-});
-
-it('FIP-05A records a purchased duplicate and its bank evidence without assigning, buying again or exposing the parent to manual actions', function (): void {
-    Log::spy();
-    config()->set('telegram_notifications.operational_alerts_enabled', false);
-    fip02Fake();
-    $actor = fip02Root();
-    $other = fip02Root(996502);
-    config()->set('services.arianet_cloud.floating_guest_enabled', true);
-    config()->set('services.remnawave.writes_enabled', true);
-    $ops = app(ManageAdminArianetFloatingIps::class);
-    $purchase = $ops->preparePurchase($actor->id, 'ovh');
-    $ops->confirm($actor->id, $purchase['id'], $purchase['token']);
-    app(NetworkIpRegistry::class)->registerManual(['8.8.8.8'], NetworkIpRegistry::HEALTH_LIKELY);
-    $id = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
-        'actor_user_id' => $actor->id,
-        'active_key' => 'rotation:90',
-        'operation' => 'rotation',
-        'token_hash' => hash('sha256', 'parent-fixture'),
-        'snapshot' => json_encode([
-            'childId' => $purchase['id'], 'datacenter' => 'ovh', 'serverId' => 90,
-            'primaryIp' => '9.9.9.9', 'currentIp' => '9.9.9.9',
-        ], JSON_THROW_ON_ERROR),
-        'status' => 'purchasing',
-        'expires_at' => now()->addMinutes(10),
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-    $rotation = app(ManageSmartFloatingIpRotation::class);
-
-    expect(fn () => $rotation->advance($other->id, $id))->toThrow(RuntimeException::class)
-        ->and($rotation->advance($actor->id, $id))->toBeTrue()
-        ->and($rotation->advance($actor->id, $id))->toBeTrue()
-        ->and($rotation->status($actor->id, $id)['status'])->toBe('duplicate')
-        ->and($rotation->status($actor->id, $id)['snapshot']['newIp'])->toBe('8.8.8.8')
-        ->and($rotation->status($actor->id, $id)['snapshot']['duplicate']['ip']['manualHealth'])->toBe(NetworkIpRegistry::HEALTH_LIKELY)
-        ->and(fip02Mutations())->toBe(1)
-        ->and(fn () => $ops->status($actor->id, $id))->toThrow(RuntimeException::class)
-        ->and(array_column($ops->history($actor->id), 'id'))->not->toContain($id);
-    Log::shouldHaveReceived('warning')->once()->with('denagate.operation.floating_ip_duplicate', [
-        'stage' => 'preflight',
-        'reason_code' => 'floating_ip_duplicate',
-        'operation_id' => $id,
-        'server_id' => 90,
-    ]);
-    Log::shouldNotHaveReceived('error');
-});
-
-it('FIP-05A does not replay a prepared or uncertain purchase checkpoint after interruption', function (bool $dispatch): void {
-    fip02Fake();
-    $actor = fip02Root();
-    config()->set('services.arianet_cloud.floating_guest_enabled', true);
-    config()->set('services.remnawave.writes_enabled', true);
-    $ops = app(ManageAdminArianetFloatingIps::class);
-    $purchase = $ops->preparePurchase($actor->id, 'ovh');
-    if ($dispatch) {
-        config()->set('fip02_fixture.uncertain', true);
-        $ops->confirm($actor->id, $purchase['id'], $purchase['token']);
-    }
-    $id = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
-        'actor_user_id' => $actor->id,
-        'active_key' => 'rotation:90',
-        'operation' => 'rotation',
-        'token_hash' => hash('sha256', 'interrupted-parent-fixture'),
-        'snapshot' => json_encode(['childId' => $purchase['id']], JSON_THROW_ON_ERROR),
-        'status' => 'purchasing',
-        'expires_at' => now()->addMinutes(10),
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-    $rotation = app(ManageSmartFloatingIpRotation::class);
-    expect($rotation->advance($actor->id, $id))->toBeTrue()
-        ->and($rotation->advance($actor->id, $id))->toBeTrue()
-        ->and($rotation->status($actor->id, $id)['status'])->toBe('review')
-        ->and(fip02Mutations())->toBe($dispatch ? 1 : 0);
-})->with([false, true]);
-
-it('expires only a bound undispatched child purchase and releases its parent after a worker interruption', function (): void {
-    fip02Fake();
-    $actor = fip02Root();
-    config()->set('services.arianet_cloud.floating_guest_enabled', true);
-    config()->set('services.remnawave.writes_enabled', true);
-    $id = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
-        'actor_user_id' => $actor->id, 'active_key' => 'rotation:90',
-        'operation' => 'rotation', 'token_hash' => hash('sha256', 'undispatched-parent'),
-        'snapshot' => json_encode(['serverId' => 90], JSON_THROW_ON_ERROR),
-        'status' => 'queued', 'expires_at' => now()->addMinutes(10), 'created_at' => now(), 'updated_at' => now(),
-    ]);
-    $ops = app(ManageAdminArianetFloatingIps::class);
-    $child = $ops->preparePurchase($actor->id, 'ovh', rotationId: $id);
-    DB::table('arianet_cloud_floating_operations')->where('id', $id)->update([
-        'status' => 'purchasing',
-        'snapshot' => json_encode(['serverId' => 90, 'childId' => $child['id'], 'receipts' => ['purchasing' => $child['id']]], JSON_THROW_ON_ERROR),
-    ]);
-    $rotation = app(ManageSmartFloatingIpRotation::class);
-    $rotation->workerFailed($actor->id, $id, new RuntimeException('secret provider payload must not be stored'));
-    $status = $rotation->status($actor->id, $id);
-
-    expect($status['status'])->toBe('failed')
-        ->and($status['snapshot']['reviewStage'])->toBe('purchasing')
-        ->and($status['snapshot']['lastFailure']['reason_code'])->toBe('unexpected_failure')
-        ->and(json_encode($status['snapshot'], JSON_THROW_ON_ERROR))->not->toContain('secret provider payload')
-        ->and($ops->status($actor->id, $child['id'])['status'])->toBe('expired')
-        ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(0)
-        ->and(fn () => $ops->confirm($actor->id, $child['id'], $child['token']))->toThrow(RuntimeException::class)
-        ->and($ops->preparePurchase($actor->id, 'ovh')['id'])->not->toBe($child['id'])
-        ->and(fip02Mutations())->toBe(0);
-});
-
 it('integrates assignment and guest configuration with one approval and no duplicate provider or SSH write', function (): void {
     Queue::fake();
     config()->set('services.arianet_cloud.floating_guest_enabled', true);
@@ -589,75 +461,6 @@ it('preserves successful Cloud assignment on a disabled guest continuation and p
         ->and(fip02Mutations())->toBe(1);
 });
 
-it('releases only a verified failed smart purchase without a remaining Cloud resource and never retries the paid POST', function (string $scenario): void {
-    fip02Fake();
-    $actor = fip02Root();
-    config()->set('services.arianet_cloud.floating_guest_enabled', true);
-    config()->set('services.remnawave.writes_enabled', true);
-    config()->set('telegram_notifications.operational_alerts_enabled', false);
-    Log::spy();
-    $parent = (int) DB::table('arianet_cloud_floating_operations')->insertGetId([
-        'actor_user_id' => $actor->id, 'active_key' => 'rotation:90',
-        'operation' => 'rotation', 'token_hash' => hash('sha256', 'stock-failure-parent'),
-        'snapshot' => json_encode(['serverId' => 90], JSON_THROW_ON_ERROR),
-        'status' => 'queued', 'expires_at' => now()->addMinutes(10),
-        'created_at' => now(), 'updated_at' => now(),
-    ]);
-    $ops = app(ManageAdminArianetFloatingIps::class);
-    $child = $ops->preparePurchase($actor->id, 'ovh', rotationId: $parent);
-    DB::table('arianet_cloud_floating_operations')->where('id', $parent)->update([
-        'status' => 'purchasing',
-        'snapshot' => json_encode(['serverId' => 90, 'childId' => $child['id'], 'receipts' => ['purchasing' => $child['id']]], JSON_THROW_ON_ERROR),
-    ]);
-    $ops->confirm($actor->id, $child['id'], $child['token']);
-    config()->set('fip02_fixture.result', 'error');
-    config()->set('fip02_fixture.error', [
-        'code' => 'resource_unavailable',
-        'message' => 'Do not store raw provider text: secret-payload',
-    ]);
-    config()->set('fip02_fixture.failed_resource', match ($scenario) {
-        'missing', 'running' => 'missing',
-        'unknown' => 'unknown',
-        'generic_404' => 'generic_404',
-        default => 'present',
-    });
-    config()->set('fip02_fixture.active_action', $scenario === 'running');
-    $rotation = app(ManageSmartFloatingIpRotation::class);
-    expect($rotation->advance($actor->id, $parent))->toBeTrue();
-    $receipt = $ops->status($actor->id, $child['id']);
-    $state = $rotation->status($actor->id, $parent);
-    expect($receipt['status'])->toBe('failed')
-        ->and($receipt['failureCode'])->toBe('resource_unavailable')
-        ->and($state['snapshot']['lastFailure']['reason_code'])->toBe('provider_resource_unavailable')
-        ->and($state['snapshot']['lastFailure']['diagnostic'])->toContain('resource_unavailable')
-        ->and(json_encode([$receipt, $state], JSON_THROW_ON_ERROR))->not->toContain('secret-payload')
-        ->and($state['status'])->toBe($scenario === 'missing' ? 'failed' : 'review')
-        ->and(DB::table('arianet_cloud_floating_operations')->where('id', $parent)->value('active_key'))
-        ->toBe($scenario === 'missing' ? null : 'rotation:90')
-        ->and(fip02Mutations())->toBe(1);
-    Log::shouldHaveReceived('error')->withArgs(static fn (string $message, array $context): bool => $message === 'denagate.operation.cloud_operation'
-        && ($context['reason_code'] ?? null) === 'provider_resource_unavailable'
-        && str_contains($context['diagnostic'] ?? '', 'resource_unavailable')
-        && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'secret-payload'))->once();
-
-    if ($scenario !== 'missing') {
-        // Simulate an old journal whose original error was not classified.
-        $snapshot = $receipt['snapshot'];
-        unset($snapshot['lastFailure']);
-        DB::table('arianet_cloud_floating_operations')->where('id', $child['id'])->update([
-            'failure_code' => null, 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
-        ]);
-        config()->set('fip02_fixture.failed_resource', 'missing');
-        config()->set('fip02_fixture.active_action', false);
-        $rotation->inspect($actor->id, $parent);
-        expect($rotation->status($actor->id, $parent)['status'])->toBe('failed')
-            ->and($ops->status($actor->id, $child['id'])['failureCode'])->toBe('resource_unavailable');
-    }
-    expect($rotation->advance($actor->id, $parent))->toBeTrue()
-        ->and(DB::table('arianet_cloud_floating_operations')->whereNotNull('active_key')->count())->toBe(0)
-        ->and(fip02Mutations())->toBe(1);
-})->with(['missing', 'present', 'unknown', 'generic_404', 'running']);
-
 it('never saves unknown upstream action codes or messages in a failed purchase receipt', function (): void {
     fip02Fake();
     $actor = fip02Root();
@@ -673,4 +476,14 @@ it('never saves unknown upstream action codes or messages in a failed purchase r
         ->and($row['snapshot']['lastFailure']['diagnostic'])->toBe('Cloud action reported failure.')
         ->and(json_encode($row, JSON_THROW_ON_ERROR))->not->toContain('private-token', 'secret body')
         ->and(fip02Mutations())->toBe(1);
+});
+
+it('permits a manual assignment even when the IP is already recorded in the bank', function (): void {
+    fip02Fake();
+    $actor = fip02Root();
+    $ops = app(ManageAdminArianetFloatingIps::class);
+    app(\App\Modules\Provisioning\Application\NetworkIpRegistry::class)->registerManual(['8.8.8.8'], \App\Modules\Provisioning\Application\NetworkIpRegistry::HEALTH_LIKELY);
+    $intent = $ops->prepareOperation($actor->id, 81, 'assign', 90);
+    $ops->confirm($actor->id, $intent['id'], $intent['token']);
+    expect(fip02Mutations())->toBe(1);
 });
