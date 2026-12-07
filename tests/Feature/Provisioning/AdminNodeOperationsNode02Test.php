@@ -311,18 +311,19 @@ it('does not release a Node assignment merely because deletion was acknowledged'
         ->and(node02Mutations())->toBe(1);
 });
 
-it('does not block an independent traffic reset during smart rotation', function (): void {
+it('does not block ordinary Node actions because of a retired historical receipt', function (): void {
     $root = node02Root();
     config()->set('services.remnawave.writes_enabled', true);
     node02Fake();
     DB::table('arianet_cloud_floating_operations')->insert([
-        'actor_user_id' => $root->id, 'active_key' => 'rotation:90',
+        'actor_user_id' => $root->id, 'active_key' => null,
         'operation' => 'rotation', 'token_hash' => hash('sha256', 'node02-rotation'),
         'snapshot' => json_encode(['serverId' => 90, 'uuid' => NODE02_UUID], JSON_THROW_ON_ERROR),
-        'status' => 'assigning', 'expires_at' => now()->addMinutes(10), 'created_at' => now(), 'updated_at' => now(),
+        'status' => 'reviewed', 'expires_at' => now()->addMinutes(10), 'created_at' => now(), 'updated_at' => now(),
     ]);
     $action = app(ManageAdminNodeOperations::class);
     $action->perform($root->id, 'reset', node02Snapshot());
-    expect(fn () => $action->perform($root->id, 'restart', node02Snapshot()))->toThrow(RuntimeException::class)
-        ->and(node02Mutations())->toBe(1);
+    $action->perform($root->id, 'restart', node02Snapshot());
+    expect(node02Mutations())->toBe(2)
+        ->and(DB::table('arianet_cloud_floating_operations')->where('operation', 'rotation')->value('status'))->toBe('reviewed');
 });

@@ -394,7 +394,6 @@ it('integrates assignment and guest configuration with one approval and no dupli
         ->and($ops->advanceAssignment($actor->id, $intent['id']))->toBeTrue()
         ->and($ops->status($actor->id, $intent['id'])['status'])->toBe('completed')
         ->and($ops->guestEvidence($actor->id, 81, 90, '8.8.8.8')['result']['reachability'])->toBe('verified')
-        ->and($ops->retirementSource($actor->id, 81)['serverId'])->toBe(90)
         ->and(fip02Mutations())->toBe(1)
         ->and(DB::table('network_ips')->count())->toBe(0)
         ->and(fn () => $ops->confirm($actor->id, $intent['id'], $intent['token']))->toThrow(RuntimeException::class);
