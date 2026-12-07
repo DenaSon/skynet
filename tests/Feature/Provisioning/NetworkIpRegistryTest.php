@@ -136,6 +136,7 @@ it('captures a single primary address and preserves previous observations withou
 
 it('provides an advisory exact lookup without creating rows or reserving an address', function (): void {
     $registry = app(NetworkIpRegistry::class);
+    $this->travelTo(now()->startOfSecond());
     expect(NetworkIpWarning::forAddress('192.0.2.1'))->toBe('')
         ->and(NetworkIpWarning::forAddress('node.example.test'))->toBe('');
     $registry->register('192.0.2.1');
