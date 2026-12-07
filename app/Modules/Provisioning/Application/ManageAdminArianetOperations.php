@@ -107,7 +107,6 @@ final readonly class ManageAdminArianetOperations
         }
     }
 
-    /** Original purchase stays immutable; only a completed upgrade can supersede its plan. */
     /** Historical completed upgrades remain valid purchase identity evidence. */
     public static function verifiedPlan(int $serverId, int $original): int
     {

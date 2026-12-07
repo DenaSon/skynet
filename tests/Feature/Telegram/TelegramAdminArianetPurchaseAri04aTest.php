@@ -214,7 +214,9 @@ it('shows the private RTL quote path and never offers a create or purchase callb
         ->assertRaw(static fn (NutgramRequest $r): bool => ari04aHas($r, 'ari8:images:ovh:8')
             && str_contains(ari04aRich($r), '2 vCPU · 4 GB RAM · 40 GB Disk')
             && ! str_contains(ari04aRich($r), '4096 MB RAM')
-            && str_contains(ari04aRich($r), 'هزینه پایه'), index: 1);
+            && str_contains(ari04aRich($r), 'هزینه پایه')
+            && str_contains(ari04aRich($r), '۲٬۰۳۴ تومان')
+            && str_contains(ari04aRich($r), '۱٬۴۸۵٬۰۳۹ تومان'), index: 1);
 
     $bot->hearCallbackQueryData('ari8:images:ovh:8')->reply()
         ->assertRaw(static fn (NutgramRequest $r): bool => ari04aHas($r, 'ari8:image:ovh:8:ubuntu-24.04')
@@ -302,4 +304,15 @@ it('denies delegated or group access before any provider GET', function (): void
     expect(fn () => app(PreviewAdminArianetPurchase::class)->datacenters($delegated->id))
         ->toThrow(AuthorizationException::class);
     Http::assertNothingSent();
+});
+
+it('keeps unverified non-IRR plan prices hidden in the unified purchase catalog', function (): void {
+    ari04aRoot();
+    ari04aFake(wrongCurrency: true);
+    ari04aBot()->hearCallbackQueryData('ari8:plans:ovh:1')->reply()
+        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari04aRich($r), '2 vCPU · 4 GB RAM · 40 GB Disk')
+            && str_contains(ari04aRich($r), 'قیمت نامشخص')
+            && str_contains(ari04aRich($r), 'ماهانه نامشخص')
+            && ! str_contains(ari04aRich($r), '۱٬۴۸۵٬۰۳۹ تومان'), index: 1);
+    ari04aOnlyReads();
 });

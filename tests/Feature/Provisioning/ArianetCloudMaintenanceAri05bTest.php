@@ -26,17 +26,14 @@ it('ARI-05B uses only the exact maintenance paths and safe delete defaults', fun
     Http::fake(['https://api.ariaservice.net/cloud/v1/servers/*' => Http::response(['action_id' => 702], 202)]);
     $write = app(ArianetCloudWriteClient::class);
     expect($write->maintenanceAction(918, 'rebuild', 'ubuntu-24.04'))->toBe(['action_id' => 702])
-        ->and($write->maintenanceAction(918, 'change_plan', '7'))->toBe(['action_id' => 702])
         ->and($write->maintenanceAction(918, 'delete'))->toBe(['action_id' => 702]);
     Http::assertSent(fn (Request $r): bool => $r->method() === 'POST'
         && str_ends_with($r->url(), '/918/actions/rebuild') && $r->data() === ['image' => 'ubuntu-24.04']);
-    Http::assertSent(fn (Request $r): bool => $r->method() === 'POST'
-        && str_ends_with($r->url(), '/918/actions/change_plan') && $r->data() === ['plan_id' => 7]);
     Http::assertSent(fn (Request $r): bool => $r->method() === 'DELETE'
         && str_ends_with($r->url(), '/918?keep_backups=false&delete_snapshots=false'));
     expect(fn () => $write->maintenanceAction(918, 'reset'))->toThrow(RuntimeException::class);
     expect(fn () => $write->maintenanceAction(918, 'rebuild', 'snapshot:7'))->toThrow(InvalidArgumentException::class);
-    Http::assertSentCount(3);
+    Http::assertSentCount(2);
 });
 
 it('ARI-05B power permission never enables maintenance by itself', function (): void {
@@ -79,8 +76,6 @@ function ari05bInventory(): void
             $command = basename($r->url());
             if ($command === 'rebuild') {
                 config()->set('ari05b.image', $r['image']);
-            } elseif ($command === 'change_plan') {
-                config()->set('ari05b.plan', $r['plan_id']);
             } else {
                 return Http::response([], 405);
             }
@@ -108,23 +103,6 @@ function ari05bInventory(): void
         }
         if (str_starts_with($r->url(), $base.'/servers/918/actions?')) {
             return Http::response(['data' => []]);
-        }
-        if ($r->url() === $base.'/datacenters') {
-            return Http::response(['data' => [['code' => 'ovh', 'name' => 'OVH', 'orderable' => true]]]);
-        }
-        if (str_starts_with($r->url(), $base.'/plans?')) {
-            $plan = [
-                'datacenter' => 'ovh', 'is_active' => true, 'currency' => 'IRR',
-                'availability' => ['available' => true], 'minimum_usage_hours' => 24,
-                'vcpu' => 1, 'ram_mb' => 1024, 'disk_gb' => 15,
-                'hourly_price' => 1000, 'monthly_price' => 730000,
-            ];
-
-            return Http::response(['data' => [
-                array_replace($plan, ['id' => 7, 'name' => 'Old', 'is_active' => false, 'availability' => ['available' => false]]),
-                array_replace($plan, ['id' => 8, 'name' => 'New', 'vcpu' => 2, 'ram_mb' => 2048, 'disk_gb' => 30,
-                    'hourly_price' => config('ari05b.price', 2000), 'monthly_price' => 1460000]),
-            ]]);
         }
         if (str_contains($r->url(), '/images?')) {
             return Http::response(['data' => [[
@@ -209,18 +187,41 @@ it('ARI-06 rebuilds against actual disk size without requiring the old plan to b
     expect(collect(Http::recorded())->filter(fn (array $entry): bool => $entry[0]->method() !== 'GET'))->toHaveCount(1);
 });
 
-it('ARI-06 verifies plan price again and accepts only the later freshly confirmed upgrade', function (): void {
+it('rejects new upgrades and old prepared upgrade confirmations without provider writes', function (): void {
     $actor = ari05bRoot();
     ari05bInventory();
     $ops = app(ManageAdminArianetOperations::class);
-    $draft = $ops->prepare($actor->id, 918, 'change_plan', '8');
-    config()->set('ari05b.price', 2500);
+    expect(fn () => $ops->choices($actor->id, 918, 'change_plan'))->toThrow(RuntimeException::class)
+        ->and(fn () => $ops->prepare($actor->id, 918, 'change_plan', '8'))->toThrow(RuntimeException::class)
+        ->and(fn () => app(ArianetCloudWriteClient::class)->maintenanceAction(918, 'change_plan', '8'))->toThrow(RuntimeException::class);
+    expect(DB::table('arianet_cloud_operations')->count())->toBe(0);
+
+    $draft = $ops->prepare($actor->id, 918, 'rebuild', 'ubuntu-24.04');
+    DB::table('arianet_cloud_operations')->where('server_id', 918)->update([
+        'operation' => 'change_plan', 'target' => '8',
+    ]);
     expect(fn () => $ops->confirm($actor->id, 918, $draft['token']))->toThrow(RuntimeException::class);
+    expect(DB::table('arianet_cloud_operations')->value('status'))->toBe('expired')
+        ->and(DB::table('arianet_cloud_operations')->value('active_server_id'))->toBeNull();
     Http::assertNotSent(fn (Request $r): bool => $r->method() !== 'GET');
-    $draft = $ops->prepare($actor->id, 918, 'change_plan', '8');
-    $ops->confirm($actor->id, 918, $draft['token']);
+});
+
+it('preserves verified historical upgrades and settles an accepted historical receipt by GET only', function (): void {
+    $actor = ari05bRoot();
+    ari05bInventory();
+    $ops = app(ManageAdminArianetOperations::class);
+    $ops->prepare($actor->id, 918, 'rebuild', 'ubuntu-24.04');
+    DB::table('arianet_cloud_operations')->where('server_id', 918)->update([
+        'operation' => 'change_plan', 'target' => '8', 'status' => 'accepted', 'action_id' => 702,
+    ]);
+    config()->set('ari05b.command', 'change_plan');
+    expect(ManageAdminArianetOperations::verifiedPlan(918, 7))->toBe(7);
+    $ops->reconcile($actor->id, 918);
+    expect($ops->status($actor->id, 918)['status'])->toBe('accepted');
+    config()->set('ari05b.plan', 8);
     $ops->reconcile($actor->id, 918);
     expect($ops->status($actor->id, 918)['status'])->toBe('completed')
-        ->and(ManageAdminArianetOperations::verifiedPlan(918, 7))->toBe(8);
-    expect(collect(Http::recorded())->filter(fn (array $entry): bool => $entry[0]->method() !== 'GET'))->toHaveCount(1);
+        ->and(ManageAdminArianetOperations::verifiedPlan(918, 7))->toBe(8)
+        ->and(DB::table('arianet_cloud_operations')->value('active_server_id'))->toBeNull();
+    Http::assertNotSent(fn (Request $r): bool => $r->method() !== 'GET');
 });

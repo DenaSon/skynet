@@ -230,7 +230,8 @@ it('renders the bounded Cloud inventory as native RTL Rich and preserves paging/
                 && str_contains($html, '۱٬۴۸۵٬۰۳۹')
                 && ari2Has($request, 'ari2:view:'.ARI2_SERVER_ID.':1')
                 && ari2Has($request, 'fip:list:1')
-            && ari2Has($request, 'ari2:dc')
+                && ari2Has($request, 'ari8:begin')
+                && ! ari2Has($request, 'ari2:dc')
                 && ari2Has($request, 'menu:admin:servers');
         }, index: 1);
     ari2OnlyReads();
@@ -260,7 +261,7 @@ it('renders server details with safe copy button and no retired IP-change naviga
     ari2OnlyReads();
 });
 
-it('offers costs, action history and datacenter plans as GET-only Rich views', function (): void {
+it('offers costs and action history as GET-only Rich views', function (): void {
     ari2Root();
     ari2Fake();
     $bot = ari2Bot();
@@ -274,19 +275,8 @@ it('offers costs, action history and datacenter plans as GET-only Rich views', f
         ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), 'تعویض IPv4')
             && ari2Has($r, 'ari2:view:'.ARI2_SERVER_ID.':1'), index: 1);
 
-    $bot->hearCallbackQueryData('ari2:dc')->reply()
-        ->assertRaw(static fn (NutgramRequest $r): bool => ari2Has($r, 'ari2:plans:ovh:1')
-            && ari2Has($r, 'ari2:list:1'), index: 1);
-
-    $bot->hearCallbackQueryData('ari2:plans:ovh:1')->reply()
-        ->assertRaw(static fn (NutgramRequest $r): bool => str_contains(ari2Html($r), '۱٬۴۸۵٬۰۳۹')
-            && str_contains(ari2Html($r), 'S2')
-            && str_contains(ari2Html($r), '1 vCPU · 2 GB RAM · 30 GB Disk')
-            && ! str_contains(ari2Html($r), '2048 MB RAM')
-            && ari2Has($r, 'ari2:dc'), index: 1);
-
     ari2OnlyReads();
-    Http::assertSentCount(4);
+    Http::assertSentCount(2);
 });
 
 it('fails closed for invalid callbacks before provider HTTP requests', function (): void {
@@ -294,11 +284,10 @@ it('fails closed for invalid callbacks before provider HTTP requests', function 
     Http::fake();
     $bot = ari2Bot();
     foreach (['ari2:list:0', 'ari2:list:101', 'ari2:view:-1:1',
-        'ari2:cost:0:1', 'ari2:history:1:1:0',
-        'ari2:plans:bad-DC:1', 'ari2:plans:ovh:1000'] as $callback) {
+        'ari2:cost:0:1', 'ari2:history:1:1:0'] as $callback) {
         $bot->hearCallbackQueryData($callback)->reply()
             ->assertRaw(static fn (NutgramRequest $r): bool => (
-                ari2Has($r, 'ari2:list:1') || ari2Has($r, 'ari2:dc')
+                ari2Has($r, 'ari2:list:1')
             ), index: 1);
     }
     Http::assertNothingSent();
@@ -368,72 +357,6 @@ it('rejects mismatched server identity and never invents monetary totals', funct
     expect(fn () => app(ReadAdminArianetCloud::class)->detail($root->id, ARI2_SERVER_ID))
         ->toThrow(RuntimeException::class);
     ari2OnlyReads();
-});
-
-it('renders real Arianet Cloud /plans fields instead of unknown CPU, RAM and prices', function (): void {
-    ari2Root();
-    // Captured field names and amounts from a real Runflare GET /plans?datacenter=ovh.
-    Http::fake(['https://api.ariaservice.net/cloud/v1/plans?datacenter=ovh' => Http::response([
-        'data' => [[
-            'id' => 18,
-            'datacenter' => 'ovh',
-            'name' => 'S0',
-            'flavor' => 'arianet-s0',
-            'vcpu' => 1,
-            'ram_mb' => 1024,
-            'disk_gb' => 5,
-            'traffic_gb' => 50000,
-            'hourly_price' => 13973,
-            'monthly_price' => 10200290,
-            'currency' => 'IRR',
-            'is_active' => true,
-            'availability' => ['available' => true, 'known' => true],
-        ]],
-    ])]);
-
-    ari2Bot()->hearCallbackQueryData('ari2:plans:ovh:1')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
-            $html = ari2Html($request);
-
-            return str_contains($html, 'S0 #18')
-                && str_contains($html, '1 vCPU · 1 GB RAM · 5 GB Disk')
-                && str_contains($html, '۱٬۳۹۸ تومان')
-                && str_contains($html, '۱٬۰۲۰٬۰۲۹ تومان')
-                && ! str_contains($html, 'نامشخص')
-                && ari2Has($request, 'ari2:dc');
-        }, index: 1);
-
-    ari2OnlyReads();
-    Http::assertSentCount(1);
-});
-
-it('keeps unverified or non-IRR Cloud plan prices hidden while showing safe hardware specs', function (): void {
-    ari2Root();
-    Http::fake(['https://api.ariaservice.net/cloud/v1/plans?datacenter=ovh' => Http::response([
-        'data' => [[
-            'id' => 18,
-            'name' => 'S0',
-            'vcpu' => 1,
-            'ram_mb' => 1024,
-            'disk_gb' => 5,
-            'hourly_price' => 13973,
-            'monthly_price' => 10200290,
-            'currency' => 'USD',
-        ]],
-    ])]);
-
-    ari2Bot()->hearCallbackQueryData('ari2:plans:ovh:1')->reply()
-        ->assertRaw(static function (NutgramRequest $request): bool {
-            $html = ari2Html($request);
-
-            return str_contains($html, '1 vCPU · 1 GB RAM · 5 GB Disk')
-                && str_contains($html, 'ساعتی: نامشخص')
-                && str_contains($html, 'ماهانه: نامشخص')
-                && ! str_contains($html, '۱٬۰۲۰٬۰۲۹ تومان');
-        }, index: 1);
-
-    ari2OnlyReads();
-    Http::assertSentCount(1);
 });
 
 it('renders live data-only action history and paginates returned records locally', function (): void {

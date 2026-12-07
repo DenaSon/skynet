@@ -121,7 +121,7 @@ final readonly class AdminArianetPurchaseUi
         $buttons->addRow(InlineKeyboardButton::make('◀️ دیتاسنترها', callback_data: 'ari8:begin'));
         $rich = '<h2>📦 انتخاب پلن</h2><p>دیتاسنتر: '.TelegramUi::escape($datacenter).'</p>'
             .($rows === '' ? '<p>پلنی برای نمایش وجود ندارد.</p>' : '<table bordered striped compact>'.$rows.'</table>');
-        $this->render($bot, $simple, $buttons, $rich);
+        $this->render($bot, $simple.($rows === '' ? "\nپلنی برای نمایش وجود ندارد." : ''), $buttons, $rich);
     }
 
     public function images(Nutgram $bot, string $datacenter, string $rawPlan): void

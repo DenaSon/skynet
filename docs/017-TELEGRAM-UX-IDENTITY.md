@@ -1,3 +1,7 @@
+## CLEAN-03 — Cloud purchase and maintenance (2026-12-07)
+
+One purchase/quote entry replaces the standalone plan browser, with hourly and monthly base prices and hardware in the existing RTL view. No new plan upgrade control or confirmation; historical operation names remain readable. Preserve rebuild, power, deletion, existing navigation and purchase-disabled read-only quote.
+
 ## CLEAN-02 — Cloud/Node link confirmation (2026-12-07)
 
 Show Cloud IPv4 and each eligible Node name/address and match warning on one RTL confirmation page. The button explicitly confirms the displayed choice; unverified hostname or differing IP requires manual operator verification and uses danger styling. Cancel or confirm consumes the page token; changing or unlinking a saved mapping is explicit. No automatic mapping or remote mutation. Existing Admin-only checks, HTML fallback, paging and old-mapping comparison remain.
