@@ -1,3 +1,7 @@
+## CLEAN-04 — Final Arianet configuration cleanup (2026-12-07; operator-approved)
+
+Retire the temporary permissive floating-operation/guest defaults and unused primary-IP history wrapper; keep all current Arianet, Floating IP and historical audit contracts. See [Arianet roadmap](050-ARIANET-CLOUD-ROADMAP.md) for the explicit Production ENV pre-deploy gate. No production mutation or other module refactor.
+
 ## CLEAN-03 — Cloud plan upgrade retirement (2026-12-07; operator-approved)
 
 Retire new plan upgrades and the duplicate Cloud plan browser; retain the purchase catalog, existing purchase/maintenance gates and historical upgrade receipts. Earlier ARI-05 plan-upgrade references are archival only. See the [Arianet roadmap](050-ARIANET-CLOUD-ROADMAP.md).

@@ -158,15 +158,6 @@ final class ArianetCloudReadClient
     }
 
     /** @return array<string, mixed> */
-    public function ipChanges(int $serverId, int $page = 1, int $perPage = 25): array
-    {
-        return $this->read(
-            '/servers/'.$this->positiveId($serverId).'/ip-changes',
-            $this->pagination($page, $perPage),
-        );
-    }
-
-    /** @return array<string, mixed> */
     public function actions(int $page = 1, int $perPage = 25): array
     {
         return $this->read('/actions', $this->pagination($page, $perPage));

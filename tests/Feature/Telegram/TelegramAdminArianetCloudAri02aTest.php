@@ -23,7 +23,6 @@ const ARI2_SERVER_ID = 101305418924;
 beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['991901', '991902']);
     config()->set('services.arianet_cloud.read_token', 'readonly-fixture-key');
-    config()->set('services.arianet_cloud.write_token', null);
     Http::preventStrayRequests();
 });
 
