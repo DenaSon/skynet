@@ -64,7 +64,7 @@ Use the native CopyTextButton to copy the complete current Host remark without a
 
 ## NW-05 — final replacement UX (2026-11-30)
 
-One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. Preserve status/recovery actions for legacy checkpoints. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
+One final Rich RTL preview with native fallback, one confirmation, then a result per Node/DNS/direct Host: transferred, unverified or not attempted. No client-test confirmation required for new transfers; advise testing before retiring the old server. CLEAN-06 removes the pre-November-30 client-test acceptance and legacy receipt recovery controls. Current status and GET-only recovery remain; a retired receipt directs the operator to manual inspection without re-execution. No historical Cloud journal or replacement receipt blocks new NW-05 execution.
 
 ## CLEAN-01 — Cloud server detail (2026-12-07)
 
