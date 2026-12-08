@@ -59,4 +59,10 @@ if sudo --preserve-env=RW_BACKUP_SSH_PRIVATE_KEY_B64,RW_BACKUP_ENABLED /bin/sh "
     echo 'FAIL: changed server fingerprint accepted' >&2; exit 1
 fi
 
+# The previous host must not be accepted even with the current valid key.
+sed 's/^[^ ]* /194.5.193.234 /' resources/ssh/rw-backup-known-hosts > "$TMP/pinned"
+if sudo --preserve-env=RW_BACKUP_SSH_PRIVATE_KEY_B64,RW_BACKUP_ENABLED /bin/sh "$TMP/runtime.sh" >/dev/null 2>&1; then
+    echo 'FAIL: retired server address accepted' >&2; exit 1
+fi
+
 echo 'RUNFLARE RW SSH RUNTIME TESTS PASSED'

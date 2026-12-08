@@ -49,12 +49,13 @@ Do NOT change a running production SSH configuration without maintaining a separ
 The existing Laravel postStart command calls /bin/sh /var/www/resources/scripts/prepare-ssh-runtime.sh,
 which now calls prepare-rw-backup-ssh.sh after the existing outbound SSH setup.
 
-**Verified identity (2026-11-06):** RW at 194.5.193.234:22; ED25519 server
-fingerprint SHA256:GOhp0wGAGpHHvKMrOUi0zZyj+IqLf7kTPa5ehluDht4;
+**Verified identity (2026-12-08, Hetzner migration):** RW at 65.109.212.141:22; ED25519 server
+fingerprint SHA256:RNH0vdXywXY28wVNnQg5OzNojsa0i8t833BiU43L6Kk;
 dedicated client ED25519 fingerprint
 SHA256:UYGvU7PFhf3957DhEFQ6d0xllJO9CcOzmWbBXGFLL0A.
 The public host key is pinned at resources/ssh/rw-backup-known-hosts.
 Do not substitute unauthenticated ssh-keyscan output.
+The previous Arvan host is retired from the active backup configuration. Keep backups disabled until the new pin is deployed, the Runflare host is updated, and strict SSH list access is verified. The dedicated client key is unchanged. First backup and restore verification are separate operational acceptance steps; historical archives are retained outside this change.
 
 1. On the **operator's Windows computer** where the registered passphrase-free key resides,
    run this in PowerShell:
@@ -79,7 +80,7 @@ Do not substitute unauthenticated ssh-keyscan output.
 3. Configure these service environment values (no credentials in source):
 
        RW_BACKUP_ENABLED=false
-       RW_BACKUP_SSH_HOST=194.5.193.234
+       RW_BACKUP_SSH_HOST=65.109.212.141
        RW_BACKUP_SSH_PORT=22
        RW_BACKUP_SSH_USER=root
        RW_BACKUP_SSH_KEY_PATH=/run/secrets/rw-backup-ssh
