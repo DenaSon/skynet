@@ -9,8 +9,8 @@ KEY="$DIR/rw-backup-ssh"
 KNOWN="$DIR/rw-backup-known-hosts"
 PINNED=/var/www/resources/ssh/rw-backup-known-hosts
 EXPECTED_KEY_FP='SHA256:UYGvU7PFhf3957DhEFQ6d0xllJO9CcOzmWbBXGFLL0A'
-EXPECTED_HOST_FP='SHA256:GOhp0wGAGpHHvKMrOUi0zZyj+IqLf7kTPa5ehluDht4'
-EXPECTED_HOST='194.5.193.234'
+EXPECTED_HOST_FP='SHA256:RNH0vdXywXY28wVNnQg5OzNojsa0i8t833BiU43L6Kk'
+EXPECTED_HOST='65.109.212.141'
 
 fail() { echo "RW backup SSH setup failed: $1" >&2; exit 1; }
 
