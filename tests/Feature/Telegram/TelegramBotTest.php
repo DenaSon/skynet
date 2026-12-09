@@ -100,7 +100,7 @@ it('edits existing messages when navigating by inline callbacks', function (): v
 
     $bot->hearCallbackQueryData('menu:home')->reply()
         ->assertCalled('answerCallbackQuery')
-        ->assertCalled('editMessageText');
+        ->assertCalled('sendMessage');
 });
 
 it('rejects forged admin callbacks from members and ordinary admins', function (): void {

@@ -64,7 +64,7 @@ function mb03Registrations(string $path): array
     return $bot->routes;
 }
 
-it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales and shared registries', function (): void {
+it('preserves audited Admin and shared routes after retirement of the legacy Sales registry', function (): void {
     $inventory = file_get_contents(base_path('docs/019-MB01-TELEGRAM-ROUTE-INVENTORY.md'));
     expect($inventory)->toBeString();
 
@@ -448,10 +448,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:f4:pick:{uuid}:{id}';
     // SUP-DIAG-01: root-only, owner-verified customer diagnostics never register in Sales.
     $expected['ADMIN'][] = 'callback:sd:{kind}:{id}:{orderId}:{userPage}:{mode}:{servicePage}:{days}';
-    $expected['SALES'][] = 'photo:*';
     $files = [
         'ADMIN' => 'app/Interfaces/Telegram/routes/admin.php',
-        'SALES' => 'app/Interfaces/Telegram/routes/legacy_sales.php',
         'SHARED' => 'app/Interfaces/Telegram/routes/shared.php',
     ];
 
@@ -474,13 +472,13 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
         ->toBe(['text:{volume}']);
 
     $legacy = mb03Registrations('routes/telegram.php');
-    $all = array_merge($expected['ADMIN'], $expected['SALES'], $expected['SHARED'], ['text:{volume}']);
+    $all = array_merge($expected['ADMIN'], $expected['SHARED'], ['text:{volume}']);
     sort($legacy);
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(428)
-        ->and(count(array_unique($legacy)))->toBe(428);
+        ->and(count($legacy))->toBe(389)
+        ->and(count(array_unique($legacy)))->toBe(389);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

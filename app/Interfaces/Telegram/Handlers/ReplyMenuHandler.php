@@ -13,20 +13,16 @@ use App\Interfaces\Telegram\Support\AdminScopedReadUi;
 use App\Interfaces\Telegram\Support\AdminSectionsUi;
 use App\Interfaces\Telegram\Support\BillingUi;
 use App\Interfaces\Telegram\Support\ManualPaymentUi;
+use App\Interfaces\Telegram\Support\MenuRenderer;
 use App\Interfaces\Telegram\Support\PendingBuilderSelection;
-use App\Interfaces\Telegram\Support\PendingShopVolume;
 use App\Interfaces\Telegram\Support\PlanAdminDrafts;
 use App\Interfaces\Telegram\Support\PlanAdminUi;
-use App\Interfaces\Telegram\Support\PlanCatalogUi;
 use App\Interfaces\Telegram\Support\PrivateTelegramUser;
 use App\Interfaces\Telegram\Support\ProductAdminDrafts;
 use App\Interfaces\Telegram\Support\ProductAdminUi;
 use App\Interfaces\Telegram\Support\RbacUi;
 use App\Interfaces\Telegram\Support\ReplyMenuLabels;
 use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
-use App\Interfaces\Telegram\Support\ResellerBuilderUi;
-use App\Interfaces\Telegram\Support\ShopUi;
-use App\Interfaces\Telegram\Support\SubscriptionUi;
 use App\Interfaces\Telegram\Support\UserManagementUi;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Application\TelegramActor;
@@ -39,7 +35,6 @@ final class ReplyMenuHandler
         private readonly PrivateTelegramUser $privateUser,
         private readonly ResolveTelegramActor $resolve,
         private readonly ReplyMenuRenderer $replyMenus,
-        private readonly PendingShopVolume $pendingVolume,
         private readonly PlanAdminDrafts $planDrafts,
         private readonly ProductAdminDrafts $productDrafts,
         private readonly PendingBuilderSelection $pendingBuilder,
@@ -47,7 +42,7 @@ final class ReplyMenuHandler
 
     /**
      * True when the text is a recognized reply-menu action, including denied requests.
-     * Unknown text continues to the existing custom-volume handler.
+     * Unknown text continues to the existing Admin form handlers.
      */
     public function handle(Nutgram $bot, string $text): bool
     {
@@ -71,7 +66,6 @@ final class ReplyMenuHandler
         }
 
         // A button tap is navigation, never a custom volume submission.
-        $this->pendingVolume->forget($actor->userId);
         $this->planDrafts->forget($actor->userId);
         $this->productDrafts->forget($actor->userId);
         $this->pendingBuilder->forget($actor->userId);
@@ -84,40 +78,23 @@ final class ReplyMenuHandler
 
         switch ($text) {
             case ReplyMenuLabels::BUY:
-                app(ShopUi::class)->open($bot);
-
-                return true;
-
             case ReplyMenuLabels::BUILDER:
             case ReplyMenuLabels::PREVIOUS_BUILDER:
             case ReplyMenuLabels::LEGACY_BUILDER:
-                if (! in_array('reseller', $actor->roles, true)) {
-                    $this->deny($bot, $actor);
-
-                    return true;
-                }
-
-                app(ResellerBuilderUi::class)->browse($bot);
-
-                return true;
-
+            case ReplyMenuLabels::OLD_BUILDER_PANEL:
             case ReplyMenuLabels::CATALOG:
-                app(PlanCatalogUi::class)->browse($bot);
-
-                return true;
-
             case ReplyMenuLabels::SUBSCRIPTIONS:
-                app(SubscriptionUi::class)->browse($bot);
+            case ReplyMenuLabels::INVITE:
+            case ReplyMenuLabels::SALES_WALLET:
+            case ReplyMenuLabels::WALLET:
+            case ReplyMenuLabels::LEGACY_WALLET:
+            case ReplyMenuLabels::OLD_WALLET_PANEL:
+                app(MenuRenderer::class)->showSalesRedirect($bot, $actor);
 
                 return true;
 
             case ReplyMenuLabels::ACCOUNT:
                 app(AccountHandler::class)->__invoke($bot);
-
-                return true;
-
-            case ReplyMenuLabels::INVITE:
-                app(InviteHandler::class)->__invoke($bot);
 
                 return true;
 
@@ -298,19 +275,6 @@ final class ReplyMenuHandler
                 }
 
                 app(RbacUi::class)->browse($bot);
-
-                return true;
-
-            case ReplyMenuLabels::SALES_WALLET:
-            case ReplyMenuLabels::WALLET:
-            case ReplyMenuLabels::LEGACY_WALLET:
-                if (! in_array('reseller', $actor->roles, true)) {
-                    $this->deny($bot, $actor);
-
-                    return true;
-                }
-
-                app(BillingUi::class)->wallet($bot);
 
                 return true;
 

@@ -26,43 +26,31 @@ function mb06aLegacyActor(int $telegramId, User $user): Nutgram
     return $bot;
 }
 
-it('preserves linked Member and Reseller read-only legacy paths while denying privileged actions', function (): void {
+it('retires old customer actions for linked buyers without granting Admin access', function (): void {
     config()->set('telegram.hybrid_menu_enabled', true);
-    config()->set('telegram.sales.enabled', false);
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.bot_username', 'DenaGateBot');
     config()->set('telegram_notifications.enabled', false);
-    config()->set('sales.manual_bank_review_enabled', true);
     Http::preventStrayRequests();
     Http::fake();
 
-    $member = User::factory()->create(['name' => 'Acceptance Member']);
-    $memberBot = mb06aLegacyActor(990601, $member);
-
-    $memberBot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، Acceptance Member.");
-    foreach (['/buy', '/catalog', '/orders', '/subscriptions'] as $command) {
-        $memberBot->hearText($command)->reply()->assertCalled('sendMessage');
-    }
-    foreach (['/admin', '/roles', '/payments', '/builder', '/servers'] as $command) {
-        $memberBot->hearText($command)->reply()->assertReplyText('دسترسی مجاز نیست.');
-    }
-    $memberBot->hearCallbackQueryData('menu:admin:roles')->reply()
-        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
-
     Role::findOrCreate('reseller', 'web');
-    $reseller = User::factory()->create(['name' => 'Acceptance Reseller']);
-    $reseller->assignRole('reseller');
-    $resellerBot = mb06aLegacyActor(990602, $reseller);
-
-    $resellerBot->hearText('/start')->reply()
-        ->assertReplyText("🏠 DenaGate\n\nخوش آمدید، Acceptance Reseller.");
-    $resellerBot->hearText('/builder')->reply()->assertCalled('sendMessage');
-    $resellerBot->hearText('/catalog')->reply()->assertCalled('sendMessage');
-    $resellerBot->hearText('/admin')->reply()->assertReplyText('دسترسی مجاز نیست.');
-
-    $reseller->syncRoles(['member']);
-    $resellerBot->hearText('/builder')->reply()->assertReplyText('دسترسی مجاز نیست.');
-    $resellerBot->hearCallbackQueryData('builder:list:1')->reply()
-        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    foreach (['member', 'reseller'] as $index => $role) {
+        $buyer = User::factory()->create();
+        $buyer->syncRoles([$role]);
+        $bot = mb06aLegacyActor(990601 + $index, $buyer);
+        $bot->hearText('/start')->reply()
+            ->assertReplyText("خرید، اعتبار و سرویس‌های شما در بات فروش دناگیت در دسترس هستند.\n\n🛒 بات فروش: https://t.me/DenaGateBot");
+        foreach (['/buy', '/catalog', '/orders', '/subscriptions', '/builder', '/wallet', '/topup 500000'] as $command) {
+            $bot->hearText($command)->reply()->assertNoReply();
+        }
+        foreach (['menu:shop', 'shop:order:forged', 'builder:list:1', 'subs:link:1:0', 'onboarding:join'] as $callback) {
+            $bot->hearCallbackQueryData($callback)->reply()->assertNoReply();
+        }
+        $bot->hearText('/admin')->reply()->assertReplyText('دسترسی مجاز نیست.');
+        $bot->hearCallbackQueryData('menu:admin:roles')->reply()
+            ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    }
 
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('sales_bank_settlements')->count())->toBe(0)

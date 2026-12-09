@@ -15,49 +15,49 @@ use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\CopyTextButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardButton;
 use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
+use SergiX44\Nutgram\Telegram\Types\Keyboard\ReplyKeyboardRemove;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 
 final class MenuRenderer
 {
-    public function showHome(Nutgram $bot, ?TelegramActor $actor): void
+    public function showHome(Nutgram $bot, ?TelegramActor $actor, ?string $payload = null): void
     {
-        if ($actor === null) {
-            if (config('telegram.public_signup_enabled', false)) {
-                $keyboard = InlineKeyboardMarkup::make()
-                    ->addRow(InlineKeyboardButton::make('✅ ایجاد حساب رایگان', callback_data: 'onboarding:join'));
-
-                $this->render($bot, "👋 خوش آمدید به DenaGate\n\nبرای ایجاد حساب عادی، دکمه زیر را انتخاب کنید.\nاگر قبلاً توسط مدیر حسابی ساخته شده است، به‌جای ثبت‌نام با دستور /link کد اتصال آن را وارد کنید.", $keyboard);
-
-                return;
-            }
-
-            $this->render($bot, '🔒 حساب شما به DenaGate متصل نیست. برای اتصال، کد یک‌بارمصرف صادرشده توسط مدیر را در گفت‌وگوی خصوصی با دستور /link وارد کنید.');
-
-            return;
-        }
-
-        // The existing BotFather chat remains backwards-compatible, but active
-        // operators now land on the dedicated Admin home, never a buyer menu.
-        if ($actor->canEnterAdmin()) {
+        if ($actor?->canEnterAdmin() === true) {
             $this->showAdmin($bot, $actor);
 
             return;
         }
 
-        $keyboard = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('🛒 خرید اشتراک', callback_data: 'menu:shop'))
-            ->addRow(InlineKeyboardButton::make('📋 پلن‌ها و قیمت‌ها', callback_data: 'menu:plan-catalog'))
-            ->addRow(InlineKeyboardButton::make('📦 سرویس‌های من', callback_data: 'menu:subscriptions'))
-            ->addRow(InlineKeyboardButton::make('👤 حساب من', callback_data: 'menu:account'))
-            ->addRow(InlineKeyboardButton::make('⚙️ تنظیمات', callback_data: 'menu:settings'))
-            ->addRow(InlineKeyboardButton::make('🎁 دعوت دوستان', callback_data: 'menu:invite'));
+        $this->showSalesRedirect($bot, $actor, $payload);
+    }
 
-        if (in_array('reseller', $actor->roles, true)) {
-            $keyboard->addRow(InlineKeyboardButton::make('💼 پلن‌ساز پنل فروش', callback_data: 'menu:builder'));
-            $keyboard->addRow(InlineKeyboardButton::make('💰 اعتبار من', callback_data: 'menu:wallet'));
+    /** Retired customer navigation never creates an account, order or payment here. */
+    public function showSalesRedirect(Nutgram $bot, ?TelegramActor $actor, ?string $payload = null): void
+    {
+        $username = config('telegram.sales.bot_username');
+        $available = config('telegram.sales.enabled', false) === true
+            && is_string($username)
+            && preg_match('/\A[A-Za-z][A-Za-z0-9_]{4,31}\z/D', $username) === 1;
+        $text = $actor === null
+            ? '🔒 حساب شما به DenaGate متصل نیست. برای اتصال، کد یک‌بارمصرف صادرشده توسط مدیر را در گفت‌وگوی خصوصی با دستور /link وارد کنید.'
+            : 'خرید، اعتبار و سرویس‌های شما در بات فروش دناگیت در دسترس هستند.';
+        if ($available) {
+            $url = 'https://t.me/'.$username;
+            // Keep previously distributed invitation links useful without
+            // enrolling a customer on the Admin token.
+            if ($actor === null && is_string($payload) && preg_match('/\Aref_[a-f0-9]{24}\z/D', $payload) === 1) {
+                $url .= '?start='.$payload;
+            }
+            $text .= "\n\n🛒 بات فروش: ".$url;
+        } elseif ($actor !== null) {
+            $text = 'بات فروش دناگیت فعلاً در دسترس نیست.';
         }
 
-        $this->render($bot, "🏠 DenaGate\n\nخوش آمدید، {$this->displayName($actor->name)}.", $keyboard);
+        TelegramUi::answerCallback($bot);
+        $bot->sendMessage(
+            text: $text,
+            reply_markup: $actor?->canEnterAdmin() === true ? null : ReplyKeyboardRemove::make(true),
+        );
     }
 
     public function showInvite(

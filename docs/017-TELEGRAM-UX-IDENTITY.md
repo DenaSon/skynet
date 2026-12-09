@@ -1,3 +1,7 @@
+## CLEAN-05A — Admin / Sales customer navigation (2026-12-07)
+
+Admin Home remains permission-scoped. Non-admin Home and stale customer reply labels remove old keyboards and direct users to the configured Sales Bot, without creating accounts, orders or payments. Old valid referral deep links are forwarded to Sales. Shared account linking and historical finance review remain; removed customer callback routes do not execute. No token, webhook path, financial record or provider mutation.
+
 ## CLEAN-03 — Cloud purchase and maintenance (2026-12-07)
 
 One purchase/quote entry replaces the standalone plan browser, with hourly and monthly base prices and hardware in the existing RTL view. No new plan upgrade control or confirmation; historical operation names remain readable. Preserve rebuild, power, deletion, existing navigation and purchase-disabled read-only quote.

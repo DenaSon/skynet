@@ -1,10 +1,6 @@
 <?php
 
-use App\Interfaces\Telegram\Support\PendingShopVolume;
-use App\Interfaces\Telegram\Support\ReplyMenuLabels;
-use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
 use App\Interfaces\Telegram\Support\TelegramUi;
-use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ConfigureProduct;
@@ -13,7 +9,6 @@ use App\Modules\Sales\Application\ManagePlanPricing;
 use App\Modules\Sales\Application\ManagePlans;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
-use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,7 +17,6 @@ use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
-use SergiX44\Nutgram\Testing\FakeNutgram;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -90,10 +84,9 @@ it('keeps paired plan button labels concise and safe for Telegram', function ():
         ->and(mb_strlen(TelegramUi::planButtonLabel(str_repeat('الف', 40), 10, 15)))->toBeLessThan(50);
 });
 
-it('presents no unpriced or draft plans in either Telegram entry point', function (): void {
+it('excludes unpriced or draft plans from the shared quoted catalog', function (): void {
     $root = b15Root();
     $user = User::factory()->create();
-    $bot = b15Bot(955010, $user);
 
     app(ManagePlans::class)->create($root->id, new PlanDefinition(
         'vpn-access', 'draft-only', 'Draft', 'hybrid', 'preset', 'public',
@@ -101,11 +94,6 @@ it('presents no unpriced or draft plans in either Telegram entry point', functio
     ));
 
     expect(app(ListQuotedPresets::class)->handle($user->id))->toBe([]);
-
-    $bot->hearText('/catalog')->reply()->assertCalled('sendMessage');
-    $bot->hearCallbackQueryData('menu:plan-catalog')->reply()
-        ->assertCalled('answerCallbackQuery')
-        ->assertCalled('editMessageText');
 
     expect(DB::table('sales_orders')->count())->toBe(0);
 });
@@ -130,39 +118,14 @@ it('uses actual published buyer quotes including one reseller discount and unlim
 
     expect(fn () => $catalog->find($member->id, $exclusive))->toThrow(ValidationException::class);
 
-    $bot = b15Bot(955011, $reseller);
-    $bot->hearText('/catalog')->reply()->assertCalled('sendMessage')
-        ->assertRaw(static function (Request $request) use ($public, $unlimited): bool {
-            $body = FakeNutgram::getActualData($request);
-            $markup = is_string($body['reply_markup'])
-                ? json_decode($body['reply_markup'], true, flags: JSON_THROW_ON_ERROR)
-                : $body['reply_markup'];
-            $finite = $markup['inline_keyboard'][0][1];
-            $unlimitedButton = $markup['inline_keyboard'][2][1];
-
-            return str_ends_with($finite['text'], '… · 30گیگ/30روز')
-                && mb_strlen($finite['text']) < 50
-                && count($markup['inline_keyboard'][0]) === 2
-                && $markup['inline_keyboard'][0][0]['text'] === '90,000 تومان'
-                && $markup['inline_keyboard'][0][0]['callback_data'] === $finite['callback_data']
-                && $finite['callback_data'] === "catalog:detail:{$public}:1"
-                && $unlimitedButton['text'] === 'Plan unlimite… · نامحدود/30روز'
-                && $unlimitedButton['callback_data'] === "catalog:detail:{$unlimited}:1";
-        });
-    $bot->hearCallbackQueryData("catalog:detail:{$public}:1")->reply()
-        ->assertCalled('editMessageText');
-
     $reseller->syncRoles(['member']);
     expect($catalog->find($reseller->id, $public)->quote->totalPriceRials)->toBe(1_000_000);
-    $bot->hearCallbackQueryData("catalog:detail:{$exclusive}:1")->reply()
-        ->assertCalled('editMessageText');
 });
 
 it('excludes stale, inactive and below-minimum tariffs and immediately reflects withdrawal', function (): void {
     $root = b15Root();
     $id = b15Preset($root, 'short-lived', 'both');
     $user = User::factory()->create();
-    $bot = b15Bot(955012, $user);
     $catalog = app(ListQuotedPresets::class);
 
     expect($catalog->handle($user->id))->toHaveCount(1);
@@ -172,7 +135,6 @@ it('excludes stale, inactive and below-minimum tariffs and immediately reflects 
     $action->confirmChange($root->id, $token);
 
     expect($catalog->handle($user->id))->toBe([]);
-    $bot->hearCallbackQueryData("catalog:detail:{$id}:1")->reply()->assertCalled('editMessageText');
 
     $price = $action->configure(
         $root->id, $id, 2, 3,
@@ -190,13 +152,11 @@ it('excludes stale, inactive and below-minimum tariffs and immediately reflects 
     app(ManagePlans::class)->update($root->id, $id, 2, $change);
     expect($catalog->handle($user->id))->toBe([]);
 
-    $bot->hearCallbackQueryData("catalog:detail:{$id}:1")->reply()->assertCalled('editMessageText');
 });
 
-it('excludes builder plans and does not forward callbacks to legacy checkout', function (): void {
+it('excludes builder plans from shared quoted presets without writing orders', function (): void {
     $root = b15Root();
     $buyer = User::factory()->create();
-    $bot = b15Bot(955013, $buyer);
     Http::preventStrayRequests();
     Http::fake();
 
@@ -215,54 +175,10 @@ it('excludes builder plans and does not forward callbacks to legacy checkout', f
     $buyer->assignRole('reseller');
     expect(app(ListQuotedPresets::class)->handle($buyer->id))->toBe([]);
 
-    $bot->hearCallbackQueryData("catalog:detail:{$builder->id}:1")->reply()->assertCalled('editMessageText');
-    $bot->hearText('/buy')->reply()->assertCalled('sendMessage');
-
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)
         ->and(DB::table('provisioning_subscriptions')->count())->toBe(0);
     Http::assertNothingSent();
-});
-
-it('enforces private chat, linked active identity and safe forged callback IDs', function (): void {
-    $root = b15Root();
-    $id = b15Preset($root, 'public-available');
-    $member = User::factory()->create();
-    $bot = b15Bot(955014, $member);
-
-    $bot->hearCallbackQueryData('catalog:detail:abc:1')->reply()->assertCalled('editMessageText');
-    $bot->hearCallbackQueryData('catalog:detail:999999:1')->reply()->assertCalled('editMessageText');
-    $bot->setCommonChat(Chat::make(-955014, ChatType::GROUP));
-    $bot->hearText('/catalog')->reply()->assertNoReply();
-    $bot->hearCallbackQueryData("catalog:detail:{$id}:1")->reply()->assertNoReply();
-    $bot->setCommonChat(Chat::make(955014, ChatType::PRIVATE));
-
-    $member->forceFill(['is_active' => false])->save();
-    $bot->hearText('/catalog')->reply()->assertReplyText('دسترسی مجاز نیست.');
-
-    $unlinked = b15Bot(955015);
-    $unlinked->hearText('/catalog')->reply()->assertReplyText('دسترسی مجاز نیست.');
-});
-
-it('adds an optional reply-menu link without interfering with previous custom GB input', function (): void {
-    $root = b15Root();
-    $id = b15Preset($root, 'new-plan');
-    $member = User::factory()->create();
-    $bot = b15Bot(955016, $member);
-
-    $actor = app(ResolveTelegramActor::class)->handle(955016);
-    $keyboard = app(ReplyMenuRenderer::class)->homeKeyboard($actor);
-    $labels = array_map(static fn ($button): string => $button->text, array_merge(...$keyboard->keyboard));
-    expect($labels)->toContain(ReplyMenuLabels::CATALOG);
-
-    app(PendingShopVolume::class)->remember($member->id, 'vpn-access', 30);
-    $bot->hearText(ReplyMenuLabels::CATALOG)->reply()->assertCalled('sendMessage');
-    expect(app(PendingShopVolume::class)->peek($member->id))->toBeNull();
-    $bot->hearCallbackQueryData("catalog:detail:{$id}:1")->reply()->assertCalled('editMessageText');
-
-    config()->set('telegram.hybrid_menu_enabled', false);
-    $bot->hearText(ReplyMenuLabels::CATALOG)->reply()->assertNoReply();
-    $bot->hearText('/catalog')->reply()->assertCalled('sendMessage');
 });
 
 it('provides copyable HTML samples solely to authorized Super Admin, with a real product slug', function (): void {

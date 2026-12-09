@@ -22,13 +22,11 @@ use App\Interfaces\Telegram\Support\BillingUi;
 use App\Interfaces\Telegram\Support\ManualPaymentUi;
 use App\Interfaces\Telegram\Support\PlanAdminUi;
 use App\Interfaces\Telegram\Support\ProductAdminUi;
-use App\Interfaces\Telegram\Support\ResellerBuilderUi;
-use App\Interfaces\Telegram\Support\ShopUi;
 use App\Interfaces\Telegram\Support\UserManagementUi;
 use SergiX44\Nutgram\Nutgram;
 
 /** @var Nutgram $bot */
-// Keep the exact original Reply -> Product -> Plan -> Builder -> Shop precedence until a safe Sales cutover.
+// Preserve Admin form precedence; customer commerce is handled by the Sales Bot.
 
 $bot->onText('{volume}', function (Nutgram $bot, string $volume): void {
     // Consume a pending private SSH secret before generic reply-menu matching.
@@ -103,10 +101,6 @@ $bot->onText('{volume}', function (Nutgram $bot, string $volume): void {
         return;
     }
 
-    if (app(ResellerBuilderUi::class)->customText($bot, $volume)) {
-        return;
-    }
-
     if (app(AdminCloudflareDnsUi::class)->text($bot, $volume)) {
         return;
     }
@@ -133,6 +127,4 @@ $bot->onText('{volume}', function (Nutgram $bot, string $volume): void {
     if (app(AdminNetworkIpUi::class)->text($bot, $bot->message()->text ?? $volume)) {
         return;
     }
-
-    app(ShopUi::class)->customText($bot, $volume);
 });

@@ -26,35 +26,6 @@ function billingTelegramBot(int $id, User $user): Nutgram
     return $bot;
 }
 
-it('shows a reseller wallet and blocks topups when the deployment switch is disabled', function (): void {
-    Role::findOrCreate('reseller', 'web');
-    $reseller = User::factory()->create();
-    $reseller->syncRoles(['member', 'reseller']);
-    $bot = billingTelegramBot(777001, $reseller);
-
-    $bot->hearText('/wallet')->reply()->assertCalled('sendMessage');
-    $bot->hearCallbackQueryData('menu:wallet')->reply()->assertCalled('editMessageText');
-    $bot->hearText('/topup 500000')->reply()->assertCalled('sendMessage');
-    expect(DB::table('billing_topups')->count())->toBe(0);
-});
-
-it('accepts explicit reseller topup and payment reference submissions without auto-credit', function (): void {
-    config()->set('billing.topups_enabled', true);
-    Role::findOrCreate('reseller', 'web');
-    $reseller = User::factory()->create();
-    $reseller->syncRoles(['reseller']);
-    $bot = billingTelegramBot(777002, $reseller);
-
-    $bot->hearText('/topup 500000')->reply()->assertCalled('sendMessage');
-    $id = (int) DB::table('billing_topups')->value('id');
-    expect($id)->toBeGreaterThan(0)
-        ->and(DB::table('billing_topups')->value('amount_rials'))->toBe(5000000);
-
-    $bot->hearText("/paid {$id} RECEIPT12345")->reply()->assertCalled('sendMessage');
-    expect(DB::table('billing_topups')->where('id', $id)->value('status'))->toBe('submitted')
-        ->and(app(ViewWallet::class)->handle($reseller->id)->balanceRials)->toBe(0);
-});
-
 it('permits a trusted root to confirm an independently checked payment once', function (): void {
     config()->set('super_admin.telegram_ids', ['888001', '888002']);
     Role::findOrCreate('reseller', 'web');
@@ -88,7 +59,7 @@ it('rejects unauthorized reviewers, forged callbacks and group chat commands', f
     $member = User::factory()->create();
     $bot = billingTelegramBot(777003, $member);
 
-    $bot->hearText('/wallet')->reply()->assertReplyText('دسترسی مجاز نیست.');
+    $bot->hearText('/wallet')->reply()->assertNoReply();
     $bot->hearText('/topups')->reply()->assertReplyText('دسترسی مجاز نیست.');
     $bot->hearCallbackQueryData('menu:billing-reviews')->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.'])

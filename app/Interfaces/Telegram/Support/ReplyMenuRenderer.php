@@ -22,12 +22,7 @@ final class ReplyMenuRenderer
             return;
         }
 
-        $name = trim((string) preg_replace('/[\r\n\x00-\x1F\x7F]+/u', ' ', $actor->name));
-
-        $bot->sendMessage(
-            text: "🏠 DenaGate\n\nخوش آمدید، {$name}.",
-            reply_markup: $this->homeKeyboard($actor),
-        );
+        $this->inlineMenus->showHome($bot, $actor);
     }
 
     public function showAdmin(Nutgram $bot, TelegramActor $actor): void
@@ -38,41 +33,14 @@ final class ReplyMenuRenderer
         );
     }
 
-    public function showUnauthenticated(Nutgram $bot): void
+    public function showUnauthenticated(Nutgram $bot, ?string $payload = null): void
     {
-        if (config('telegram.public_signup_enabled', false)) {
-            $this->inlineMenus->showHome($bot, null);
-
-            return;
-        }
-
-        $bot->sendMessage(
-            text: '🔒 حساب شما به DenaGate متصل نیست. برای اتصال، کد یک‌بارمصرف صادرشده توسط مدیر را در گفت‌وگوی خصوصی با دستور /link وارد کنید.',
-            reply_markup: ReplyKeyboardRemove::make(true),
-        );
+        $this->inlineMenus->showHome($bot, null, $payload);
     }
 
-    public function homeKeyboard(TelegramActor $actor): ReplyKeyboardMarkup
+    public function homeKeyboard(TelegramActor $actor): ReplyKeyboardMarkup|ReplyKeyboardRemove
     {
-        if ($actor->canEnterAdmin()) {
-            return $this->adminKeyboard($actor);
-        }
-
-        $labels = [
-            ReplyMenuLabels::BUY,
-            ReplyMenuLabels::SUBSCRIPTIONS,
-            ReplyMenuLabels::CATALOG,
-            ReplyMenuLabels::ACCOUNT,
-            ReplyMenuLabels::INVITE,
-            ReplyMenuLabels::SETTINGS,
-        ];
-
-        if (in_array('reseller', $actor->roles, true)) {
-            $labels[] = ReplyMenuLabels::SALES_WALLET;
-            $labels[] = ReplyMenuLabels::BUILDER;
-        }
-
-        return $this->keyboard($labels);
+        return $actor->canEnterAdmin() ? $this->adminKeyboard($actor) : ReplyKeyboardRemove::make(true);
     }
 
     public function adminKeyboard(TelegramActor $actor): ReplyKeyboardMarkup

@@ -2,10 +2,7 @@
 
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Interfaces\Telegram\Support\PendingBuilderSelection;
-use App\Interfaces\Telegram\Support\PendingShopVolume;
 use App\Interfaces\Telegram\Support\ReplyMenuLabels;
-use App\Interfaces\Telegram\Support\ReplyMenuRenderer;
-use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\CalculatePlanQuote;
@@ -38,19 +35,6 @@ beforeEach(function (): void {
     app(ConfigureProduct::class)->handle('vpn-access', 'VPN Access');
     Role::findOrCreate('reseller', 'web');
 });
-
-function b16Bot(int $id, ?User $user = null): Nutgram
-{
-    if ($user !== null) {
-        TelegramAccount::query()->create(['user_id' => $user->id, 'telegram_user_id' => $id]);
-    }
-
-    $bot = app(Nutgram::class);
-    $bot->setCommonUser(TelegramUser::make($id, false, 'Test'));
-    $bot->setCommonChat(Chat::make($id, ChatType::PRIVATE));
-
-    return $bot;
-}
 
 function b16Root(): User
 {
@@ -91,15 +75,18 @@ function b16Builder(User $root, string $slug = 'builder-1', string $kind = 'hybr
     return $plan->id;
 }
 
-/** Exercise the real Sales registry rather than the legacy Admin-context builder tests. */
-function b16SalesBot(int $id, User $buyer): Nutgram
+/** Exercise the real Sales registry with its server-owned bot context. */
+function b16SalesBot(int $id, ?User $buyer = null): Nutgram
 {
     $route = new Route('POST', 'api/telegram/sales/webhook', static fn (): null => null);
     $route->defaults('bot_key', TelegramBotContext::SALES);
     $route->bind(request());
     request()->setRouteResolver(static fn (): Route => $route);
 
-    TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => $id]);
+    if ($buyer !== null) {
+        TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => $id]);
+    }
+
     $bot = Nutgram::fake();
     require base_path('app/Interfaces/Telegram/routes/sales.php');
     $bot->setCommonUser(TelegramUser::make($id, false, 'Reseller'));
@@ -193,7 +180,7 @@ it('requires an active reseller for list, selection and price preview', function
     $id = b16Builder($root);
 
     $member = User::factory()->create();
-    $bot = b16Bot(966010, $member);
+    $bot = b16SalesBot(966010, $member);
     $bot->hearText('/builder')->reply()->assertReplyText('دسترسی مجاز نیست.');
     $bot->hearCallbackQueryData("builder:quote:{$id}:30:45:1")->reply()
         ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
@@ -201,7 +188,7 @@ it('requires an active reseller for list, selection and price preview', function
     expect(fn () => app(ListResellerBuilders::class)->handle($member->id))->toThrow(AuthorizationException::class);
 
     $reseller = b16Reseller();
-    $bot = b16Bot(966011, $reseller);
+    $bot = b16SalesBot(966011, $reseller);
     $bot->hearText('/builder')->reply()->assertCalled('sendMessage');
     $bot->hearCallbackQueryData("builder:quote:{$id}:30:45:1")->reply()->assertCalled('editMessageText');
 
@@ -266,7 +253,7 @@ it('uses canonical integer-rial pricing with exactly one published reseller disc
         ->and($quote->trafficGb)->toBe(30)
         ->and($quote->durationDays)->toBe(45);
 
-    $bot = b16Bot(966012, $reseller);
+    $bot = b16SalesBot(966012, $reseller);
     $bot->hearCallbackQueryData("builder:detail:{$id}:1")->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData("builder:days:{$id}:30:1")->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData("builder:quote:{$id}:30:45:1")->reply()->assertCalled('editMessageText');
@@ -289,12 +276,12 @@ it('quotes and previews a reseller builder at 500 GB without any provider or fin
 
     Http::preventStrayRequests();
     Http::fake();
-    $bot = b16Bot(966019, $reseller);
+    $bot = b16SalesBot(966019, $reseller);
     $bot->hearCallbackQueryData("builder:detail:{$id}:1")->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData("builder:quote:{$id}:500:45:1")->reply()->assertCalled('editMessageText');
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply()->assertCalled('editMessageText');
-    $bot->hearText('500 | 45')->reply()->assertCalled('sendMessage');
+    $bot->hearText('500 | 45')->reply()->assertCalled('sendRichMessage');
 
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)
@@ -306,7 +293,7 @@ it('supports custom Persian numerals and a ten-minute owner-scoped input', funct
     $root = b16Root();
     $id = b16Builder($root);
     $reseller = b16Reseller();
-    $bot = b16Bot(966013, $reseller);
+    $bot = b16SalesBot(966013, $reseller);
     Http::preventStrayRequests();
     Http::fake();
 
@@ -314,13 +301,13 @@ it('supports custom Persian numerals and a ten-minute owner-scoped input', funct
     expect(app(PendingBuilderSelection::class)->peek($reseller->id))->not->toBeNull();
 
     $bot->hearText('bad text')->reply()->assertCalled('sendMessage');
-    $bot->hearText('۳۵ | ۴۵')->reply()->assertCalled('sendMessage');
+    $bot->hearText('۳۵ | ۴۵')->reply()->assertCalled('sendRichMessage');
     expect(app(PendingBuilderSelection::class)->peek($reseller->id))->toBeNull();
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply();
     $this->travel(11)->minutes();
     expect(app(PendingBuilderSelection::class)->peek($reseller->id))->toBeNull();
-    $bot->hearText('35 | 45')->reply()->assertNoReply();
+    $bot->hearText('35 | 45')->reply()->assertReplyText('برای ادامه، یکی از دکمه‌های منو را انتخاب کنید.');
     $this->travelBack();
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply();
@@ -337,7 +324,7 @@ it('accepts unlimited-time builder only with null traffic and validates bounds',
     $root = b16Root();
     $id = b16Builder($root, 'time-builder', 'time');
     $reseller = b16Reseller();
-    $bot = b16Bot(966014, $reseller);
+    $bot = b16SalesBot(966014, $reseller);
 
     $bot->hearCallbackQueryData("builder:days:{$id}:0:1")->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData("builder:quote:{$id}:0:30:1")->reply()->assertCalled('editMessageText');
@@ -346,7 +333,7 @@ it('accepts unlimited-time builder only with null traffic and validates bounds',
     $bot->hearCallbackQueryData("builder:quote:{$id}:0:365:1")->reply()->assertCalled('editMessageText');
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply();
-    $bot->hearText('- | ۳۰')->reply()->assertCalled('sendMessage');
+    $bot->hearText('- | ۳۰')->reply()->assertCalled('sendRichMessage');
 
     $quote = app(CalculatePlanQuote::class)->handle($reseller->id, $id, 30, null);
     expect($quote->trafficGb)->toBeNull()
@@ -360,7 +347,7 @@ it('blocks group, unlinked, stale, invalid and cross-user builder inputs', funct
     $root = b16Root();
     $id = b16Builder($root);
     $reseller = b16Reseller();
-    $bot = b16Bot(966015, $reseller);
+    $bot = b16SalesBot(966015, $reseller);
 
     $bot->hearCallbackQueryData("builder:quote:{$id}:99999:30:1")->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData("builder:quote:{$id}:30:0:1")->reply()->assertCalled('editMessageText');
@@ -368,8 +355,8 @@ it('blocks group, unlinked, stale, invalid and cross-user builder inputs', funct
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply();
     $other = b16Reseller();
-    $otherBot = b16Bot(966016, $other);
-    $otherBot->hearText('35 | 45')->reply()->assertNoReply();
+    $otherBot = b16SalesBot(966016, $other);
+    $otherBot->hearText('35 | 45')->reply()->assertReplyText('برای ادامه، یکی از دکمه‌های منو را انتخاب کنید.');
     expect(app(PendingBuilderSelection::class)->peek($reseller->id))->not->toBeNull()
         ->and(app(PendingBuilderSelection::class)->peek($other->id))->toBeNull();
 
@@ -385,38 +372,8 @@ it('blocks group, unlinked, stale, invalid and cross-user builder inputs', funct
     $bot->hearText('35 | 45')->reply()->assertCalled('sendMessage');
     expect(app(PendingBuilderSelection::class)->peek($reseller->id))->toBeNull();
 
-    $unlinked = b16Bot(966017);
+    $unlinked = b16SalesBot(966017);
     $unlinked->hearText('/builder')->reply()->assertReplyText('دسترسی مجاز نیست.');
-});
-
-it('exposes builder only in reseller navigation and leaves F09 buying untouched', function (): void {
-    $root = b16Root();
-    $id = b16Builder($root);
-    $reseller = b16Reseller();
-    $bot = b16Bot(966018, $reseller);
-    $actor = app(ResolveTelegramActor::class)->handle(966018);
-    $keyboard = app(ReplyMenuRenderer::class)->homeKeyboard($actor);
-    $labels = array_map(static fn ($button): string => $button->text, array_merge(...$keyboard->keyboard));
-    expect(ReplyMenuLabels::BUILDER)->toBe('🧩 پلن سفارشی')
-        ->and($labels)->toContain(ReplyMenuLabels::BUILDER)
-        ->not->toContain(ReplyMenuLabels::PREVIOUS_BUILDER);
-
-    $bot->hearText(ReplyMenuLabels::BUILDER)->reply()->assertCalled('sendMessage');
-    $bot->hearText(ReplyMenuLabels::PREVIOUS_BUILDER)->reply()->assertCalled('sendMessage');
-    $bot->hearCallbackQueryData('menu:builder')->reply()->assertCalled('editMessageText');
-    $bot->hearCallbackQueryData("builder:detail:{$id}:1")->reply()->assertCalled('editMessageText');
-
-    app(PendingShopVolume::class)->remember($reseller->id, 'vpn-access', 30);
-    $bot->hearCallbackQueryData('menu:builder')->reply();
-    expect(app(PendingShopVolume::class)->peek($reseller->id))->toBeNull();
-
-    $bot->hearText('/buy')->reply()->assertCalled('sendMessage');
-    config()->set('telegram.hybrid_menu_enabled', false);
-    $bot->hearText(ReplyMenuLabels::BUILDER)->reply()->assertNoReply();
-    $bot->hearText('/builder')->reply()->assertCalled('sendMessage');
-
-    expect(DB::table('sales_orders')->count())->toBe(0)
-        ->and(DB::table('billing_journals')->count())->toBe(0);
 });
 
 it('renders custom plan button on Sales reseller home and Account without changing callback routing', function (): void {
