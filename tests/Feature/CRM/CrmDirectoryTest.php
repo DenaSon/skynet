@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Notifications\CampaignMessage;
 use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
 use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
@@ -3000,7 +3001,7 @@ it('previews the complete filtered campaign audience and simulates without sendi
 
     foreach (['', str_repeat('م', 4097)] as $invalidText) {
         $invalid = $post($preview->json('components.0.snapshot'), 'previewCampaign', ['campaignText' => $invalidText]);
-        expect($invalid->json('components.0.effects.html'))->not->toContain('آزمون داخلی بدون ارسال');
+        expect($invalid->json('components.0.effects.html'))->not->toContain('تأیید ارسال به', 'آزمون داخلی بدون ارسال');
     }
     foreach (['campaignText' => 'متن جدید', 'search' => 'Other customer'] as $field => $value) {
         $stale = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview', [$field => $value]);
@@ -3114,7 +3115,9 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
     } else {
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => (int) $request['chat_id'] === 997101 && $request['text'] === 'متن تست'
-            && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0]['callback_data'] === 'sales:buy');
+            && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0] === [
+                'text' => 'خرید سرویس', 'callback_data' => 'sales:buy', 'style' => 'success',
+            ]);
         expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('state'))->toBe('sent');
         $status = $send($queued->json('components.0.snapshot'), 'refreshPilotStatus');
         expect($status->json('components.0.effects.html'))->toContain('تلگرام ارسال پیام آزمایشی را تأیید کرد.');
@@ -3194,6 +3197,21 @@ it('binds confirmation to fresh preview, audience, text and scope and stops the 
     foreach (['campaignText' => 'دیگر', 'campaignAudience' => 'all', 'campaignAction' => 'buy_service', 'search' => ''] as $field => $value) {
         expect($post($snapshot, 'confirmCampaign', [$field => $value])->json('components.0.effects.html'))->toContain('دوباره پیش‌نمایش بگیرید.');
     }
+    foreach (CampaignMessage::TEMPLATES as $key => [$title, $action, $text]) {
+        $applied = $post($snapshot, 'applyCampaignTemplate', ['campaignTemplate' => $key]);
+        $data = json_decode($applied->json('components.0.snapshot'), true)['data'];
+        expect($data['campaignText'])->toBe($text)
+            ->and($data['campaignAction'])->toBe($action)
+            ->and($data['campaignAudience'])->toBe('filtered')
+            ->and($data['search'])->toBe('Audience 1')
+            ->and($data['campaignPreview'])->toBeNull();
+    }
+    $edited = $post($snapshot, 'previewCampaign', ['campaignText' => 'متن ویرایش شده', 'campaignAction' => 'support', 'campaignColor' => 'danger']);
+    expect($edited->json('components.0.effects.html'))->toContain('متن ویرایش شده', 'bg-red-700', 'دکمهٔ پیش‌نمایش: پشتیبانی');
+    $changed = $post($edited->json('components.0.snapshot'), 'confirmCampaign', ['campaignColor' => 'primary']);
+    expect($changed->json('components.0.effects.html'))->toContain('دوباره پیش‌نمایش بگیرید.');
+    $invalid = $post($snapshot, 'previewCampaign', ['campaignColor' => 'invalid']);
+    expect($invalid->json('components.0.effects.html'))->toContain('رنگ دکمه معتبر نیست.');
     $all = $post($snapshot, 'previewCampaign', ['campaignAudience' => 'all']);
     expect($all->json('components.0.effects.html'))->toContain('تأیید ارسال به ۳ نفر');
     $allSnapshot = $all->json('components.0.snapshot');
@@ -3218,8 +3236,8 @@ it('paces recovered campaign sends, rechecks links and refuses uncertain retries
     [$root, $contacts] = crmBroadcastFixture(8);
     $campaign = app(CrmCampaign::class);
     $key = hash('sha256', 'crm-example');
-    expect(fn () => $campaign->start(array_key_first($contacts), $key, 'all', 'خبر', true, $contacts))->toThrow(AuthorizationException::class);
-    $id = $campaign->start($root->id, $key, 'all', 'خبر', true, $contacts);
+    expect(fn () => $campaign->start(array_key_first($contacts), $key, 'all', 'خبر', 'buy_service', $contacts))->toThrow(AuthorizationException::class);
+    $id = $campaign->start($root->id, $key, 'all', 'خبر', 'buy_service', $contacts);
     $rows = DB::table('telegram_notification_deliveries')->orderBy('id')->get();
     expect($rows)->toHaveCount(8);
     expect($rows[5]->available_at)->not->toBe($rows[0]->available_at);
@@ -3257,7 +3275,7 @@ it('paces recovered campaign sends, rechecks links and refuses uncertain retries
 it('bounds each campaign batch and recovers pending work without replaying expired sends', function (): void {
     [$root, $contacts] = crmBroadcastFixture(7);
     $campaign = app(CrmCampaign::class);
-    $id = $campaign->start($root->id, hash('sha256', 'batch'), 'all', 'اطلاعیه', false, $contacts);
+    $id = $campaign->start($root->id, hash('sha256', 'batch'), 'all', 'اطلاعیه', 'none', $contacts);
     Queue::assertPushed(QueueCrmCampaignBatch::class, 1);
     Queue::assertNotPushed(DispatchTelegramNotification::class);
     $this->travel(3)->minutes();
@@ -3277,5 +3295,23 @@ it('bounds each campaign batch and recovers pending work without replaying expir
     $campaign->stop($root->id, $id);
     (new QueueCrmCampaignBatch($id))->handle();
     Queue::assertPushed(DispatchTelegramNotification::class, 6);
+    Http::assertNothingSent();
+});
+
+it('keeps the approved campaign keyboard identical in private and queued messages', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(2);
+    $campaign = app(CrmCampaign::class);
+    $campaign->start($root->id, hash('sha256', 'keyboard'), 'all', 'تست', 'guide', $contacts, 'danger');
+    $row = DB::table('telegram_notification_deliveries')->orderBy('id')->first();
+    expect($campaign->message($row, 882001))->toBe(['تست', [
+        'text' => 'آموزش اتصال', 'callback_data' => 'sales:help:apps', 'style' => 'danger',
+    ]]);
+    DB::table('crm_campaigns')->update(['message' => encrypt('قدیمی', false), 'buy' => true]);
+    expect($campaign->message($row, 882001))->toBe(['قدیمی', CampaignMessage::button('buy_service', 'auto')]);
+    expect(CampaignMessage::TEMPLATES)->toHaveCount(7);
+    foreach (CampaignMessage::BUTTONS as $key => [$label, $callback, $style]) {
+        expect(CampaignMessage::button($key, 'auto'))->toBe(['text' => $label, 'callback_data' => $callback, 'style' => $style]);
+    }
+    expect(CampaignMessage::button('none', 'auto'))->toBeNull();
     Http::assertNothingSent();
 });

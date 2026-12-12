@@ -21,11 +21,12 @@ final readonly class CrmPrivateCampaignPilot
 
     public function __construct(private AssertCatalogManagementAccess $access) {}
 
-    public function enqueue(int $actorId, string $requestId, string $text, string $action): int
+    public function enqueue(int $actorId, string $requestId, string $text, string $action, string $color = 'auto'): int
     {
         $this->assertOwner($actorId);
+        CampaignMessage::button($action, $color);
         $text = trim($text);
-        if ($text === '' || mb_strlen($text) > 4096 || ! in_array($action, ['none', 'buy_service'], true)
+        if ($text === '' || mb_strlen($text) > 4096
             || ! preg_match('/^[a-zA-Z0-9]{32}$/D', $requestId)) {
             throw new NotificationUnavailable('invalid_preview');
         }
@@ -43,7 +44,7 @@ final readonly class CrmPrivateCampaignPilot
 
         $key = self::eventKey($chat, $requestId);
 
-        return DB::transaction(function () use ($key, $text, $action): int {
+        return DB::transaction(function () use ($key, $text, $action, $color): int {
             $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
                 'event_key' => $key,
                 'event_type' => self::EVENT,
@@ -59,7 +60,7 @@ final readonly class CrmPrivateCampaignPilot
                 throw new NotificationUnavailable('preview_unavailable');
             }
             if ($inserted === 1) {
-                $payload = Crypt::encryptString(json_encode([$key, $text, $action], JSON_THROW_ON_ERROR));
+                $payload = Crypt::encryptString(json_encode([$key, $text, $action, $color], JSON_THROW_ON_ERROR));
                 if (! Cache::put($key, $payload, 900)) {
                     throw new NotificationUnavailable('preview_unavailable');
                 }
@@ -72,7 +73,7 @@ final readonly class CrmPrivateCampaignPilot
         });
     }
 
-    /** @return array{string, bool} */
+    /** @return array{string, array|null} */
     public function message(int $recipient, string $bot, int $privateChat, string $eventKey): array
     {
         $requestId = explode(':', $eventKey)[5] ?? '';
@@ -87,19 +88,20 @@ final readonly class CrmPrivateCampaignPilot
 
         // Preserve only the original fixed-message jobs created before rollout.
         if ($requestId === '') {
-            return [self::MESSAGE, false];
+            return [self::MESSAGE, null];
         }
 
         $payload = Cache::get($eventKey);
         if (! is_string($payload)) {
             throw new NotificationUnavailable('preview_expired');
         }
-        [$key, $text, $action] = json_decode(Crypt::decryptString($payload), true, flags: JSON_THROW_ON_ERROR);
+        $payload = json_decode(Crypt::decryptString($payload), true, flags: JSON_THROW_ON_ERROR);
+        [$key, $text, $action] = $payload;
         if ($key !== $eventKey) {
             throw new NotificationUnavailable('invalid_preview');
         }
 
-        return [$text, $action === 'buy_service'];
+        return [$text, CampaignMessage::button($action, $payload[3] ?? 'auto')];
     }
 
     public function status(int $actorId, int $id): ?object

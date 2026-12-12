@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Web\CRM;
 
+use App\Interfaces\Telegram\Notifications\CampaignMessage;
 use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
 use App\Interfaces\Telegram\Notifications\NotificationUnavailable;
@@ -86,11 +87,15 @@ final class Shell extends Component
 
     public string $campaignAction = 'none';
 
+    public string $campaignTemplate = '';
+
+    public string $campaignColor = 'auto';
+
     public string $campaignSchedule = 'none';
 
     public string $campaignCooldownDays = '3';
 
-    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,audience:string,nonce:string,expires:int,text:string,actionLabel:?string,schedule:array{delayHours:int,cooldownDays:int,stopped:bool}|null,signature:string}|null */
+    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,audience:string,nonce:string,expires:int,text:string,actionLabel:?string,style:?string,schedule:array{delayHours:int,cooldownDays:int,stopped:bool}|null,signature:string}|null */
     #[Locked]
     public ?array $campaignPreview = null;
 
@@ -262,11 +267,34 @@ final class Shell extends Component
         $access->handle((int) Auth::guard('web')->id());
     }
 
-    public function updating(string $property): void
+    public function updating(string $property, mixed $value = null): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignAudience', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
+        if (in_array($property, ['campaignAudience', 'campaignText', 'campaignAction', 'campaignColor', 'campaignSchedule', 'campaignCooldownDays'], true)
+            && $value !== $this->{$property}) {
+            $this->campaignPreview = null;
+            $this->campaignSimulated = false;
+        }
+
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignAudience', 'campaignColor', 'campaignTemplate', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
             $this->resetPage();
         }
+    }
+
+    public function applyCampaignTemplate(): void
+    {
+        abort_unless($this->section === 'customers', 404);
+        $template = CampaignMessage::TEMPLATES[$this->campaignTemplate] ?? null;
+        if ($template === null) {
+            $this->addError('campaignTemplate', 'یک قالب انتخاب کنید.');
+
+            return;
+        }
+
+        [, $this->campaignAction, $this->campaignText] = $template;
+        $this->campaignColor = 'auto';
+        $this->campaignPreview = null;
+        $this->campaignSimulated = false;
+        $this->resetErrorBag(['campaignTemplate', 'campaignText', 'campaignAction', 'campaignColor', 'campaignPreview']);
     }
 
     public function previewCampaign(): void
@@ -312,7 +340,7 @@ final class Shell extends Component
         $this->validateCampaignMessage();
 
         try {
-            $this->pilotDeliveryId = $pilot->enqueue((int) Auth::guard('web')->id(), $this->pilotRequestId, $this->campaignText, $this->campaignAction);
+            $this->pilotDeliveryId = $pilot->enqueue((int) Auth::guard('web')->id(), $this->pilotRequestId, $this->campaignText, $this->campaignAction, $this->campaignColor);
             $this->pilotRequestId = Str::random(32);
             $this->refreshPilotStatus($pilot);
         } catch (NotificationUnavailable $exception) {
@@ -355,10 +383,13 @@ final class Shell extends Component
         $this->campaignText = trim($this->campaignText);
         $this->validate([
             'campaignText' => 'required|string|max:4096',
-            'campaignAction' => 'required|in:none,buy_service',
+            'campaignAction' => 'required|in:none,'.implode(',', array_keys(CampaignMessage::BUTTONS)),
+            'campaignColor' => 'required|in:'.implode(',', array_keys(CampaignMessage::COLORS)),
         ], [
             'campaignText.required' => 'متن پیام را وارد کنید.',
             'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+            'campaignColor.required' => 'رنگ دکمه را انتخاب کنید.',
+            'campaignColor.in' => 'رنگ دکمه معتبر نیست.',
             'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
             'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
         ]);
@@ -420,9 +451,7 @@ final class Shell extends Component
             return;
         }
 
-        $action = $this->campaignAction === 'buy_service'
-            ? ['label' => 'خرید سرویس', 'callback' => 'sales:buy']
-            : null;
+        $action = CampaignMessage::button($this->campaignAction, $this->campaignColor);
         $schedule = $this->campaignSchedule === 'none' ? null : [
             'delayHours' => $this->campaignSchedule === 'in_24h' ? 24 : 0,
             'cooldownDays' => (int) $this->campaignCooldownDays,
@@ -446,14 +475,14 @@ final class Shell extends Component
             }
 
             app(CrmCampaign::class)->start($actorId, hash('sha256', $previous['nonce'].$signature),
-                $this->campaignAudience, $this->campaignText, $action !== null, $contacts);
+                $this->campaignAudience, $this->campaignText, $this->campaignAction, $contacts, $this->campaignColor);
             unset($this->lastCampaign);
 
             return;
         }
 
         $this->campaignPreview = [
-            ...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null,
+            ...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['text'] ?? null, 'style' => $action['style'] ?? null,
             'schedule' => $schedule, 'signature' => $signature, 'audience' => $this->campaignAudience,
             'nonce' => $simulate ? $previous['nonce'] : Str::random(32),
             'expires' => $simulate ? $previous['expires'] : now()->addMinutes(10)->timestamp,
