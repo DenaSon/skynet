@@ -22,6 +22,8 @@ trait FreeTrialFixtures
 
     public int $trialProviderStatus = 200;
 
+    public ?ConnectionException $trialConnectionException = null;
+
     public int $trialNextRemoteId = 811;
 
     public int $trialTelegramStatus = 200;
@@ -65,7 +67,7 @@ trait FreeTrialFixtures
                 }
 
                 if ($this->trialProviderStatus === 0) {
-                    throw new ConnectionException('Synthetic lost response.');
+                    throw $this->trialConnectionException ?? new ConnectionException('Synthetic lost response.');
                 }
 
                 return Http::response(['response' => $this->trialRemote], 200);

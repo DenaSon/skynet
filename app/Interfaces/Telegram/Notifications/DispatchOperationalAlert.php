@@ -48,7 +48,7 @@ final class DispatchOperationalAlert implements ShouldQueue
 
             // Fixed allowlisted context, excluding the occurrence ID, defines a repeat.
             $fingerprint = $context;
-            unset($fingerprint['error_id'], $fingerprint['diagnostic'], $fingerprint['exception_type'], $fingerprint['exception_location']);
+            unset($fingerprint['error_id'], $fingerprint['diagnostic'], $fingerprint['exception_type'], $fingerprint['exception_location'], $fingerprint['transport_error'], $fingerprint['curl_errno']);
             ksort($fingerprint);
             $key = 'ops-alert:'.hash('sha256', json_encode([$chat, $event, $fingerprint], JSON_THROW_ON_ERROR));
             if (! Cache::add($key, true, 900)) {

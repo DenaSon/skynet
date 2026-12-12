@@ -11,8 +11,14 @@ use App\Modules\Trial\Application\ProvisionFreeTrial;
 use App\Modules\Trial\Application\ReadFreeTrial;
 use App\Modules\Trial\Application\ReserveFreeTrial;
 use App\Settings\OperationalSettings;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
+use GuzzleHttp\Psr7\Request;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -332,3 +338,65 @@ it('logs a failed owner binding separately and never infers completion from a ba
     Log::shouldHaveReceived('error')->twice();
     expect(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
 });
+
+it('logs only safe trial transport evidence and never infers completion on a connection failure', function (string $prefix, string $kind, ?int $expectedCode, string $transport): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $this->travel(2)->hours();
+    $request = new Request('GET', 'https://trial-panel.test/private-url', ['Authorization' => 'Bearer private-token']);
+    $message = $prefix.' private-provider-response (see https://curl.se/libcurl/c/libcurl-errors.html) for https://trial-panel.test/private-url';
+    $cause = match ($kind) {
+        'request' => new GuzzleRequestException($message, $request, 0),
+        'network' => new NetworkException($message, $request),
+        'timeout' => new NetworkTimeoutException($message, $request),
+        'generic' => new RuntimeException($message),
+        'none' => null,
+        default => new ConnectException($message, $request),
+    };
+    $this->trialConnectionException = new ConnectionException('private-laravel-error', 0, $cause);
+    $this->trialProviderStatus = 0;
+
+    $reads = app(ReadFreeTrial::class);
+    try {
+        $reads->monitorStatus($member->id, 9210001);
+        $this->fail('Expected sanitized connection failure.');
+    } catch (RuntimeException $exception) {
+        expect($exception->getMessage())->toBe('Trial provider connection failed.')
+            ->and($exception->getCode())->toBe($expectedCode ?? 0)
+            ->and($exception->getPrevious())->toBeNull();
+    }
+
+    Log::spy();
+    $attempts = $this->trialProviderAttempts;
+    expect(app(TrialEndMonitor::class)->scan())->toBe(0)
+        ->and($this->trialProviderAttempts)->toBe($attempts + 1)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('active')
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
+
+    $expected = [
+        'stage' => 'provider_read', 'reason_code' => 'provider_connection',
+        'transport_error' => $transport, 'user_id' => $member->id, 'trial_id' => $id,
+    ];
+    if ($expectedCode !== null) {
+        $expected['curl_errno'] = $expectedCode;
+    }
+    Log::shouldHaveReceived('error')->with('denagate.operation.trial_monitoring', $expected)->once();
+
+    $this->trialProviderStatus = 200;
+    expect(app(TrialEndMonitor::class)->scan())->toBe(1)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('ended');
+})->with([
+    ['cURL error 6:', 'connect', 6, 'dns_resolution'],
+    ['cURL error 7:', 'connect', 7, 'connection_failed'],
+    ['cURL error 28:', 'timeout', 28, 'timeout'],
+    ['cURL error 35:', 'connect', 35, 'tls_handshake'],
+    ['cURL error 56:', 'network', 56, 'receive_failed'],
+    ['cURL error 60:', 'request', 60, 'certificate_verification'],
+    ['cURL error 28:', 'none', null, 'unknown'],
+    ['unavailable:', 'connect', null, 'unknown'],
+    ['cURL error 028:', 'connect', null, 'unknown'],
+    ['cURL error 999:', 'connect', null, 'unknown'],
+    ['cURL error 28:', 'generic', null, 'unknown'],
+    ['prefix cURL error 28:', 'connect', null, 'unknown'],
+]);

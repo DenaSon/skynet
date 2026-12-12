@@ -118,6 +118,16 @@ final class CriticalOperationLog
         'trial_provider_unverified' => 'مشخصات تست در ارائه‌دهنده تأیید نشد',
     ];
 
+    /** cURL handler codes accepted from the sanitized trial monitoring boundary. */
+    public const TRIAL_CONNECTION_ERRORS = [
+        6 => 'dns_resolution',
+        7 => 'connection_failed',
+        28 => 'timeout',
+        35 => 'tls_handshake',
+        56 => 'receive_failed',
+        60 => 'certificate_verification',
+    ];
+
     // Only fixed application-authored diagnostics; never store raw upstream
     // responses, exception payloads, SQL or stack arguments.
     public const INFRASTRUCTURE_DETAILS = [
@@ -393,6 +403,13 @@ final class CriticalOperationLog
         if ($event === 'trial_monitoring' && $exception->getMessage() === 'Trial provider request failed.'
             && $exception->getCode() >= 400 && $exception->getCode() <= 599) {
             $context['http_status'] = $exception->getCode();
+        }
+        if ($event === 'trial_monitoring' && $exception->getMessage() === 'Trial provider connection failed.') {
+            $code = $exception->getCode();
+            $context['transport_error'] = self::TRIAL_CONNECTION_ERRORS[$code] ?? 'unknown';
+            if (isset(self::TRIAL_CONNECTION_ERRORS[$code])) {
+                $context['curl_errno'] = $code;
+            }
         }
         foreach (self::IDS as $key) {
             if (isset($ids[$key]) && $ids[$key] > 0) {

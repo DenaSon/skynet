@@ -104,3 +104,25 @@ it('never exports arbitrary infrastructure exception text or forged diagnostic f
     ]);
     expect($rows)->toBe([]);
 });
+
+it('projects only allowlisted trial transport details in private operation reports', function (): void {
+    $context = ['reason_code' => 'provider_connection', 'transport_error' => 'timeout', 'curl_errno' => 28];
+    $rows = LogSanitizer::operationRows($context);
+    expect($rows['نوع اختلال ارتباط'])->toBe('اتمام زمان انتظار')
+        ->and($rows['کد خطای ارتباط'])->toBe('28');
+    expect(LogSanitizer::operationRows($context, includeDiagnostics: false))->toBe([
+        'علت' => CriticalOperationLog::REASONS['provider_connection'],
+    ]);
+    foreach ([
+        ['transport_error' => 'private-token', 'curl_errno' => 28],
+        ['transport_error' => 'timeout', 'curl_errno' => '28'],
+        ['transport_error' => 'timeout', 'curl_errno' => 999],
+        ['transport_error' => 'dns_resolution', 'curl_errno' => 28],
+    ] as $invalid) {
+        expect(LogSanitizer::operationRows(['reason_code' => 'provider_connection'] + $invalid))->toBe([
+            'علت' => CriticalOperationLog::REASONS['provider_connection'],
+        ]);
+    }
+    expect(LogSanitizer::operationRows(['reason_code' => 'provider_connection', 'transport_error' => 'unknown']))
+        ->toHaveKey('نوع اختلال ارتباط', 'نامشخص');
+});
