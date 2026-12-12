@@ -8,7 +8,6 @@ use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Application\ReadCrmDirectory;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -67,13 +66,9 @@ final readonly class CrmCampaign
             foreach (array_chunk($rows, 100) as $batch) {
                 DB::table('telegram_notification_deliveries')->insert($batch);
             }
-            DB::afterCommit(function () use ($id): void {
+            DB::afterCommit(static function () use ($id): void {
                 try {
-                    $this->deliveries($id)->select(['id', 'available_at'])->chunkById(100, static function ($rows): void {
-                        foreach ($rows as $row) {
-                            DispatchTelegramNotification::dispatch((int) $row->id)->delay(Carbon::parse($row->available_at));
-                        }
-                    });
+                    QueueCrmCampaignBatch::dispatch($id);
                 } catch (Throwable) {
                     Log::warning('CRM campaign enqueue interrupted; scheduled recovery retained.', ['campaign_id' => $id]);
                 }

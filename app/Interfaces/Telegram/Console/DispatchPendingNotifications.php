@@ -92,6 +92,7 @@ final class DispatchPendingNotifications extends Command
                     $expired->where('state', 'processing')->where('leased_until', '<', now());
                 });
             })
+            ->orderByRaw('case when event_type = ? then 1 else 0 end', [CrmCampaign::EVENT])
             ->orderBy('id')->limit($limit)->pluck('id');
 
         foreach ($ids as $id) {

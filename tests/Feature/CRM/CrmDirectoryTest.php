@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
 use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
+use App\Interfaces\Telegram\Notifications\QueueCrmCampaignBatch;
 use App\Interfaces\Telegram\Notifications\TelegramNotificationSender;
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
@@ -3235,7 +3236,7 @@ it('paces recovered campaign sends, rechecks links and refuses uncertain retries
         $send($row);
     }
     $send($rows[2]);
-    $this->artisan('telegram:notifications:dispatch', ['--retry-id' => $rows[2]->id])->assertFailed();
+    $this->artisan('telegram:notifications:dispatch', ['--retry-id' => (string) $rows[2]->id])->assertFailed();
     Http::assertSentCount(5);
     Http::assertSent(fn ($request) => $request['text'] === 'خبر' && str_contains($request['reply_markup'], 'sales:buy'));
     $progress = $campaign->latest($root->id);
@@ -3251,4 +3252,30 @@ it('paces recovered campaign sends, rechecks links and refuses uncertain retries
     $send($rows[6]);
     Http::assertSentCount(7);
     expect($campaign->latest($root->id)['cancelled'])->toBe(1);
+});
+
+it('bounds each campaign batch and recovers pending work without replaying expired sends', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(7);
+    $campaign = app(CrmCampaign::class);
+    $id = $campaign->start($root->id, hash('sha256', 'batch'), 'all', 'اطلاعیه', false, $contacts);
+    Queue::assertPushed(QueueCrmCampaignBatch::class, 1);
+    Queue::assertNotPushed(DispatchTelegramNotification::class);
+    $this->travel(3)->minutes();
+    (new QueueCrmCampaignBatch($id))->handle();
+    Queue::assertPushed(DispatchTelegramNotification::class, 5);
+    $ids = DB::table('telegram_notification_deliveries')->orderBy('id')->pluck('id');
+    Queue::assertPushed(QueueCrmCampaignBatch::class, fn ($job) => $job->afterId === (int) $ids[4]);
+    (new QueueCrmCampaignBatch($id, (int) $ids[4]))->handle();
+    Queue::assertPushed(DispatchTelegramNotification::class, 7);
+    DB::table('telegram_notification_deliveries')->where('id', $ids[0])->update([
+        'state' => 'sending', 'leased_until' => now()->subMinute(),
+    ]);
+    Queue::fake();
+    $this->artisan('telegram:notifications:dispatch')->assertSuccessful();
+    Queue::assertPushed(DispatchTelegramNotification::class, 6);
+    expect($campaign->latest($root->id)['unknown'])->toBe(1);
+    $campaign->stop($root->id, $id);
+    (new QueueCrmCampaignBatch($id))->handle();
+    Queue::assertPushed(DispatchTelegramNotification::class, 6);
+    Http::assertNothingSent();
 });
