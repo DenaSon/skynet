@@ -1,0 +1,191 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Provisioning\Application;
+
+use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Modules\Identity\Application\AuthorizeSubscriptionViewer;
+use App\Modules\Identity\Application\ResolveSalesBuyer;
+use App\Modules\Identity\Application\SubscriptionViewer;
+use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUserSnapshot;
+use App\Support\CriticalOperationLog;
+use DateTimeImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
+
+/** Internal Sales Bot action. No provider credential or remote ID is accepted from a callback. */
+final readonly class ManageResellerSubscriptionRevoke
+{
+    public function __construct(
+        private AuthorizeSubscriptionViewer $viewers,
+        private ResolveSalesBuyer $buyers,
+        private RemnawaveSubscriptionLifecycle $lifecycle,
+        private GetSubscriptionLink $links,
+    ) {}
+
+    public function enabled(): bool
+    {
+        return config('telegram.sales.enabled') === true
+            && config('services.remnawave.writes_enabled') === true;
+    }
+
+    /** Read-only eligibility for the confirmation screen. */
+    public function authorizeChange(SubscriptionViewer $viewer, int $orderId): void
+    {
+        $actorId = $this->actor($viewer);
+        $this->preflight($viewer, $actorId, $orderId);
+    }
+
+    /** Caller must consume its one-use private Sales confirmation before invoking this action. */
+    public function change(SubscriptionViewer $viewer, int $orderId, string $key): void
+    {
+        $actorId = $this->actor($viewer);
+        $this->assertKey($actorId, $orderId, $key);
+        $binding = $this->linked($actorId, $orderId);
+        if (DB::table('provisioning_operations')->where('idempotency_key', $key)->exists()) {
+            throw ValidationException::withMessages(['subscription' => 'Revocation request already used.']);
+        }
+
+        $before = $this->read($orderId, $binding);
+        $authorize = function () use ($viewer, $actorId, $orderId, $binding): void {
+            if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
+                throw new AuthorizationException;
+            }
+        };
+        $authorize();
+
+        try {
+            $this->lifecycle->revoke('sales-order:'.$orderId, $key, $actorId, $before, (string) $binding->last_operation_key, $authorize);
+        } catch (RuntimeException $exception) {
+            if ($exception->getMessage() === 'Remnawave revoke outcome is uncertain; reconciliation required.') {
+                CriticalOperationLog::failure('subscription_revoke', 'provider_update', [
+                    'user_id' => $actorId, 'order_id' => $orderId,
+                ], $exception);
+            }
+
+            throw $exception;
+        }
+    }
+
+    /** Return the fresh link only for the current completed operation and still-authorized reseller. */
+    public function result(SubscriptionViewer $viewer, int $orderId, string $key): SubscriptionConnectionDetails
+    {
+        $actorId = $this->actor($viewer);
+        $this->assertKey($actorId, $orderId, $key);
+        $binding = $this->completedBinding($actorId, $orderId, $key);
+        $link = $this->links->handle($viewer, $orderId);
+        if (hash_equals($binding->previous_link_hash, hash('sha256', $link->subscriptionUrl))) {
+            throw new RuntimeException('Revocation result no longer verified.');
+        }
+        if ($this->actor($viewer) !== $actorId || $this->completedBinding($actorId, $orderId, $key) != $binding) {
+            throw new AuthorizationException;
+        }
+
+        return $link;
+    }
+
+    /**
+     * Internal operator-only GET reconciliation, not a Bot/UI entry point.
+     * Caller must explicitly verify absence of external credential changes.
+     */
+    public function reconcile(int $operatorId, int $orderId, string $key): void
+    {
+        $authorize = static function () use ($operatorId): void {
+            app(AssertCatalogManagementAccess::class)->handle($operatorId);
+        };
+        $authorize();
+        if ($orderId < 1 || ! preg_match('/\Asales:revoke:'.preg_quote((string) $orderId, '/').':[1-9][0-9]*:[a-f0-9]{32}\z/D', $key)) {
+            throw ValidationException::withMessages(['subscription' => 'Invalid revocation review.']);
+        }
+        $this->lifecycle->reconcileRevoke('sales-order:'.$orderId, $key, $authorize);
+    }
+
+    private function actor(SubscriptionViewer $viewer): int
+    {
+        if ($viewer->channel !== 'telegram' || ! $this->enabled()) {
+            throw new AuthorizationException;
+        }
+        $id = $this->viewers->userId($viewer);
+        if (! $this->buyers->isReseller($id)) {
+            throw new AuthorizationException;
+        }
+
+        return $id;
+    }
+
+    private function assertKey(int $actorId, int $orderId, string $key): void
+    {
+        if ($orderId < 1 || ! preg_match('/\Asales:revoke:'.preg_quote((string) $orderId, '/').':'.preg_quote((string) $actorId, '/').':[a-f0-9]{32}\z/D', $key)) {
+            throw ValidationException::withMessages(['subscription' => 'Invalid revocation request.']);
+        }
+    }
+
+    private function preflight(SubscriptionViewer $viewer, int $actorId, int $orderId): void
+    {
+        $binding = $this->linked($actorId, $orderId);
+        $this->read($orderId, $binding);
+        if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
+            throw new AuthorizationException;
+        }
+    }
+
+    private function read(int $orderId, object $binding): RemnawaveUserSnapshot
+    {
+        try {
+            $remote = $this->lifecycle->subscription('sales-order:'.$orderId);
+            if ($remote->id !== (int) $binding->remote_user_id || $remote->status !== 'ACTIVE'
+                || new DateTimeImmutable($remote->expireAt) <= new DateTimeImmutable('now')
+                || ($remote->trafficLimitBytes > 0 && $remote->usedTrafficBytes >= $remote->trafficLimitBytes)) {
+                throw new RuntimeException('Subscription is not usable.');
+            }
+
+            return $remote;
+        } catch (Throwable) {
+            throw ValidationException::withMessages(['subscription' => 'Subscription is not eligible for revocation.']);
+        }
+    }
+
+    private function linked(int $actorId, int $orderId): object
+    {
+        $row = DB::table('sales_orders as orders')
+            ->join('sales_fulfillment_outbox as intent', 'intent.sales_order_id', '=', 'orders.id')
+            ->join('provisioning_order_links as links', 'links.sales_order_id', '=', 'orders.id')
+            ->join('provisioning_subscriptions as sub', 'sub.id', '=', 'links.provisioning_subscription_id')
+            ->where('orders.id', $orderId)
+            ->where('orders.buyer_user_id', $actorId)
+            ->where('orders.status', 'fulfilled')
+            ->whereNotNull('orders.plan_id')
+            ->where('intent.state', 'completed')
+            ->where('sub.reference', 'sales-order:'.$orderId)
+            ->where('sub.state', 'active')
+            ->whereNotNull('sub.remote_user_id')
+            ->select('sub.id', 'sub.remote_user_id', 'sub.last_operation_key')
+            ->first();
+        if ($row === null) {
+            throw new AuthorizationException;
+        }
+
+        return $row;
+    }
+
+    private function completedBinding(int $actorId, int $orderId, string $key): object
+    {
+        $binding = $this->linked($actorId, $orderId);
+        $payload = DB::table('provisioning_operations')
+            ->where('subscription_id', $binding->id)->where('idempotency_key', $key)
+            ->where('actor_user_id', $actorId)->where('kind', 'revoke')->where('state', 'completed')
+            ->value('expected_payload');
+        $expected = is_string($payload) ? json_decode($payload, true) : null;
+        $oldLink = is_array($expected) ? ($expected['previous_link_hash'] ?? null) : null;
+        if ($binding->last_operation_key !== $key || ! is_string($oldLink) || preg_match('/\A[a-f0-9]{64}\z/D', $oldLink) !== 1) {
+            throw ValidationException::withMessages(['subscription' => 'Revocation result unavailable.']);
+        }
+        $binding->previous_link_hash = $oldLink;
+
+        return $binding;
+    }
+}
