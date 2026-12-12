@@ -10,6 +10,7 @@ use App\Modules\Identity\Application\ResolveSalesBuyer;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUserSnapshot;
 use App\Support\CriticalOperationLog;
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,7 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
-/** Internal Sales Bot action. No provider credential or remote ID is accepted from a callback. */
+/** Shared reseller revocation. No remote ID or credentials accepted from a request. */
 final readonly class ManageResellerSubscriptionRevoke
 {
     public function __construct(
@@ -34,6 +35,13 @@ final readonly class ManageResellerSubscriptionRevoke
             && config('services.remnawave.writes_enabled') === true;
     }
 
+    public function liveEnabled(): bool
+    {
+        return config('denagate_live.enabled') === true
+            && config('denagate_live.revoke_enabled') === true
+            && config('services.remnawave.writes_enabled') === true;
+    }
+
     /** Called only after the existing link action verified live usability. */
     public function canOffer(SubscriptionViewer $viewer, int $orderId): bool
     {
@@ -47,13 +55,17 @@ final readonly class ManageResellerSubscriptionRevoke
     }
 
     /** Read-only eligibility and nonsecret version fence for the confirmation screen. */
-    public function authorizeChange(SubscriptionViewer $viewer, int $orderId): string
+    public function authorizeChange(SubscriptionViewer $viewer, int $orderId, ?string $displayedLinkHash = null): string
     {
         $actorId = $this->actor($viewer);
         $binding = $this->linked($actorId, $orderId);
         $before = $this->read($orderId, $binding);
         if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
             throw new AuthorizationException;
+        }
+
+        if ($displayedLinkHash !== null && ! hash_equals($displayedLinkHash, hash('sha256', $before->subscriptionUrl))) {
+            throw ValidationException::withMessages(['subscription' => 'Displayed connection has changed.']);
         }
 
         return $this->version($binding, $before);
@@ -63,7 +75,7 @@ final readonly class ManageResellerSubscriptionRevoke
     public function status(SubscriptionViewer $viewer, int $orderId, string $key): string
     {
         $actorId = $this->actor($viewer);
-        $this->assertKey($actorId, $orderId, $key);
+        $this->assertKey($actorId, $orderId, $key, $viewer->channel === 'web' ? 'live' : 'sales');
         $binding = $this->linked($actorId, $orderId, true);
         $state = DB::table('provisioning_operations')
             ->where('subscription_id', $binding->id)->where('idempotency_key', $key)
@@ -86,8 +98,30 @@ final readonly class ManageResellerSubscriptionRevoke
     /** Caller must consume its one-use private Sales confirmation before invoking this action. */
     public function change(SubscriptionViewer $viewer, int $orderId, string $key, ?string $expectedVersion = null): void
     {
-        $actorId = $this->actor($viewer);
-        $this->assertKey($actorId, $orderId, $key);
+        if ($viewer->channel !== 'telegram') {
+            throw new AuthorizationException;
+        }
+
+        $this->changeAuthorized(fn (): int => $this->actor($viewer), 'sales', $orderId, $key, $expectedVersion);
+    }
+
+    /** Internal queue entry only, after server-side consumption of a verified Live session confirmation. */
+    public function changeForLive(int $actorId, int $orderId, string $key, string $expectedVersion): void
+    {
+        $this->changeAuthorized(function () use ($actorId): int {
+            if (! $this->liveEnabled() || ! $this->buyers->isReseller($actorId)) {
+                throw new AuthorizationException;
+            }
+
+            return $actorId;
+        }, 'live', $orderId, $key, $expectedVersion);
+    }
+
+    /** @param Closure():int $resolveActor */
+    private function changeAuthorized(Closure $resolveActor, string $source, int $orderId, string $key, ?string $expectedVersion): void
+    {
+        $actorId = $resolveActor();
+        $this->assertKey($actorId, $orderId, $key, $source);
         $binding = $this->linked($actorId, $orderId);
         if (DB::table('provisioning_operations')->where('idempotency_key', $key)->exists()) {
             throw ValidationException::withMessages(['subscription' => 'Revocation request already used.']);
@@ -97,8 +131,8 @@ final readonly class ManageResellerSubscriptionRevoke
         if ($expectedVersion !== null && ! hash_equals($expectedVersion, $this->version($binding, $before))) {
             throw ValidationException::withMessages(['subscription' => 'Revocation confirmation is stale.']);
         }
-        $authorize = function () use ($viewer, $actorId, $orderId, $binding): void {
-            if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
+        $authorize = function () use ($resolveActor, $actorId, $orderId, $binding): void {
+            if ($resolveActor() !== $actorId || $this->linked($actorId, $orderId) != $binding) {
                 throw new AuthorizationException;
             }
         };
@@ -121,7 +155,7 @@ final readonly class ManageResellerSubscriptionRevoke
     public function result(SubscriptionViewer $viewer, int $orderId, string $key): SubscriptionConnectionDetails
     {
         $actorId = $this->actor($viewer);
-        $this->assertKey($actorId, $orderId, $key);
+        $this->assertKey($actorId, $orderId, $key, $viewer->channel === 'web' ? 'live' : 'sales');
         $binding = $this->completedBinding($actorId, $orderId, $key);
         $link = $this->links->handle($viewer, $orderId);
         if (hash_equals($binding->previous_link_hash, hash('sha256', $link->subscriptionUrl))) {
@@ -144,7 +178,7 @@ final readonly class ManageResellerSubscriptionRevoke
             app(AssertCatalogManagementAccess::class)->handle($operatorId);
         };
         $authorize();
-        if ($orderId < 1 || ! preg_match('/\Asales:revoke:'.preg_quote((string) $orderId, '/').':[1-9][0-9]*:[a-f0-9]{32}\z/D', $key)) {
+        if ($orderId < 1 || ! preg_match('/\A(?:sales|live):revoke:'.preg_quote((string) $orderId, '/').':[1-9][0-9]*:[a-f0-9]{32}\z/D', $key)) {
             throw ValidationException::withMessages(['subscription' => 'Invalid revocation review.']);
         }
         $this->lifecycle->reconcileRevoke('sales-order:'.$orderId, $key, $authorize);
@@ -152,20 +186,24 @@ final readonly class ManageResellerSubscriptionRevoke
 
     private function actor(SubscriptionViewer $viewer): int
     {
-        if ($viewer->channel !== 'telegram' || ! $this->enabled()) {
+        if (($viewer->channel === 'telegram' && ! $this->enabled())
+            || ($viewer->channel === 'web' && ! $this->liveEnabled())
+            || ! in_array($viewer->channel, ['telegram', 'web'], true)) {
             throw new AuthorizationException;
         }
         $id = $this->viewers->userId($viewer);
-        if (! $this->buyers->isReseller($id)) {
+        if (($viewer->channel === 'web' && session()->get('denagate_live.user_id') !== $id)
+            || ! $this->buyers->isReseller($id)) {
             throw new AuthorizationException;
         }
 
         return $id;
     }
 
-    private function assertKey(int $actorId, int $orderId, string $key): void
+    private function assertKey(int $actorId, int $orderId, string $key, string $source): void
     {
-        if ($orderId < 1 || ! preg_match('/\Asales:revoke:'.preg_quote((string) $orderId, '/').':'.preg_quote((string) $actorId, '/').':[a-f0-9]{32}\z/D', $key)) {
+        if ($orderId < 1 || ! in_array($source, ['sales', 'live'], true)
+            || ! preg_match('/\A'.preg_quote($source, '/').':revoke:'.preg_quote((string) $orderId, '/').':'.preg_quote((string) $actorId, '/').':[a-f0-9]{32}\z/D', $key)) {
             throw ValidationException::withMessages(['subscription' => 'Invalid revocation request.']);
         }
     }

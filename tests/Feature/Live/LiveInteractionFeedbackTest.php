@@ -86,7 +86,7 @@ it('reports failed connection copying without disclosing credentials outside the
         ->toContain('x-cloak x-show="copied" role="status"')
         ->toContain('x-cloak x-show="copyError" role="alert"')
         ->toContain('کپی خودکار ممکن نشد. لینک را انتخاب و دستی کپی کنید.')
-        ->toContain('@if ($serviceSubscriptionUrl !== null && $serviceQrDataUri !== null)')
+        ->toContain('@elseif ($serviceSubscriptionUrl !== null && $serviceQrDataUri !== null)')
         ->toContain('wire:click="revealServiceConnection"')
         ->toContain('wire:click="hideServiceConnection"');
 });
