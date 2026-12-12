@@ -8,6 +8,8 @@ use App\Modules\Provisioning\Infrastructure\Remnawave\CreateRemnawaveUser;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClientFactory;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUsersApi;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUserSnapshot;
+use Closure;
+use DateTimeImmutable;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -251,6 +253,133 @@ final class RemnawaveSubscriptionLifecycle
     }
 
     /**
+     * Full credential rotation, never part of renewal. The caller must supply
+     * an owner-verified fresh snapshot and reauthorize at reservation time.
+     *
+     * @param  Closure():void  $authorize
+     */
+    public function revoke(
+        string $reference,
+        string $key,
+        int $actorId,
+        RemnawaveUserSnapshot $before,
+        string $previousKey,
+        Closure $authorize,
+    ): void {
+        $this->assertEnabled();
+        $this->assertKeys($reference, $key);
+        if ($actorId < 1 || ! preg_match('/\Asales-order:[1-9][0-9]*\z/D', $reference)) {
+            throw new InvalidArgumentException('Invalid scoped revocation.');
+        }
+        $this->assertIdentity($before, $reference);
+        if ($before->status !== 'ACTIVE' || new DateTimeImmutable($before->expireAt) <= new DateTimeImmutable('now')
+            || ($before->trafficLimitBytes > 0 && $before->usedTrafficBytes >= $before->trafficLimitBytes)) {
+            throw new RuntimeException('Subscription is not usable for revocation.');
+        }
+
+        $expected = [
+            'status' => $before->status,
+            'expireAt' => $before->expireAt,
+            'trafficLimitBytes' => $before->trafficLimitBytes,
+            'trafficLimitStrategy' => $before->trafficLimitStrategy,
+            'activeInternalSquads' => $before->activeInternalSquadUuids,
+            'previous_short_hash' => hash('sha256', $before->shortUuid),
+            'previous_link_hash' => hash('sha256', $before->subscriptionUrl),
+        ];
+        $reserved = $this->reserve(
+            $reference, $key, 'revoke', $expected, false, $actorId, 'customer', 'ACTIVE',
+            beforeReservation: static function (object $record) use ($before, $previousKey, $authorize): void {
+                if ((int) $record->remote_user_id !== $before->id || $record->last_operation_key !== $previousKey) {
+                    throw new RuntimeException('Subscription changed before revocation.');
+                }
+                $authorize();
+            },
+        );
+        if ($reserved['alreadyComplete']) {
+            throw new RuntimeException('Revocation request was already completed.');
+        }
+
+        try {
+            $api = $this->api();
+            $response = $api->revoke($reserved['remoteId'], false);
+            $this->assertRevocation($response, $reference, $reserved['remoteId'], $expected);
+            $verified = $api->byId($reserved['remoteId']);
+            $this->assertRevocation($verified, $reference, $reserved['remoteId'], $expected);
+            if ($response->shortUuid !== $verified->shortUuid || $response->subscriptionUrl !== $verified->subscriptionUrl) {
+                throw new RuntimeException('Revocation response differs from the independent read.');
+            }
+
+            $this->complete($reference, $key, $verified);
+        } catch (Throwable) {
+            $this->ambiguous($reference, $key);
+
+            // Never propagate upstream request details, URLs or exception chain.
+            throw new RuntimeException('Remnawave revoke outcome is uncertain; reconciliation required.');
+        }
+    }
+
+    /**
+     * Explicit operator review only: the operator must establish that an
+     * uncertain request's desired outcome was achieved, without external drift.
+     * Never automatically replay or release an unchanged credential.
+     *
+     * @param  Closure():void  $authorize
+     */
+    public function reconcileRevoke(string $reference, string $key, Closure $authorize): void
+    {
+        $this->assertKeys($reference, $key);
+        $authorize();
+        $row = DB::table('provisioning_subscriptions')->where('reference', $reference)->first();
+        $op = DB::table('provisioning_operations')->where('idempotency_key', $key)->first();
+        if ($row === null || $op === null || (int) $op->subscription_id !== (int) $row->id
+            || $row->state !== 'needs_review' || $op->state !== 'needs_review'
+            || $row->last_operation_key !== $key || $op->kind !== 'revoke'
+            || ! is_numeric($row->remote_user_id)) {
+            throw new RuntimeException('No uncertain revocation to review.');
+        }
+
+        try {
+            $expected = json_decode((string) $op->expected_payload, true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($expected)) {
+                throw new RuntimeException('Invalid persisted revocation evidence.');
+            }
+            $remote = $this->api()->byId((int) $row->remote_user_id);
+            $this->assertRevocation($remote, $reference, (int) $row->remote_user_id, $expected);
+        } catch (Throwable) {
+            throw new RuntimeException('Revocation outcome remains unverified.');
+        }
+
+        $authorize();
+        $this->complete($reference, $key, $remote);
+    }
+
+    /** @param array<mixed> $expected */
+    private function assertRevocation(RemnawaveUserSnapshot $remote, string $reference, int $remoteId, array $expected): void
+    {
+        $this->assertIdentity($remote, $reference);
+        $oldShort = $expected['previous_short_hash'] ?? null;
+        $oldLink = $expected['previous_link_hash'] ?? null;
+        if ($remote->id !== $remoteId || ! is_string($oldShort) || ! is_string($oldLink)
+            || preg_match('/\A[a-f0-9]{64}\z/D', $oldShort) !== 1 || preg_match('/\A[a-f0-9]{64}\z/D', $oldLink) !== 1
+            || hash_equals($oldShort, hash('sha256', $remote->shortUuid))
+            || hash_equals($oldLink, hash('sha256', $remote->subscriptionUrl))
+            || $remote->trafficLimitStrategy !== ($expected['trafficLimitStrategy'] ?? null)
+            || strlen($remote->subscriptionUrl) > 2048
+            || ! filter_var($remote->subscriptionUrl, FILTER_VALIDATE_URL)
+            || parse_url($remote->subscriptionUrl, PHP_URL_SCHEME) !== 'https'
+            || parse_url($remote->subscriptionUrl, PHP_URL_USER) !== null
+            || parse_url($remote->subscriptionUrl, PHP_URL_PASS) !== null) {
+            throw new RuntimeException('Remote revocation result differs; manual operator review is required.');
+        }
+        $this->assertExpected($remote, [
+            'status' => $expected['status'] ?? null,
+            'expireAt' => $expected['expireAt'] ?? null,
+            'trafficLimitBytes' => $expected['trafficLimitBytes'] ?? null,
+            'activeInternalSquads' => $expected['activeInternalSquads'] ?? null,
+        ]);
+    }
+
+    /**
      * Read-only lookup from an owned local reference.
      * The URL is a credential: callers MUST authorize before sending it.
      */
@@ -488,6 +617,7 @@ final class RemnawaveSubscriptionLifecycle
 
     /**
      * @param  array<string, mixed>  $payload
+     * @param  (Closure(object):void)|null  $beforeReservation
      * @return array{alreadyComplete: bool, remoteId: int}
      */
     private function reserve(
@@ -500,10 +630,11 @@ final class RemnawaveSubscriptionLifecycle
         ?string $reasonCode = null,
         ?string $preflightStatus = null,
         bool $recovery = false,
+        ?Closure $beforeReservation = null,
     ): array {
         $hash = hash('sha256', json_encode([$reference, $kind, $payload], JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($reference, $key, $kind, $hash, $payload, $creating, $actorId, $reasonCode, $preflightStatus, $recovery): array {
+        return DB::transaction(function () use ($reference, $key, $kind, $hash, $payload, $creating, $actorId, $reasonCode, $preflightStatus, $recovery, $beforeReservation): array {
             if ($recovery) {
                 // Match the existing order → outbox → subscription lock order.
                 // A concurrent reconciliation may complete between GET and
@@ -578,6 +709,10 @@ final class RemnawaveSubscriptionLifecycle
             } else {
                 if ($record === null || $record->state !== 'active' || ! is_numeric($record->remote_user_id)) {
                     throw new RuntimeException('Subscription is not active and linked.');
+                }
+
+                if ($beforeReservation !== null) {
+                    $beforeReservation($record);
                 }
 
                 $id = (int) $record->id;
