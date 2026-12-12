@@ -12,6 +12,8 @@ use App\Modules\Trial\Application\ReadFreeTrial;
 use App\Modules\Trial\Application\ReserveFreeTrial;
 use App\Settings\OperationalSettings;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -337,17 +339,22 @@ it('logs a failed owner binding separately and never infers completion from a ba
     expect(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
 });
 
-it('logs only safe trial transport evidence and never infers completion on a connection failure', function (mixed $errno, string $kind, ?int $expectedCode, string $transport): void {
+it('logs only safe trial transport evidence and never infers completion on a connection failure', function (string $prefix, string $kind, ?int $expectedCode, string $transport): void {
     $member = $this->trialMember();
     $id = $this->activateFreeTrial($member);
     $this->recordTrialSalesContact($member);
     $this->travel(2)->hours();
     $request = new Request('GET', 'https://trial-panel.test/private-url', ['Authorization' => 'Bearer private-token']);
-    $context = ['errno' => $errno, 'error' => 'private-provider-response'];
-    $cause = $kind === 'request'
-        ? new GuzzleRequestException('private-provider-error', $request, null, null, $context)
-        : new ConnectException('private-provider-error', $request, null, $context);
-    $this->trialConnectionException = new ConnectionException('private-laravel-error', 0, $kind === 'none' ? null : $cause);
+    $message = $prefix.' private-provider-response (see https://curl.se/libcurl/c/libcurl-errors.html) for https://trial-panel.test/private-url';
+    $cause = match ($kind) {
+        'request' => new GuzzleRequestException($message, $request, 0),
+        'network' => new NetworkException($message, $request),
+        'timeout' => new NetworkTimeoutException($message, $request),
+        'generic' => new RuntimeException($message),
+        'none' => null,
+        default => new ConnectException($message, $request),
+    };
+    $this->trialConnectionException = new ConnectionException('private-laravel-error', 0, $cause);
     $this->trialProviderStatus = 0;
 
     $reads = app(ReadFreeTrial::class);
@@ -380,14 +387,16 @@ it('logs only safe trial transport evidence and never infers completion on a con
     expect(app(TrialEndMonitor::class)->scan())->toBe(1)
         ->and(DB::table('trial_claims')->find($id)->state)->toBe('ended');
 })->with([
-    [6, 'connect', 6, 'dns_resolution'],
-    [7, 'connect', 7, 'connection_failed'],
-    [28, 'connect', 28, 'timeout'],
-    [35, 'connect', 35, 'tls_handshake'],
-    [56, 'request', 56, 'receive_failed'],
-    [60, 'request', 60, 'certificate_verification'],
-    [null, 'none', null, 'unknown'],
-    [null, 'connect', null, 'unknown'],
-    ['28', 'connect', null, 'unknown'],
-    [999, 'connect', null, 'unknown'],
+    ['cURL error 6:', 'connect', 6, 'dns_resolution'],
+    ['cURL error 7:', 'connect', 7, 'connection_failed'],
+    ['cURL error 28:', 'timeout', 28, 'timeout'],
+    ['cURL error 35:', 'connect', 35, 'tls_handshake'],
+    ['cURL error 56:', 'network', 56, 'receive_failed'],
+    ['cURL error 60:', 'request', 60, 'certificate_verification'],
+    ['cURL error 28:', 'none', null, 'unknown'],
+    ['unavailable:', 'connect', null, 'unknown'],
+    ['cURL error 028:', 'connect', null, 'unknown'],
+    ['cURL error 999:', 'connect', null, 'unknown'],
+    ['cURL error 28:', 'generic', null, 'unknown'],
+    ['prefix cURL error 28:', 'connect', null, 'unknown'],
 ]);

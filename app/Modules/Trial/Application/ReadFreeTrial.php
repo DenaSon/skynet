@@ -9,7 +9,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\RemnawaveSubscriptionLifecycle;
 use App\Support\CriticalOperationLog;
 use DateTimeImmutable;
-use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkException;
 use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Client\ConnectionException;
@@ -108,15 +108,15 @@ final readonly class ReadFreeTrial
         return $credentials ? $remote->subscriptionUrl : $status;
     }
 
-    /** Preserve only an allowlisted numeric handler code, never the upstream exception. */
+    /** Guzzle 8.2 exposes cURL errno in a fixed message prefix, not handler context. */
     private function connectionErrorCode(ConnectionException $exception): int
     {
         for ($cause = $exception->getPrevious(); $cause !== null; $cause = $cause->getPrevious()) {
-            if ($cause instanceof ConnectException || $cause instanceof GuzzleRequestException) {
-                $code = $cause->getHandlerContext()['errno'] ?? null;
-                if (is_int($code) && isset(CriticalOperationLog::TRIAL_CONNECTION_ERRORS[$code])) {
-                    return $code;
-                }
+            if (($cause instanceof NetworkException || $cause instanceof GuzzleRequestException)
+                && preg_match('~\AcURL error ([1-9][0-9]{0,2}): [^\r\n]* \(see https://curl\.se/libcurl/c/libcurl-errors\.html\)(?: for [^\r\n]*)?\z~D', $cause->getMessage(), $match) === 1) {
+                $code = (int) $match[1];
+
+                return isset(CriticalOperationLog::TRIAL_CONNECTION_ERRORS[$code]) ? $code : 0;
             }
         }
 
