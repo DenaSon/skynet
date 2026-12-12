@@ -103,12 +103,15 @@ final readonly class TelegramNotificationSender
 
         $token = $this->token($bot);
 
-        if ($delivery->event_type === CrmPrivateCampaignPilot::EVENT) {
-            [$text, $buy] = app(CrmPrivateCampaignPilot::class)->message($userId, $bot, $chat, (string) $delivery->event_key);
+        $campaign = $delivery->event_type === CrmCampaign::EVENT;
+        if ($campaign || $delivery->event_type === CrmPrivateCampaignPilot::EVENT) {
+            [$text, $buy] = $campaign
+                ? app(CrmCampaign::class)->message($delivery, $chat)
+                : app(CrmPrivateCampaignPilot::class)->message($userId, $bot, $chat, (string) $delivery->event_key);
             $keyboard = $buy ? json_encode(['inline_keyboard' => [[
                 ['text' => 'خرید سرویس', 'callback_data' => 'sales:buy'],
             ]]], JSON_THROW_ON_ERROR) : null;
-            $this->text('sales', $chat, $text, $keyboard, notification: false, pilot: true);
+            $this->text('sales', $chat, $text, $keyboard, notification: false, pilot: true, campaign: $campaign);
 
             return null;
         }
@@ -855,7 +858,7 @@ final readonly class TelegramNotificationSender
         $this->check($response, 'admin');
     }
 
-    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false, bool $pilot = false): void
+    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false, bool $pilot = false, bool $campaign = false): void
     {
         $fields = ['chat_id' => $chat, 'text' => $text];
         if ($protectContent) {
@@ -869,6 +872,9 @@ final readonly class TelegramNotificationSender
         }
         if ($keyboard !== null) {
             $fields['reply_markup'] = $keyboard;
+        }
+        if ($campaign) {
+            CampaignDelay::reserve();
         }
         $result = Http::timeout(10)->asForm()->post($this->api($this->token($bot), 'sendMessage'), $fields);
 
@@ -892,6 +898,9 @@ final readonly class TelegramNotificationSender
             return;
         }
 
+        if ($campaign && $result->status() === 429 && $result->json('ok') === false) {
+            CampaignDelay::pause((int) $result->json('parameters.retry_after', 10));
+        }
         if ($pilot && $result->status() !== 403 && (! $result->successful() || $result->json('ok') !== true)) {
             if ($result->clientError() && $result->json('ok') === false) {
                 throw new NotificationUnavailable('telegram_'.$result->status());

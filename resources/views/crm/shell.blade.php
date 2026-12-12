@@ -208,6 +208,18 @@
         <x-modal wire:model="campaignPreviewOpen" title="پیش‌نمایش کمپین" box-class="max-w-xl" separator>
             <form wire:submit="previewCampaign" class="space-y-4">
                 <p class="text-sm text-base-content/70">پیش‌نمایش، آزمون داخلی و زمان‌بندی آزمایشی به مشتریان پیام نمی‌فرستند.</p>
+                @if ($progress = $this->lastCampaign)
+                    <div class="space-y-2 rounded-lg border border-base-300 p-3" role="status" @if ($progress['pending']) wire:poll.5s.visible @endif>
+                        <p class="font-semibold">آخرین ارسال گروهی · {{ $progress['stopped'] ? 'متوقف شد' : ($progress['pending'] ? 'در حال ارسال' : 'پایان یافت') }}</p>
+                        <progress class="progress progress-primary w-full" value="{{ $progress['total'] - $progress['pending'] }}" max="{{ $progress['total'] }}"></progress>
+                        <p class="text-sm">کل: {{ \App\Support\PersianCalendar::number((string) $progress['total']) }} · موفق: {{ \App\Support\PersianCalendar::number((string) $progress['sent']) }} · باقی‌مانده: {{ \App\Support\PersianCalendar::number((string) $progress['pending']) }}</p>
+                        <p class="text-sm">ناموفق: {{ \App\Support\PersianCalendar::number((string) $progress['failed']) }} · مسدود: {{ \App\Support\PersianCalendar::number((string) $progress['blocked']) }} · نامشخص: {{ \App\Support\PersianCalendar::number((string) $progress['unknown']) }} · لغوشده: {{ \App\Support\PersianCalendar::number((string) $progress['cancelled']) }}</p>
+                        @if ($progress['pending'] && ! $progress['stopped'])
+                            <x-button type="button" class="btn-error btn-outline btn-sm" label="توقف ارسال" wire:click="stopCampaign({{ $progress['id'] }})" wire:confirm="ارسال‌های باقی‌مانده لغو شوند؟ پیام‌هایی که ارسالشان آغاز شده ممکن است تحویل شوند." />
+                        @endif
+                    </div>
+                @endif
+                <x-select label="گیرندگان" :options="$options(['filtered' => 'نتایج فیلترشده مشتریان', 'all' => 'همه مشتریان و نمایندگان بات فروش'])" wire:model="campaignAudience" />
                 <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
                 <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
                 @if ((int) auth('web')->id() === \App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot::OWNER_ID)
@@ -232,6 +244,8 @@
                 @enderror
                 @if ($campaignPreview !== null)
                     <div class="space-y-2 rounded-lg border border-base-300 p-3" role="status">
+                        <p class="font-semibold">{{ $campaignPreview['audience'] === 'all' ? 'همه مشتریان و نمایندگان · بدون اعمال فیلتر' : 'مشتریان فیلترشده' }}</p>
+                        <p>زمان تقریبی: {{ \App\Support\PersianCalendar::number((string) ceil($campaignPreview['eligible'] / \App\Interfaces\Telegram\Notifications\CrmCampaign::RATE)) }} ثانیه</p>
                         <p>کل نتایج: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['total']) }}</p>
                         <p>تماس معتبر بات فروش: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['eligible']) }}</p>
                         <p>غیرفعال: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['inactive']) }} | بدون تماس معتبر: {{ \App\Support\PersianCalendar::number((string) $campaignPreview['unreachable']) }}</p>
@@ -243,6 +257,14 @@
                         @endif
                     </div>
                     <x-button type="button" label="آزمون داخلی بدون ارسال" wire:click="simulateCampaignPreview" wire:loading.attr="disabled" class="btn-outline btn-sm" />
+                    @if ($campaignPreview['eligible'] > 0 && $campaignPreview['schedule'] === null && ! ($progress['pending'] ?? false))
+                        @php($recipientCount = \App\Support\PersianCalendar::number((string) $campaignPreview['eligible']))
+                        <x-button type="button" class="btn-primary btn-sm" label="تأیید ارسال به {{ $recipientCount }} نفر"
+                            wire:key="send-{{ $campaignPreview['nonce'] }}" wire:click="confirmCampaign" wire:loading.attr="disabled"
+                            wire:confirm="پیام پیش‌نمایش به {{ $recipientCount }} نفر از {{ $campaignPreview['audience'] === 'all' ? 'همه مشتریان و نمایندگان' : 'مشتریان فیلترشده' }} ارسال شود؟" />
+                    @elseif ($campaignPreview['eligible'] === 0)
+                        <p class="text-sm">گیرنده معتبری برای ارسال وجود ندارد.</p>
+                    @endif
                     @if ($campaignSimulated)
                         <p class="text-sm text-success" role="status">آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.</p>
                         @if ($scheduleSample = $this->campaignScheduleSample)

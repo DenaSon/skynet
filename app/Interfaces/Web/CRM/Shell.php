@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Web\CRM;
 
+use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
 use App\Interfaces\Telegram\Notifications\NotificationUnavailable;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
@@ -79,6 +80,8 @@ final class Shell extends Component
 
     public bool $campaignPreviewOpen = false;
 
+    public string $campaignAudience = 'filtered';
+
     public string $campaignText = '';
 
     public string $campaignAction = 'none';
@@ -87,7 +90,7 @@ final class Shell extends Component
 
     public string $campaignCooldownDays = '3';
 
-    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,text:string,actionLabel:?string,schedule:array{delayHours:int,cooldownDays:int,stopped:bool}|null,signature:string}|null */
+    /** @var array{total:int,eligible:int,inactive:int,unreachable:int,audience:string,nonce:string,expires:int,text:string,actionLabel:?string,schedule:array{delayHours:int,cooldownDays:int,stopped:bool}|null,signature:string}|null */
     #[Locked]
     public ?array $campaignPreview = null;
 
@@ -261,7 +264,7 @@ final class Shell extends Component
 
     public function updating(string $property): void
     {
-        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
+        if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignAudience', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
             $this->resetPage();
         }
     }
@@ -306,15 +309,7 @@ final class Shell extends Component
         }
 
         $this->campaignPilotNotice = '';
-        $this->campaignText = trim($this->campaignText);
-        $this->validate([
-            'campaignText' => 'required|string|max:4096',
-            'campaignAction' => 'required|in:none,buy_service',
-        ], [
-            'campaignText.required' => 'متن پیام را وارد کنید.',
-            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
-            'campaignAction.in' => 'دکمه پیام معتبر نیست.',
-        ]);
+        $this->validateCampaignMessage();
 
         try {
             $this->pilotDeliveryId = $pilot->enqueue((int) Auth::guard('web')->id(), $this->pilotRequestId, $this->campaignText, $this->campaignAction);
@@ -355,7 +350,42 @@ final class Shell extends Component
         };
     }
 
-    private function prepareCampaign(bool $simulate): void
+    private function validateCampaignMessage(): void
+    {
+        $this->campaignText = trim($this->campaignText);
+        $this->validate([
+            'campaignText' => 'required|string|max:4096',
+            'campaignAction' => 'required|in:none,buy_service',
+        ], [
+            'campaignText.required' => 'متن پیام را وارد کنید.',
+            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+            'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+            'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+        ]);
+    }
+
+    public function confirmCampaign(): void
+    {
+        $this->prepareCampaign(simulate: false, send: true);
+    }
+
+    /** @return array<string,int|bool>|null */
+    #[Computed]
+    public function lastCampaign(): ?array
+    {
+        return $this->section === 'customers' && $this->campaignPreviewOpen
+            ? app(CrmCampaign::class)->latest((int) Auth::guard('web')->id())
+            : null;
+    }
+
+    public function stopCampaign(int $id, CrmCampaign $campaign): void
+    {
+        abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
+        $campaign->stop((int) Auth::guard('web')->id(), $id);
+        unset($this->lastCampaign);
+    }
+
+    private function prepareCampaign(bool $simulate, bool $send = false): void
     {
         abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
         $actorId = (int) Auth::guard('web')->id();
@@ -364,17 +394,12 @@ final class Shell extends Component
         $this->campaignPreview = null;
         $this->campaignSimulated = false;
         $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays']);
-        $this->campaignText = trim($this->campaignText);
+        $this->validateCampaignMessage();
         $this->validate([
-            'campaignText' => 'required|string|max:4096',
-            'campaignAction' => 'required|in:none,buy_service',
+            'campaignAudience' => 'required|in:filtered,all',
             'campaignSchedule' => 'required|in:none,now,in_24h,stopped',
             'campaignCooldownDays' => 'required|in:1,3,7',
         ], [
-            'campaignText.required' => 'متن پیام را وارد کنید.',
-            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
-            'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
-            'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
             'campaignSchedule.required' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
             'campaignSchedule.in' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
             'campaignCooldownDays.required' => 'فاصلهٔ معتبر بین پیام‌ها را انتخاب کنید.',
@@ -384,7 +409,7 @@ final class Shell extends Component
         try {
             $filters = $this->directoryFilters();
             unset($filters['page']);
-            $audience = app(PreviewCrmCampaignAudience::class)->handle($actorId, $filters);
+            $audience = app(PreviewCrmCampaignAudience::class)->handle($actorId, $filters, $this->campaignAudience === 'all');
         } catch (ValidationException $exception) {
             $this->addError('campaignPreview', $exception->errors()['export'][0] ?? $exception->errors()['provider'][0] ?? 'فیلترهای مخاطبان معتبر نیستند.');
 
@@ -403,15 +428,36 @@ final class Shell extends Component
             'cooldownDays' => (int) $this->campaignCooldownDays,
             'stopped' => $this->campaignSchedule === 'stopped',
         ];
-        $signature = hash_hmac('sha256', serialize([$actorId, $filters, $audience, $this->campaignText, $action, $schedule]), (string) config('app.key'));
+        $contacts = $audience['contacts'];
+        unset($audience['contacts']);
+        $signature = hash_hmac('sha256', serialize([$actorId, $this->campaignAudience, $filters, $audience, $this->campaignText, $action, $schedule]), (string) config('app.key'));
         unset($audience['fingerprint']);
-        if ($simulate && ($previous === null || ! hash_equals($previous['signature'], $signature))) {
+        if (($simulate || $send) && ($previous === null || ! hash_equals($previous['signature'], $signature))) {
             $this->addError('campaignPreview', 'متن، دکمه، زمان‌بندی یا مخاطبان تغییر کرده‌اند؛ دوباره پیش‌نمایش بگیرید.');
 
             return;
         }
 
-        $this->campaignPreview = [...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null, 'schedule' => $schedule, 'signature' => $signature];
+        if ($send) {
+            if ($schedule !== null || $contacts === [] || ($previous['expires'] ?? 0) <= now()->timestamp) {
+                $this->addError('campaignPreview', 'برای ارسال فوری، زمان‌بندی آزمایشی را بردارید و پیش‌نمایش تازه با گیرنده معتبر بگیرید.');
+
+                return;
+            }
+
+            app(CrmCampaign::class)->start($actorId, hash('sha256', $previous['nonce'].$signature),
+                $this->campaignAudience, $this->campaignText, $action !== null, $contacts);
+            unset($this->lastCampaign);
+
+            return;
+        }
+
+        $this->campaignPreview = [
+            ...$audience, 'text' => $this->campaignText, 'actionLabel' => $action['label'] ?? null,
+            'schedule' => $schedule, 'signature' => $signature, 'audience' => $this->campaignAudience,
+            'nonce' => $simulate ? $previous['nonce'] : Str::random(32),
+            'expires' => $simulate ? $previous['expires'] : now()->addMinutes(10)->timestamp,
+        ];
         $this->campaignSimulated = $simulate;
     }
 
