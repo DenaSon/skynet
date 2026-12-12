@@ -267,8 +267,14 @@ final class Shell extends Component
         $access->handle((int) Auth::guard('web')->id());
     }
 
-    public function updating(string $property): void
+    public function updating(string $property, mixed $value = null): void
     {
+        if (in_array($property, ['campaignAudience', 'campaignText', 'campaignAction', 'campaignColor', 'campaignSchedule', 'campaignCooldownDays'], true)
+            && $value !== $this->{$property}) {
+            $this->campaignPreview = null;
+            $this->campaignSimulated = false;
+        }
+
         if (! str_starts_with($property, 'paginators') && ! in_array($property, ['advancedFiltersOpen', 'savedFiltersOpen', 'opportunitiesOpen', 'campaignPreviewOpen', 'campaignAudience', 'campaignColor', 'campaignTemplate', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays'], true)) {
             $this->resetPage();
         }
