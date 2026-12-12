@@ -97,6 +97,15 @@ final class Shell extends Component
     #[Locked]
     public string $campaignPilotNotice = '';
 
+    #[Locked]
+    public string $pilotRequestId = '';
+
+    #[Locked]
+    public ?int $pilotDeliveryId = null;
+
+    #[Locked]
+    public bool $pilotPending = false;
+
     public string $savedFilterId = '';
 
     public string $savedFilterName = '';
@@ -179,6 +188,7 @@ final class Shell extends Component
         } elseif ($this->section === 'contacts') {
             $this->sortBy = ['column' => 'order_id', 'direction' => 'desc'];
         }
+        $this->pilotRequestId = Str::random(32);
         $this->restoreDirectory();
     }
 
@@ -289,16 +299,60 @@ final class Shell extends Component
     public function sendPrivateCampaignPilot(CrmPrivateCampaignPilot $pilot): void
     {
         abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
-        try {
-            $state = $pilot->enqueue((int) Auth::guard('web')->id());
-            $this->campaignPilotNotice = $state === 'pending'
-                ? 'پیام آزمایشی خصوصی وارد صف شد؛ هنوز تحویل تأیید نشده است.'
-                : 'این آزمون قبلاً ثبت شده و دوباره ارسال نمی‌شود.';
-        } catch (NotificationUnavailable $exception) {
-            $this->campaignPilotNotice = $exception->category === 'not_started'
-                ? 'اول بات فروش را در گفت‌وگوی خصوصی با حساب متصل خودت باز کن و استارت بزن.'
-                : 'ارسال آزمایشی بات فروش فعال نیست.';
+        if ($this->pilotPending) {
+            $this->refreshPilotStatus($pilot);
+
+            return;
         }
+
+        $this->campaignPilotNotice = '';
+        $this->campaignText = trim($this->campaignText);
+        $this->validate([
+            'campaignText' => 'required|string|max:4096',
+            'campaignAction' => 'required|in:none,buy_service',
+        ], [
+            'campaignText.required' => 'متن پیام را وارد کنید.',
+            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+            'campaignAction.in' => 'دکمه پیام معتبر نیست.',
+        ]);
+
+        try {
+            $this->pilotDeliveryId = $pilot->enqueue((int) Auth::guard('web')->id(), $this->pilotRequestId, $this->campaignText, $this->campaignAction);
+            $this->pilotRequestId = Str::random(32);
+            $this->refreshPilotStatus($pilot);
+        } catch (NotificationUnavailable $exception) {
+            $this->campaignPilotNotice = match ($exception->category) {
+                'not_started' => 'اول بات فروش را در گفت‌وگوی خصوصی با حساب متصل خودت باز کن و استارت بزن.',
+                'sales_disabled' => 'ارسال آزمایشی بات فروش فعال نیست.',
+                default => 'ثبت پیام آزمایشی ممکن نشد. دوباره تلاش کنید.',
+            };
+        }
+    }
+
+    public function refreshPilotStatus(CrmPrivateCampaignPilot $pilot): void
+    {
+        if ($this->pilotDeliveryId === null) {
+            return;
+        }
+
+        $row = $pilot->status((int) Auth::guard('web')->id(), $this->pilotDeliveryId);
+        $this->pilotPending = $row !== null && in_array($row->state, ['pending', 'processing', 'sending'], true)
+            && $row->created_at > now()->subMinutes(2)->toDateTimeString();
+        $this->campaignPilotNotice = match (true) {
+            $this->pilotPending => 'پیام آزمایشی در حال ارسال است؛ هنوز تحویل تأیید نشده است.',
+            $row?->state === 'sent' => 'تلگرام ارسال پیام آزمایشی را تأیید کرد.',
+            $row?->state === 'unavailable' => match ($row->last_failure) {
+                'telegram_429' => 'تلگرام موقتاً ارسال را محدود کرده است. کمی بعد تلاش کنید.',
+                'telegram_400' => 'تلگرام پیام را نپذیرفت. متن و دکمه را بررسی کنید.',
+                'missing_credentials', 'telegram_401', 'telegram_404', 'sales_disabled' => 'تنظیمات بات فروش را بررسی کنید.',
+                'blocked', 'not_started' => 'بات فروش را از مسدودی خارج و دوباره شروع کنید.',
+                'preview_expired' => 'زمان ارسال این پیام گذشته است. دوباره ارسال کنید.',
+                'invalid_recipient', 'not_authorized', 'inactive' => 'دسترسی یا اتصال حساب تغییر کرده است.',
+                default => 'ارسال پیام آزمایشی انجام نشد.',
+            },
+            $row?->last_failure === 'connection_uncertain' => 'ارتباط با تلگرام قطع شد. پیش از ارسال دوباره، گفت‌وگو را بررسی کنید.',
+            default => 'نتیجه ارسال نامشخص است. پیش از ارسال دوباره، گفت‌وگو را بررسی کنید.',
+        };
     }
 
     private function prepareCampaign(bool $simulate): void

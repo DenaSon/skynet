@@ -3060,25 +3060,27 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
     $root = crm01bUser('super-admin', ['id' => 1]);
     $other = crm01bUser('member');
     $pilot = app(CrmPrivateCampaignPilot::class);
-    expect(fn () => $pilot->enqueue($other->id))->toThrow(AuthorizationException::class);
+    expect(fn () => $pilot->enqueue($other->id, str_repeat('a', 32), 'test', 'none'))->toThrow(AuthorizationException::class);
     $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
     $get = fn () => $this->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent() ?: '';
     $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
-    $send = function () use ($get, $url) {
-        expect(preg_match('/wire:snapshot="([^"]+)"/', $get(), $matches))->toBe(1);
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $get(), $matches))->toBe(1);
 
+    $snapshot = htmlspecialchars_decode($matches[1], ENT_QUOTES);
+    $send = function (string $snapshot, string $method = 'sendPrivateCampaignPilot') use ($url) {
         return $this->postJson($url, ['components' => [[
-            'snapshot' => htmlspecialchars_decode($matches[1], ENT_QUOTES),
-            'updates' => (object) ['campaignPreviewOpen' => true, 'campaignText' => 'not the pilot text'],
-            'calls' => [['path' => '', 'method' => 'sendPrivateCampaignPilot', 'params' => []]],
+            'snapshot' => $snapshot,
+            'updates' => (object) ['campaignPreviewOpen' => true, 'campaignText' => 'متن تست', 'campaignAction' => 'buy_service'],
+            'calls' => [['path' => '', 'method' => $method, 'params' => []]],
         ]]], ['X-Livewire' => 'true'])->assertOk();
     };
 
-    expect($send()->json('components.0.effects.html'))->toContain('اول بات فروش را در گفت‌وگوی خصوصی')
+    expect($send($snapshot)->json('components.0.effects.html'))->toContain('اول بات فروش را در گفت‌وگوی خصوصی')
         ->and(DB::table('telegram_notification_deliveries')->count())->toBe(0);
     DB::table('telegram_bot_contacts')->insert(['user_id' => 1, 'bot_key' => 'sales', 'chat_id' => 997101, 'delivery_status' => 'reachable', 'last_seen_at' => now()]);
-    expect($send()->json('components.0.effects.html'))->toContain('هنوز تحویل تأیید نشده است.')
-        ->and($send()->json('components.0.effects.html'))->toContain('دوباره ارسال نمی‌شود.');
+    $queued = $send($snapshot);
+    expect($queued->json('components.0.effects.html'))->toContain('هنوز تحویل تأیید نشده است.')
+        ->and($send($snapshot)->json('components.0.effects.html'))->toContain('هنوز تحویل تأیید نشده است.');
     Http::assertNothingSent();
 
     $rows = DB::table('telegram_notification_deliveries')->get();
@@ -3100,7 +3102,39 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
         expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('last_failure'))->toBe('invalid_recipient');
     } else {
         Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => (int) $request['chat_id'] === 997101 && $request['text'] === CrmPrivateCampaignPilot::MESSAGE);
+        Http::assertSent(fn ($request) => (int) $request['chat_id'] === 997101 && $request['text'] === 'متن تست'
+            && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0]['callback_data'] === 'sales:buy');
         expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('state'))->toBe('sent');
+        $status = $send($queued->json('components.0.snapshot'), 'refreshPilotStatus');
+        expect($status->json('components.0.effects.html'))->toContain('تلگرام ارسال پیام آزمایشی را تأیید کرد.');
+        $send($status->json('components.0.snapshot'));
+        expect(DB::table('telegram_notification_deliveries')->count())->toBe(2);
     }
 })->with(['same contact' => false, 'changed contact' => true]);
+
+it('allows a new private preview after a failure without replaying the old request', function (int $code, string $failure): void {
+    config()->set('telegram_notifications.enabled', true);
+    config()->set('telegram.sales.enabled', true);
+    config()->set('telegram.sales.token', 'synthetic-sales-token');
+    Queue::fake();
+    Http::fake(['https://api.telegram.org/botsynthetic-sales-token/sendMessage' => Http::response(['ok' => false], $code)]);
+    crm01bUser('super-admin', ['id' => 1]);
+    DB::table('telegram_bot_contacts')->insert(['user_id' => 1, 'bot_key' => 'sales', 'chat_id' => 997101, 'delivery_status' => 'reachable', 'last_seen_at' => now()]);
+    $pilot = app(CrmPrivateCampaignPilot::class);
+    $request = str_repeat('a', 32);
+    $id = $pilot->enqueue(1, $request, 'first', 'none');
+    expect($pilot->enqueue(1, $request, 'changed', 'buy_service'))->toBe($id);
+    $job = new DispatchTelegramNotification($id);
+    $job->handle(app(TelegramNotificationSender::class));
+    $job->handle(app(TelegramNotificationSender::class));
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request['text'] === 'first' && ! isset($request['reply_markup']));
+    expect($pilot->status(1, $id)->last_failure)->toBe($failure)
+        ->and($pilot->enqueue(1, $request, 'first', 'none'))->toBe($id);
+    $next = $pilot->enqueue(1, str_repeat('b', 32), 'second', 'none');
+    expect($next)->not->toBe($id);
+    $this->travel(16)->minutes();
+    (new DispatchTelegramNotification($next))->handle(app(TelegramNotificationSender::class));
+    expect($pilot->status(1, $next)->last_failure)->toBe('preview_expired');
+    Http::assertSentCount(1);
+})->with([[429, 'telegram_429'], [500, 'delivery_uncertain']]);
