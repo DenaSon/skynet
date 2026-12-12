@@ -7,6 +7,7 @@ namespace App\Interfaces\Telegram\Notifications;
 use App\Modules\Trial\Application\EndFreeTrial;
 use App\Modules\Trial\Application\ReadFreeTrial;
 use App\Support\CriticalOperationLog;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -30,17 +31,22 @@ final readonly class TrialEndMonitor
         $ended = 0;
         DB::table('trial_claims as trial')
             ->join('users as owner', 'owner.id', '=', 'trial.user_id')
-            ->join('telegram_bot_contacts as contact', 'contact.user_id', '=', 'trial.user_id')
+            // Contact reachability controls warnings, not provider-verified completion.
+            ->leftJoin('telegram_bot_contacts as contact', function (JoinClause $join): void {
+                $join->on('contact.user_id', '=', 'trial.user_id')
+                    ->on('contact.chat_id', '=', 'trial.telegram_user_id')
+                    ->where('contact.bot_key', 'sales')->where('contact.delivery_status', 'reachable');
+            })
             ->where('trial.state', 'active')->where('owner.is_active', true)
-            ->where('contact.bot_key', 'sales')->where('contact.delivery_status', 'reachable')
-            ->whereColumn('contact.chat_id', 'trial.telegram_user_id')
-            ->select('trial.id', 'trial.user_id', 'trial.telegram_user_id')
+            ->select('trial.id', 'trial.user_id', 'trial.telegram_user_id', 'contact.id as reachable_contact_id')
             ->chunkById(40, function ($rows) use (&$ended): void {
                 foreach ($rows as $row) {
                     try {
                         $live = $this->reads->monitorStatus((int) $row->user_id, (int) $row->telegram_user_id);
                         if (! $live->ended()) {
-                            $this->warnings->record((int) $row->user_id, $live);
+                            if ($row->reachable_contact_id !== null) {
+                                $this->warnings->record((int) $row->user_id, $live);
+                            }
                         } elseif ($this->trials->handle((int) $row->user_id, (int) $row->telegram_user_id)) {
                             $ended++;
                         }

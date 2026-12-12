@@ -87,6 +87,58 @@ it('keeps an unavailable or identity-mismatched provider unknown and later recov
     expect(app(TrialEndMonitor::class)->scan())->toBe(1);
 });
 
+it('ends provider-verified trials even when the Sales contact is blocked or missing', function (string $contact, string $reason): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    if ($contact !== 'missing') {
+        $this->recordTrialSalesContact($member);
+        DB::table('telegram_bot_contacts')->where('user_id', $member->id)->where('bot_key', 'sales')
+            ->update($contact === 'blocked' ? ['delivery_status' => 'blocked'] : ['chat_id' => 9210009]);
+    }
+
+    $monitor = app(TrialEndMonitor::class);
+    $this->travel(115)->minutes();
+    $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES - 1;
+    expect($monitor->scan())->toBe(0)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('active')
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialLowTraffic')->count())->toBe(0);
+
+    if ($reason === 'time') {
+        $this->travel(5)->minutes();
+    } else {
+        $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES;
+    }
+
+    $this->trialProviderStatus = 0;
+    expect($monitor->scan())->toBe(0)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('active')
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->count())->toBe(0);
+
+    $this->trialProviderStatus = 200;
+    expect($monitor->scan())->toBe(1)
+        ->and($monitor->scan())->toBe(0)
+        ->and(DB::table('trial_claims')->find($id)->state)->toBe('ended')
+        ->and(DB::table('trial_claims')->find($id)->end_reason)->toBe($reason);
+
+    $delivery = DB::table('telegram_notification_deliveries')->where('event_type', 'TrialEnded')->sole();
+    $worker = new DispatchTelegramNotification((int) $delivery->id);
+    $worker->handle(app(TelegramNotificationSender::class));
+    $worker->handle(app(TelegramNotificationSender::class));
+
+    expect($this->trialTelegramAttempts)->toBe(0)
+        ->and(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('unavailable')
+        ->and(DB::table('trial_claims')->find($id)->end_notice_started_at)->toBeNull()
+        ->and(DB::table('trial_claims')->find($id)->end_notice_sent_at)->toBeNull();
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'trial-panel.test') && $request->method() === 'PATCH');
+    expect(DB::table('provisioning_operations')->count())->toBe(1);
+})->with([
+    ['blocked', 'time'],
+    ['blocked', 'traffic'],
+    ['missing', 'time'],
+    ['missing', 'traffic'],
+    ['mismatched', 'time'],
+]);
+
 it('monitors already active trials after new admission is disabled, without premature expiration', function (): void {
     $member = $this->trialMember();
     $id = $this->activateFreeTrial($member);
