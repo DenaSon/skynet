@@ -104,8 +104,11 @@ final readonly class TelegramNotificationSender
         $token = $this->token($bot);
 
         if ($delivery->event_type === CrmPrivateCampaignPilot::EVENT) {
-            app(CrmPrivateCampaignPilot::class)->assertBoundDelivery($userId, $bot, $chat, (string) $delivery->event_key);
-            $this->text('sales', $chat, CrmPrivateCampaignPilot::MESSAGE, notification: false);
+            [$text, $buy] = app(CrmPrivateCampaignPilot::class)->message($userId, $bot, $chat, (string) $delivery->event_key);
+            $keyboard = $buy ? json_encode(['inline_keyboard' => [[
+                ['text' => 'خرید سرویس', 'callback_data' => 'sales:buy'],
+            ]]], JSON_THROW_ON_ERROR) : null;
+            $this->text('sales', $chat, $text, $keyboard, notification: false, pilot: true);
 
             return null;
         }
@@ -852,7 +855,7 @@ final readonly class TelegramNotificationSender
         $this->check($response, 'admin');
     }
 
-    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false): void
+    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false, bool $pilot = false): void
     {
         $fields = ['chat_id' => $chat, 'text' => $text];
         if ($protectContent) {
@@ -887,6 +890,14 @@ final readonly class TelegramNotificationSender
             }
 
             return;
+        }
+
+        if ($pilot && $result->status() !== 403 && (! $result->successful() || $result->json('ok') !== true)) {
+            if ($result->clientError() && $result->json('ok') === false) {
+                throw new NotificationUnavailable('telegram_'.$result->status());
+            }
+
+            throw new RuntimeException('Unexpected Telegram response.', $result->status());
         }
 
         // A group 403 must not mark an unrelated private Admin contact blocked.

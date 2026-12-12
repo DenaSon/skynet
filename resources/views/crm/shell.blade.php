@@ -208,18 +208,18 @@
         <x-modal wire:model="campaignPreviewOpen" title="پیش‌نمایش کمپین" box-class="max-w-xl" separator>
             <form wire:submit="previewCampaign" class="space-y-4">
                 <p class="text-sm text-base-content/70">پیش‌نمایش، آزمون داخلی و زمان‌بندی آزمایشی به مشتریان پیام نمی‌فرستند.</p>
+                <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
+                <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
                 @if ((int) auth('web')->id() === \App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot::OWNER_ID)
                     <div class="space-y-2 rounded-lg border border-base-300 p-3">
-                        <p class="text-sm">این دکمه یک متن ثابت را فقط به تلگرام خصوصی متصل به حساب خودت می‌فرستد؛ فیلترهای CRM و متن فرم برای این ارسال استفاده نمی‌شوند.</p>
+                        <p class="text-sm">متن و دکمه انتخابی همین حالا فقط به تلگرام خودت ارسال می‌شود.</p>
                         <x-button type="button" label="ارسال یک پیام آزمایشی به خودم" wire:click="sendPrivateCampaignPilot"
-                            wire:confirm="یک پیام آزمایشی واقعی فقط به تلگرام خصوصی خودت ارسال شود؟" class="btn-outline btn-sm" wire:loading.attr="disabled" />
+                            wire:confirm="این پیام فقط به تلگرام خودت ارسال شود؟" class="btn-outline btn-sm" wire:loading.attr="disabled" :disabled="$pilotPending" />
                         @if ($campaignPilotNotice !== '')
-                            <p class="text-sm" role="status">{{ $campaignPilotNotice }}</p>
+                            <p class="text-sm" role="status" @if ($pilotPending) wire:poll.3s.visible="refreshPilotStatus" @endif>{{ $campaignPilotNotice }}</p>
                         @endif
                     </div>
                 @endif
-                <x-textarea label="متن پیام" wire:model="campaignText" maxlength="4096" rows="4" />
-                <x-select label="دکمه پیام (اختیاری)" :options="$options(['none' => 'بدون دکمه', 'buy_service' => 'خرید سرویس'])" wire:model="campaignAction" />
                 <details class="space-y-2 rounded-lg border border-base-300 p-3">
                     <summary class="cursor-pointer">زمان‌بندی آزمایشی (اختیاری)</summary>
                     <x-select label="موعد نمونه" :options="$options(['none' => 'بدون زمان‌بندی', 'now' => 'همین حالا', 'in_24h' => '۲۴ ساعت دیگر', 'stopped' => 'متوقف'])" wire:model="campaignSchedule" />

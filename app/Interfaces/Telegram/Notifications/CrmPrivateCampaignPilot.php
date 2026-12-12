@@ -7,6 +7,8 @@ namespace App\Interfaces\Telegram\Notifications;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Identity\Application\ReadCrmInteractions;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 final readonly class CrmPrivateCampaignPilot
@@ -19,10 +21,14 @@ final readonly class CrmPrivateCampaignPilot
 
     public function __construct(private AssertCatalogManagementAccess $access) {}
 
-    /** @return 'pending'|'existing' */
-    public function enqueue(int $actorId): string
+    public function enqueue(int $actorId, string $requestId, string $text, string $action): int
     {
         $this->assertOwner($actorId);
+        $text = trim($text);
+        if ($text === '' || mb_strlen($text) > 4096 || ! in_array($action, ['none', 'buy_service'], true)
+            || ! preg_match('/^[a-zA-Z0-9]{32}$/D', $requestId)) {
+            throw new NotificationUnavailable('invalid_preview');
+        }
         if (config('telegram_notifications.enabled') !== true || config('telegram.sales.enabled') !== true) {
             throw new NotificationUnavailable('sales_disabled');
         }
@@ -35,32 +41,42 @@ final readonly class CrmPrivateCampaignPilot
             throw new NotificationUnavailable('not_started');
         }
 
-        $key = self::eventKey($chat);
-        $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
-            'event_key' => $key,
-            'event_type' => self::EVENT,
-            'recipient_user_id' => self::OWNER_ID,
-            'bot_key' => 'sales',
-            'state' => 'pending',
-            'available_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-        if ($inserted !== 1) {
-            return 'existing';
-        }
+        $key = self::eventKey($chat, $requestId);
 
-        $id = (int) DB::table('telegram_notification_deliveries')->where('event_key', $key)->value('id');
-        DB::afterCommit(static function () use ($id): void {
-            DispatchTelegramNotification::dispatch($id);
+        return DB::transaction(function () use ($key, $text, $action): int {
+            $inserted = DB::table('telegram_notification_deliveries')->insertOrIgnore([
+                'event_key' => $key,
+                'event_type' => self::EVENT,
+                'recipient_user_id' => self::OWNER_ID,
+                'bot_key' => 'sales',
+                'state' => 'pending',
+                'available_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $id = (int) DB::table('telegram_notification_deliveries')->where('event_key', $key)->value('id');
+            if ($id < 1) {
+                throw new NotificationUnavailable('preview_unavailable');
+            }
+            if ($inserted === 1) {
+                $payload = Crypt::encryptString(json_encode([$key, $text, $action], JSON_THROW_ON_ERROR));
+                if (! Cache::put($key, $payload, 900)) {
+                    throw new NotificationUnavailable('preview_unavailable');
+                }
+                DB::afterCommit(static function () use ($id): void {
+                    DispatchTelegramNotification::dispatch($id);
+                });
+            }
+
+            return $id;
         });
-
-        return 'pending';
     }
 
-    public function assertBoundDelivery(int $recipient, string $bot, int $privateChat, string $eventKey): void
+    /** @return array{string, bool} */
+    public function message(int $recipient, string $bot, int $privateChat, string $eventKey): array
     {
-        if ($bot !== 'sales' || $privateChat < 1 || ! hash_equals(self::eventKey($privateChat), $eventKey)) {
+        $requestId = explode(':', $eventKey)[5] ?? '';
+        if ($bot !== 'sales' || $privateChat < 1 || ! hash_equals(self::eventKey($privateChat, $requestId), $eventKey)) {
             throw new NotificationUnavailable('invalid_recipient');
         }
         try {
@@ -68,6 +84,32 @@ final readonly class CrmPrivateCampaignPilot
         } catch (AuthorizationException) {
             throw new NotificationUnavailable('not_authorized');
         }
+
+        // Preserve only the original fixed-message jobs created before rollout.
+        if ($requestId === '') {
+            return [self::MESSAGE, false];
+        }
+
+        $payload = Cache::get($eventKey);
+        if (! is_string($payload)) {
+            throw new NotificationUnavailable('preview_expired');
+        }
+        [$key, $text, $action] = json_decode(Crypt::decryptString($payload), true, flags: JSON_THROW_ON_ERROR);
+        if ($key !== $eventKey) {
+            throw new NotificationUnavailable('invalid_preview');
+        }
+
+        return [$text, $action === 'buy_service'];
+    }
+
+    public function status(int $actorId, int $id): ?object
+    {
+        $this->assertOwner($actorId);
+
+        return DB::table('telegram_notification_deliveries')
+            ->where('id', $id)->where('recipient_user_id', self::OWNER_ID)
+            ->where('event_type', self::EVENT)->where('bot_key', 'sales')
+            ->first(['state', 'last_failure', 'created_at']);
     }
 
     private function assertOwner(int $actor): void
@@ -78,8 +120,10 @@ final readonly class CrmPrivateCampaignPilot
         $this->access->handle($actor);
     }
 
-    private static function eventKey(int $chat): string
+    private static function eventKey(int $chat, string $requestId): string
     {
-        return 'crm:private-pilot:account:1:'.hash_hmac('sha256', (string) $chat, (string) config('app.key'));
+        $suffix = $requestId === '' ? '' : ':'.$requestId;
+
+        return 'crm:private-pilot:account:1:'.hash_hmac('sha256', $chat.$suffix, (string) config('app.key')).$suffix;
     }
 }

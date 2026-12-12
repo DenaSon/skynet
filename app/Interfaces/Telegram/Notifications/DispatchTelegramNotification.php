@@ -10,6 +10,7 @@ use App\Modules\Sales\Application\AdminSubscriptionLinkResend;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
@@ -152,6 +153,14 @@ final class DispatchTelegramNotification implements ShouldQueue
                 return;
             }
 
+            if ($row->event_type === CrmPrivateCampaignPilot::EVENT) {
+                Log::warning('CRM private preview delivery uncertain', [
+                    'delivery_id' => $this->deliveryId,
+                    'exception_type' => class_basename($error),
+                    'code' => (int) $error->getCode(),
+                ]);
+            }
+
             $attempts = (int) $row->attempts;
             $terminal = $state === 'sending'
                 || $attempts >= (int) config('telegram_notifications.max_attempts', 5);
@@ -161,7 +170,9 @@ final class DispatchTelegramNotification implements ShouldQueue
                     'state' => $terminal ? 'dead' : 'pending',
                     'available_at' => now()->addSeconds(min(300, 5 * (4 ** min($attempts - 1, 3)))),
                     'leased_until' => null,
-                    'last_failure' => $state === 'sending' ? 'delivery_uncertain' : 'transport',
+                    'last_failure' => $row->event_type === CrmPrivateCampaignPilot::EVENT && $error instanceof ConnectionException
+                    ? 'connection_uncertain'
+                    : ($state === 'sending' ? 'delivery_uncertain' : 'transport'),
                     'updated_at' => now(),
                 ]);
         }
