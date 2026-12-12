@@ -105,12 +105,10 @@ final readonly class TelegramNotificationSender
 
         $campaign = $delivery->event_type === CrmCampaign::EVENT;
         if ($campaign || $delivery->event_type === CrmPrivateCampaignPilot::EVENT) {
-            [$text, $buy] = $campaign
+            [$text, $button] = $campaign
                 ? app(CrmCampaign::class)->message($delivery, $chat)
                 : app(CrmPrivateCampaignPilot::class)->message($userId, $bot, $chat, (string) $delivery->event_key);
-            $keyboard = $buy ? json_encode(['inline_keyboard' => [[
-                ['text' => 'خرید سرویس', 'callback_data' => 'sales:buy'],
-            ]]], JSON_THROW_ON_ERROR) : null;
+            $keyboard = $button === null ? null : json_encode(['inline_keyboard' => [[$button]]], JSON_THROW_ON_ERROR);
             $this->text('sales', $chat, $text, $keyboard, notification: false, pilot: true, campaign: $campaign);
 
             return null;

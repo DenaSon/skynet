@@ -23,7 +23,7 @@ final readonly class CrmCampaign
     public function __construct(private AssertCatalogManagementAccess $access) {}
 
     /** @param  array<int,int>  $contacts */
-    public function start(int $actor, string $key, string $audience, string $text, bool $buy, array $contacts): int
+    public function start(int $actor, string $key, string $audience, string $text, string $action, array $contacts, string $color = 'auto'): int
     {
         $this->access->handle($actor);
         if (! config('telegram_notifications.enabled') || ! config('telegram.sales.enabled')
@@ -35,7 +35,10 @@ final readonly class CrmCampaign
             throw ValidationException::withMessages(['campaignPreview' => 'پیام یا فهرست گیرندگان معتبر نیست.']);
         }
 
-        return DB::transaction(function () use ($actor, $key, $audience, $text, $buy, $contacts): int {
+        CampaignMessage::button($action, $color);
+        $message = 'v2:'.Crypt::encryptString(json_encode([$text, $action, $color], JSON_THROW_ON_ERROR));
+
+        return DB::transaction(function () use ($actor, $key, $audience, $message, $action, $contacts): int {
             // Serialize simultaneous confirmations, including different tabs of the same operator.
             DB::table('users')->where('id', $actor)->lockForUpdate()->first();
             $existing = DB::table('crm_campaigns')->where('actor_id', $actor)->where('request_key', $key)->value('id');
@@ -50,7 +53,7 @@ final readonly class CrmCampaign
             $now = now();
             $id = (int) DB::table('crm_campaigns')->insertGetId([
                 'actor_id' => $actor, 'request_key' => $key, 'audience' => $audience,
-                'message' => Crypt::encryptString($text), 'buy' => $buy, 'recipients' => count($contacts),
+                'message' => $message, 'buy' => $action === 'buy_service', 'recipients' => count($contacts),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
             $rows = [];
@@ -121,7 +124,7 @@ final readonly class CrmCampaign
         return [...$counts, 'id' => (int) $campaign->id, 'total' => (int) $campaign->recipients, 'stopped' => $campaign->stopped_at !== null];
     }
 
-    /** @return array{string,bool} */
+    /** @return array{string,array|null} */
     public function message(object $row, int $chat): array
     {
         $id = (int) (explode(':', $row->event_key)[1] ?? 0);
@@ -145,7 +148,13 @@ final readonly class CrmCampaign
             throw new NotificationUnavailable('invalid_recipient');
         }
 
-        return [Crypt::decryptString($campaign->message), (bool) $campaign->buy];
+        if (! str_starts_with($campaign->message, 'v2:')) {
+            return [Crypt::decryptString($campaign->message), CampaignMessage::button($campaign->buy ? 'buy_service' : 'none', 'auto')];
+        }
+
+        [$text, $action, $color] = json_decode(Crypt::decryptString(substr($campaign->message, 3)), true, flags: JSON_THROW_ON_ERROR);
+
+        return [$text, CampaignMessage::button($action, $color)];
     }
 
     private function deliveries(int $id): Builder
