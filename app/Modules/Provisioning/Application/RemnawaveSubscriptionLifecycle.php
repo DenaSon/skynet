@@ -565,7 +565,7 @@ final class RemnawaveSubscriptionLifecycle
     private function sameInstant(string $actual, string $expected): bool
     {
         try {
-            return (new \DateTimeImmutable($actual))->getTimestamp() === (new \DateTimeImmutable($expected))->getTimestamp();
+            return (new DateTimeImmutable($actual))->getTimestamp() === (new DateTimeImmutable($expected))->getTimestamp();
         } catch (\Exception) {
             return false;
         }
