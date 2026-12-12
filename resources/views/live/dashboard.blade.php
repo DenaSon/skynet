@@ -327,7 +327,24 @@
                             @if ($serviceConnectionError)
                                 <p role="alert" class="mt-4 rounded-xl bg-[#FFF9F1] p-4 text-sm leading-7 text-[#845C23]">{{ $serviceConnectionError }}</p>
                             @endif
-                            @if ($serviceSubscriptionUrl !== null && $serviceQrDataUri !== null)
+                            @if ($serviceRevokeNotice)
+                                <p role="status" class="mt-4 rounded-xl bg-[#F5F5F7] p-4 text-sm leading-7 text-[#536C76]">{{ $serviceRevokeNotice }}</p>
+                            @endif
+                            @if ($serviceRevokeError)
+                                <p role="alert" class="mt-4 rounded-xl bg-[#FFF9F1] p-4 text-sm leading-7 text-[#845C23]">{{ $serviceRevokeError }}</p>
+                            @endif
+                            @if ($serviceRevokeConfirmToken !== null)
+                                <div class="mt-5 rounded-2xl border border-[#E2E5E9] bg-[#F5F5F7] p-4">
+                                    <h4 class="text-sm font-extrabold text-[#0B1220]">تأیید تعویض لینک اشتراک</h4>
+                                    <p class="mt-2 break-words text-xs leading-7 text-[#536C76]">سرویس «{{ $labels[$item->orderId] ?? $item->productName }}»</p>
+                                    <p class="mt-2 text-sm leading-7 text-[#536C76]">لینک و اطلاعات اتصال قبلی باطل می‌شوند. مشتری باید لینک جدید را دریافت کند. حجم و مدت اعتبار سرویس تغییر نمی‌کند.</p>
+                                    <button type="button" wire:click="confirmServiceRevoke" wire:target="confirmServiceRevoke,cancelServiceRevoke" wire:loading.attr="disabled"
+                                        class="dg-btn-secondary mt-4 min-h-12 w-full"><span class="font-bold text-[#8e2929]">تأیید و تعویض لینک</span><span wire:loading.delay wire:target="confirmServiceRevoke" role="status" class="text-xs">در حال ثبت…</span></button>
+                                    <button type="button" wire:click="cancelServiceRevoke" wire:target="confirmServiceRevoke,cancelServiceRevoke" wire:loading.attr="disabled" class="dg-btn-secondary mt-2 min-h-12 w-full">انصراف</button>
+                                </div>
+                            @elseif ($serviceRevokeReceipt !== null)
+                                <button type="button" wire:click="checkServiceRevoke" wire:target="checkServiceRevoke" wire:loading.attr="disabled" class="dg-btn-primary mt-5 min-h-12 w-full">بررسی نتیجه<span wire:loading.delay wire:target="checkServiceRevoke" role="status" class="text-xs">در حال بررسی…</span></button>
+                            @elseif ($serviceSubscriptionUrl !== null && $serviceQrDataUri !== null)
                                 <div class="mt-5" x-data="{ copied: false, copyError: false, copying: false }">
                                     <div class="flex justify-center rounded-2xl bg-white p-4">
                                         <img src="{{ $serviceQrDataUri }}" alt="کد QR اتصال سرویس" width="240" height="240" class="h-auto w-full max-w-[240px]" />
@@ -347,6 +364,10 @@
                                     <p x-cloak x-show="copied" role="status" class="mt-3 text-xs font-semibold text-[#087F73]">لینک کپی شد.</p>
                                     <p x-cloak x-show="copyError" role="alert" class="mt-3 text-xs leading-6 text-[#8e2929]">کپی خودکار ممکن نشد. لینک را انتخاب و دستی کپی کنید.</p>
                                 </div>
+                                @if ($serviceRevokeAvailable)
+                                    <button type="button" wire:click="prepareServiceRevoke" wire:target="prepareServiceRevoke,hideServiceConnection" wire:loading.attr="disabled"
+                                        class="dg-btn-secondary mt-4 min-h-12 w-full"><span class="text-[#8e2929]">تعویض لینک اشتراک</span><span wire:loading.delay wire:target="prepareServiceRevoke" role="status" class="text-xs">در حال بررسی…</span></button>
+                                @endif
                             @elseif ($selectedService->canRequestLink)
                                 <button type="button" wire:click="revealServiceConnection" wire:loading.attr="disabled" wire:target="revealServiceConnection"
                                     class="dg-btn-secondary mt-5 min-h-12 w-full">مشاهده اطلاعات اتصال<span wire:loading.delay wire:target="revealServiceConnection" role="status" class="text-xs font-semibold">در حال دریافت…</span></button>

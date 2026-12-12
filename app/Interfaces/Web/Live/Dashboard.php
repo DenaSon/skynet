@@ -13,10 +13,12 @@ use App\Modules\Provisioning\Application\GetMySubscription;
 use App\Modules\Provisioning\Application\GetSubscriptionLink;
 use App\Modules\Provisioning\Application\GetSubscriptionUsage;
 use App\Modules\Provisioning\Application\ListMyServices;
+use App\Modules\Provisioning\Application\ManageResellerSubscriptionRevoke;
 use App\Modules\Provisioning\Application\ManageResellerSubscriptionStatus;
 use App\Modules\Provisioning\Application\ReadResellerServiceHealth;
 use App\Modules\Provisioning\Application\SubscriptionCursorPage;
 use App\Modules\Provisioning\Jobs\ChangeResellerSubscriptionStatusJob;
+use App\Modules\Provisioning\Jobs\RevokeResellerSubscriptionJob;
 use App\Modules\Sales\Application\CalculatePlanQuote;
 use App\Modules\Sales\Application\CreatePendingRenewalOrder;
 use App\Modules\Sales\Application\ListQuotedPresets;
@@ -103,6 +105,19 @@ final class Dashboard extends Component
     public ?string $serviceQrDataUri = null;
 
     public ?string $serviceConnectionError = null;
+
+    #[Locked]
+    public ?string $serviceRevokeConfirmToken = null;
+
+    #[Locked]
+    public ?string $serviceRevokeReceipt = null;
+
+    #[Locked]
+    public ?int $serviceRevokeDeadline = null;
+
+    public ?string $serviceRevokeNotice = null;
+
+    public ?string $serviceRevokeError = null;
 
     #[Locked]
     public bool $editingServiceLabel = false;
@@ -529,11 +544,170 @@ final class Dashboard extends Component
         $this->serviceStatusError = null;
     }
 
+    /** Start a one-use, session-bound confirmation for the currently revealed connection. */
+    public function prepareServiceRevoke(): void
+    {
+        $buyerId = $this->resellerId();
+        $this->forgetServiceRevokeConfirmation($buyerId);
+        $this->serviceRevokeNotice = null;
+        $this->serviceRevokeError = null;
+        $orderId = $this->selectedServiceOrderId;
+        if ($this->section !== 'services' || $orderId === null || $this->serviceSubscriptionUrl === null
+            || $this->serviceRevokeReceipt !== null) {
+            $this->serviceRevokeError = 'ابتدا اطلاعات اتصال سرویس را دریافت کنید.';
+
+            return;
+        }
+
+        try {
+            $version = app(ManageResellerSubscriptionRevoke::class)->authorizeChange(
+                SubscriptionViewer::web(), $orderId, hash('sha256', $this->serviceSubscriptionUrl),
+            );
+            $token = bin2hex(random_bytes(16));
+            Cache::put($this->serviceRevokeKey($buyerId, $orderId, $token), [
+                'version' => $version, 'expires' => now()->addMinutes(3)->timestamp,
+            ], now()->addMinutes(3));
+            $this->serviceRevokeConfirmToken = $token;
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            $this->serviceRevokeError = 'تعویض لینک فعلاً ممکن نیست. اطلاعات اتصال را دوباره بررسی کنید.';
+        } finally {
+            $this->serviceSubscriptionUrl = null;
+            $this->serviceQrDataUri = null;
+        }
+    }
+
+    public function confirmServiceRevoke(): void
+    {
+        $buyerId = $this->resellerId();
+        $orderId = $this->selectedServiceOrderId;
+        $token = $this->serviceRevokeConfirmToken;
+        $this->serviceRevokeConfirmToken = null;
+        $this->serviceRevokeError = null;
+        if ($this->serviceRevokeReceipt !== null) {
+            return;
+        }
+        if ($this->section !== 'services' || $orderId === null || $token === null
+            || session()->get('denagate_live.user_id') !== $buyerId) {
+            $this->serviceRevokeError = 'این تأیید معتبر نیست.';
+
+            return;
+        }
+
+        try {
+            $key = $this->serviceRevokeKey($buyerId, $orderId, $token);
+            $draft = Cache::lock($key.':lock', 10)->block(2, static fn () => Cache::pull($key));
+        } catch (Throwable) {
+            $draft = null;
+        }
+        if (! is_array($draft) || ! is_string($draft['version'] ?? null)
+            || preg_match('/\A[a-f0-9]{64}\z/D', $draft['version']) !== 1
+            || ! is_int($draft['expires'] ?? null) || $draft['expires'] <= now()->timestamp
+            || ! app(ManageResellerSubscriptionRevoke::class)->liveEnabled()) {
+            $this->serviceRevokeError = 'این تأیید منقضی شده یا قبلاً استفاده شده است.';
+
+            return;
+        }
+
+        $this->serviceSubscriptionUrl = null;
+        $this->serviceQrDataUri = null;
+        $this->serviceRevokeReceipt = $token;
+        $this->serviceRevokeDeadline = now()->addMinutes(3)->timestamp;
+        try {
+            RevokeResellerSubscriptionJob::dispatch(
+                $buyerId, null, $orderId, $this->serviceRevokeOperationKey($buyerId, $orderId, $token),
+                $draft['version'], $this->serviceRevokeDeadline, fromLive: true,
+            );
+            $this->serviceRevokeNotice = 'درخواست ثبت شد. برای دریافت لینک جدید، نتیجه را بررسی کنید.';
+        } catch (Throwable) {
+            // Queue transport may fail after admission. Never dispatch again.
+            $this->serviceRevokeNotice = 'نتیجه ثبت درخواست نامشخص است. فقط نتیجه را بررسی کنید.';
+        }
+    }
+
+    public function cancelServiceRevoke(): void
+    {
+        $this->forgetServiceRevokeConfirmation($this->resellerId());
+        $this->serviceRevokeError = null;
+    }
+
+    /** Read-only journal result, followed by the same fresh, owner-verified connection card. */
+    public function checkServiceRevoke(): void
+    {
+        $buyerId = $this->resellerId();
+        $orderId = $this->selectedServiceOrderId;
+        $token = $this->serviceRevokeReceipt;
+        $this->serviceRevokeError = null;
+        if ($this->section !== 'services' || $orderId === null || $token === null) {
+            return;
+        }
+        try {
+            $action = app(ManageResellerSubscriptionRevoke::class);
+            $viewer = SubscriptionViewer::web();
+            $key = $this->serviceRevokeOperationKey($buyerId, $orderId, $token);
+            $status = $action->status($viewer, $orderId, $key);
+            if ($status === 'completed') {
+                $link = $action->result($viewer, $orderId, $key);
+                $this->displayServiceConnection($link->subscriptionUrl);
+                $this->serviceRevokeReceipt = null;
+                $this->serviceRevokeDeadline = null;
+                $this->serviceRevokeNotice = 'لینک اشتراک با موفقیت تعویض شد. لینک جدید را برای مشتری ارسال کنید.';
+
+                return;
+            }
+
+            $late = $this->serviceRevokeDeadline !== null && now()->timestamp >= $this->serviceRevokeDeadline + 60;
+            $this->serviceRevokeNotice = match ($status) {
+                'review' => 'نتیجه تعویض لینک نامشخص است و نیازمند بررسی پشتیبانی است. درخواست جدید ثبت نکنید.',
+                'processing' => $late
+                    ? 'نتیجه هنوز قطعی نیست و نیازمند بررسی است. درخواست جدید ثبت نکنید.'
+                    : 'درخواست در حال پردازش است. کمی بعد نتیجه را بررسی کنید.',
+                'superseded' => 'وضعیت سرویس تغییر کرده است. اطلاعات اتصال فعلی را دریافت کنید.',
+                default => $late
+                    ? 'نتیجه‌ای برای این درخواست ثبت نشده است. وضعیت سرویس را بررسی کنید.'
+                    : 'نتیجه هنوز ثبت نشده است. کمی بعد دوباره بررسی کنید.',
+            };
+            if ($status === 'superseded' || ($status === 'not_started' && $late)) {
+                $this->serviceRevokeReceipt = null;
+                $this->serviceRevokeDeadline = null;
+            }
+        } catch (AuthorizationException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            $this->serviceRevokeError = 'دریافت نتیجه یا لینک جدید فعلاً ممکن نیست. نتیجه را دوباره بررسی کنید.';
+        }
+    }
+
+    private function serviceRevokeKey(int $buyerId, int $orderId, string $token): string
+    {
+        return 'denagate-live:revoke:'.$buyerId.':'.$orderId.':'.hash('sha256', session()->getId()).':'.$token;
+    }
+
+    private function serviceRevokeOperationKey(int $buyerId, int $orderId, string $token): string
+    {
+        return 'live:revoke:'.$orderId.':'.$buyerId.':'.$token;
+    }
+
+    private function forgetServiceRevokeConfirmation(int $buyerId): void
+    {
+        if ($this->selectedServiceOrderId !== null && $this->serviceRevokeConfirmToken !== null) {
+            $key = $this->serviceRevokeKey($buyerId, $this->selectedServiceOrderId, $this->serviceRevokeConfirmToken);
+            Cache::lock($key.':lock', 10)->block(2, static fn () => Cache::forget($key));
+        }
+        $this->serviceRevokeConfirmToken = null;
+    }
+
     /** Explicitly disclose this one currently usable subscription, never in lists. */
     public function revealServiceConnection(): void
     {
         $this->resellerId();
+        if ($this->serviceRevokeConfirmToken !== null || $this->serviceRevokeReceipt !== null) {
+            return;
+        }
         $this->hideServiceConnection();
+        $this->serviceRevokeNotice = null;
+        $this->serviceRevokeError = null;
 
         if ($this->section !== 'services' || $this->selectedServiceOrderId === null) {
             $this->serviceDetailError = 'ابتدا سرویس خود را انتخاب کنید.';
@@ -553,10 +727,7 @@ final class Dashboard extends Component
             // Existing Action validates owner, exact remote identity and usable status,
             // before and after one GET. Do not log credential-bearing exceptions.
             $link = app(GetSubscriptionLink::class)->handle($viewer, $this->selectedServiceOrderId);
-            $png = app(SubscriptionQrPng::class)->render($link->subscriptionUrl);
-
-            $this->serviceSubscriptionUrl = $link->subscriptionUrl;
-            $this->serviceQrDataUri = 'data:image/png;base64,'.base64_encode($png);
+            $this->displayServiceConnection($link->subscriptionUrl);
         } catch (AuthorizationException $exception) {
             throw $exception;
         } catch (Throwable) {
@@ -564,10 +735,17 @@ final class Dashboard extends Component
         }
     }
 
+    private function displayServiceConnection(string $url): void
+    {
+        $png = app(SubscriptionQrPng::class)->render($url);
+        $this->serviceSubscriptionUrl = $url;
+        $this->serviceQrDataUri = 'data:image/png;base64,'.base64_encode($png);
+    }
+
     /** Clear secrets from the next browser snapshot as well as the view. */
     public function hideServiceConnection(): void
     {
-        $this->resellerId();
+        $this->forgetServiceRevokeConfirmation($this->resellerId());
         $this->serviceSubscriptionUrl = null;
         $this->serviceQrDataUri = null;
         $this->serviceConnectionError = null;
@@ -843,6 +1021,11 @@ final class Dashboard extends Component
 
     private function resetServiceDetail(int $buyerId): void
     {
+        $this->forgetServiceRevokeConfirmation($buyerId);
+        $this->serviceRevokeReceipt = null;
+        $this->serviceRevokeDeadline = null;
+        $this->serviceRevokeNotice = null;
+        $this->serviceRevokeError = null;
         $this->forgetRenewalConfirmation($buyerId);
         $this->forgetServiceStatusConfirmation($buyerId);
         $this->serviceStatusNotice = null;
@@ -1596,6 +1779,7 @@ final class Dashboard extends Component
             'labels' => [],
             'selectedService' => null,
             'serviceStatusCanResume' => false,
+            'serviceRevokeAvailable' => false,
             'resellerServiceStatusEnabled' => false,
             'renewalAvailable' => false,
             'renewalOrder' => null,
@@ -1624,6 +1808,11 @@ final class Dashboard extends Component
                     SubscriptionViewer::web(), $this->selectedServiceOrderId,
                 );
                 $data['selectedService'] = $detail;
+                if ($this->serviceSubscriptionUrl !== null && $this->serviceRevokeConfirmToken === null
+                    && $this->serviceRevokeReceipt === null) {
+                    $data['serviceRevokeAvailable'] = app(ManageResellerSubscriptionRevoke::class)
+                        ->canOffer(SubscriptionViewer::web(), $detail->summary->orderId);
+                }
                 $data['resellerServiceStatusEnabled'] = app(ManageResellerSubscriptionStatus::class)->enabled();
                 if ($data['resellerServiceStatusEnabled'] === true
                     && ($this->serviceLiveUsage['status'] ?? null) === 'disabled') {

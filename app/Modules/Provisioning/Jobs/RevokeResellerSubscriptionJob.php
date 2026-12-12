@@ -23,14 +23,19 @@ final class RevokeResellerSubscriptionJob implements ShouldQueue
 
     public int $timeout = 55;
 
+    // Default keeps previously queued Sales jobs compatible.
+    public bool $fromLive = false;
+
     public function __construct(
         public int $actorId,
-        public int $telegramId,
+        public ?int $telegramId,
         public int $orderId,
         public string $operationKey,
         public string $version,
         public int $deadline,
+        bool $fromLive = false,
     ) {
+        $this->fromLive = $fromLive;
         $this->onConnection(ProviderQueueConnection::name());
     }
 
@@ -40,7 +45,11 @@ final class RevokeResellerSubscriptionJob implements ShouldQueue
             return;
         }
         try {
-            $revoke->change(SubscriptionViewer::telegram($this->telegramId), $this->orderId, $this->operationKey, $this->version);
+            if ($this->fromLive) {
+                $revoke->changeForLive($this->actorId, $this->orderId, $this->operationKey, $this->version);
+            } elseif ($this->telegramId !== null) {
+                $revoke->change(SubscriptionViewer::telegram($this->telegramId), $this->orderId, $this->operationKey, $this->version);
+            }
         } catch (Throwable $exception) {
             // The action journals uncertain provider results and logs the safe
             // category. Never double-log it or serialize any upstream exception.
