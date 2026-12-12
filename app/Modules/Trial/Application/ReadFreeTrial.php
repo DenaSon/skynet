@@ -7,7 +7,10 @@ namespace App\Modules\Trial\Application;
 use App\Modules\Identity\Application\AssertTrialMember;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\RemnawaveSubscriptionLifecycle;
+use App\Support\CriticalOperationLog;
 use DateTimeImmutable;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException as GuzzleRequestException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -79,7 +82,7 @@ final readonly class ReadFreeTrial
             // No response body, URL, provider key or exception chain leaves this action.
             if ($monitoring) {
                 if ($exception instanceof ConnectionException) {
-                    throw new RuntimeException('Trial provider connection failed.');
+                    throw new RuntimeException('Trial provider connection failed.', $this->connectionErrorCode($exception));
                 }
                 if ($exception instanceof RequestException) {
                     throw new RuntimeException('Trial provider request failed.', $exception->response->status());
@@ -103,6 +106,21 @@ final readonly class ReadFreeTrial
         }
 
         return $credentials ? $remote->subscriptionUrl : $status;
+    }
+
+    /** Preserve only an allowlisted numeric handler code, never the upstream exception. */
+    private function connectionErrorCode(ConnectionException $exception): int
+    {
+        for ($cause = $exception->getPrevious(); $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof ConnectException || $cause instanceof GuzzleRequestException) {
+                $code = $cause->getHandlerContext()['errno'] ?? null;
+                if (is_int($code) && isset(CriticalOperationLog::TRIAL_CONNECTION_ERRORS[$code])) {
+                    return $code;
+                }
+            }
+        }
+
+        return 0;
     }
 
     private function assertReadAccess(int $userId, int $telegramId, bool $monitoring): void

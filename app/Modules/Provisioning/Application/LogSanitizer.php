@@ -90,6 +90,25 @@ final class LogSanitizer
         }
 
         if ($includeDiagnostics) {
+            $curlCode = $context['curl_errno'] ?? null;
+            $transport = $context['transport_error'] ?? null;
+            if ($reason === 'provider_connection') {
+                if (is_int($curlCode) && isset(CriticalOperationLog::TRIAL_CONNECTION_ERRORS[$curlCode])
+                    && CriticalOperationLog::TRIAL_CONNECTION_ERRORS[$curlCode] === $transport) {
+                    $parts['نوع اختلال ارتباط'] = match ($curlCode) {
+                        6 => 'خطای نام دامنه (DNS)',
+                        7 => 'عدم برقراری اتصال',
+                        28 => 'اتمام زمان انتظار',
+                        35 => 'خطای ارتباط امن (TLS)',
+                        56 => 'خطا در دریافت اطلاعات',
+                        60 => 'خطای اعتبارسنجی گواهی',
+                        default => 'نامشخص',
+                    };
+                    $parts['کد خطای ارتباط'] = (string) $curlCode;
+                } elseif ($transport === 'unknown') {
+                    $parts['نوع اختلال ارتباط'] = 'نامشخص';
+                }
+            }
             $checkpoint = $context['checkpoint'] ?? null;
             if (is_string($checkpoint) && in_array($checkpoint, CriticalOperationLog::ROTATION_CHECKPOINTS, true)) {
                 $parts['وضعیت دقیق عملیات'] = $checkpoint;
