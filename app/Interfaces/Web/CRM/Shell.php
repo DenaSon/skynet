@@ -306,15 +306,7 @@ final class Shell extends Component
         }
 
         $this->campaignPilotNotice = '';
-        $this->campaignText = trim($this->campaignText);
-        $this->validate([
-            'campaignText' => 'required|string|max:4096',
-            'campaignAction' => 'required|in:none,buy_service',
-        ], [
-            'campaignText.required' => 'متن پیام را وارد کنید.',
-            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
-            'campaignAction.in' => 'دکمه پیام معتبر نیست.',
-        ]);
+        $this->validateCampaignMessage();
 
         try {
             $this->pilotDeliveryId = $pilot->enqueue((int) Auth::guard('web')->id(), $this->pilotRequestId, $this->campaignText, $this->campaignAction);
@@ -355,6 +347,20 @@ final class Shell extends Component
         };
     }
 
+    private function validateCampaignMessage(): void
+    {
+        $this->campaignText = trim($this->campaignText);
+        $this->validate([
+            'campaignText' => 'required|string|max:4096',
+            'campaignAction' => 'required|in:none,buy_service',
+        ], [
+            'campaignText.required' => 'متن پیام را وارد کنید.',
+            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
+            'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+            'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
+        ]);
+    }
+
     private function prepareCampaign(bool $simulate): void
     {
         abort_unless($this->section === 'customers' && request()->getHost() === config('denagate_crm.host'), 404);
@@ -364,17 +370,11 @@ final class Shell extends Component
         $this->campaignPreview = null;
         $this->campaignSimulated = false;
         $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays']);
-        $this->campaignText = trim($this->campaignText);
+        $this->validateCampaignMessage();
         $this->validate([
-            'campaignText' => 'required|string|max:4096',
-            'campaignAction' => 'required|in:none,buy_service',
             'campaignSchedule' => 'required|in:none,now,in_24h,stopped',
             'campaignCooldownDays' => 'required|in:1,3,7',
         ], [
-            'campaignText.required' => 'متن پیام را وارد کنید.',
-            'campaignText.max' => 'متن پیام نباید بیش از ۴۰۹۶ نویسه باشد.',
-            'campaignAction.required' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
-            'campaignAction.in' => 'یک گزینه معتبر برای دکمه پیام انتخاب کنید.',
             'campaignSchedule.required' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
             'campaignSchedule.in' => 'یک حالت معتبر برای زمان‌بندی آزمایشی انتخاب کنید.',
             'campaignCooldownDays.required' => 'فاصلهٔ معتبر بین پیام‌ها را انتخاب کنید.',

@@ -2996,6 +2996,15 @@ it('previews the complete filtered campaign audience and simulates without sendi
     expect($preview->json('components.0.effects.html'))->toContain('تماس معتبر بات فروش: ۱', '&lt;b&gt;متن آزمایشی&lt;/b&gt;')
         ->not->toContain('<b>متن آزمایشی</b>', '994601', 'دکمهٔ پیش‌نمایش:');
 
+    foreach (['', str_repeat('م', 4097)] as $invalidText) {
+        $invalid = $post($preview->json('components.0.snapshot'), 'previewCampaign', ['campaignText' => $invalidText]);
+        expect($invalid->json('components.0.effects.html'))->not->toContain('آزمون داخلی بدون ارسال');
+    }
+    foreach (['campaignText' => 'متن جدید', 'search' => 'Other customer'] as $field => $value) {
+        $stale = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview', [$field => $value]);
+        expect($stale->json('components.0.effects.html'))->toContain('دوباره پیش‌نمایش بگیرید.');
+    }
+
     $simulated = $post($preview->json('components.0.snapshot'), 'simulateCampaignPreview');
     expect($simulated->json('components.0.effects.html'))->toContain('آزمون پیش‌نمایش انجام شد؛ هیچ پیامی ارسال نشد.')
         ->not->toContain('نمونهٔ گزارش کمپین با دادهٔ ساختگی');
