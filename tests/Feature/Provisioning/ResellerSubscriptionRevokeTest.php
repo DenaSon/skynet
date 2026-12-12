@@ -312,7 +312,6 @@ it('preserves the existing pause resume and renewal lifecycle after a successful
         ->and(DB::table('provisioning_operations')->where('state', 'completed')->count())->toBe(4);
 });
 
-
 function rev03Bot(int $telegramId = 997652): Nutgram
 {
     $bot = Nutgram::fake();
