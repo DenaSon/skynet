@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\CrmPrivateCampaignPilot;
 use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
 use App\Interfaces\Telegram\Notifications\TelegramNotificationSender;
@@ -3147,3 +3148,107 @@ it('allows a new private preview after a failure without replaying the old reque
     expect($pilot->status(1, $next)->last_failure)->toBe('preview_expired');
     Http::assertSentCount(1);
 })->with([[429, 'telegram_429'], [500, 'delivery_uncertain']]);
+
+function crmBroadcastFixture(int $size): array
+{
+    Queue::fake();
+    config()->set([
+        'telegram_notifications.enabled' => true,
+        'telegram.sales.enabled' => true,
+        'telegram.sales.token' => 'fake-broadcast',
+        'queue.default' => 'redis',
+    ]);
+    $root = crm01bUser('super-admin');
+    $contacts = [];
+    for ($i = 1; $i <= $size; $i++) {
+        $user = crm01bUser($i === $size ? 'reseller' : 'member', ['name' => 'Audience '.$i]);
+        $chat = 882000 + $i;
+        TelegramAccount::query()->create(['user_id' => $user->id, 'telegram_user_id' => $chat]);
+        DB::table('telegram_bot_contacts')->insert([
+            'user_id' => $user->id, 'bot_key' => 'sales', 'chat_id' => $chat,
+            'delivery_status' => 'reachable', 'last_seen_at' => now(),
+        ]);
+        $contacts[$user->id] = $chat;
+    }
+
+    return [$root, $contacts];
+}
+
+it('binds confirmation to fresh preview, audience, text and scope and stops the durable outbox', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(3);
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+    $html = $this->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent();
+    preg_match('/wire:snapshot="([^"]+)"/', $html, $matches);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $post = fn ($snapshot, $method, $updates = [], $params = []) => $this->postJson($url, ['components' => [[
+        'snapshot' => $snapshot, 'updates' => (object) $updates,
+        'calls' => [['path' => '', 'method' => $method, 'params' => $params]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+    $preview = $post(htmlspecialchars_decode($matches[1], ENT_QUOTES), 'previewCampaign', [
+        'campaignPreviewOpen' => true, 'search' => 'Audience 1', 'campaignText' => 'خبر جدید',
+    ]);
+    $snapshot = $preview->json('components.0.snapshot');
+    expect($preview->json('components.0.effects.html'))->toContain('تأیید ارسال به ۱ نفر');
+    expect($snapshot)->not->toContain('882001');
+    foreach (['campaignText' => 'دیگر', 'campaignAudience' => 'all', 'campaignAction' => 'buy_service', 'search' => ''] as $field => $value) {
+        expect($post($snapshot, 'confirmCampaign', [$field => $value])->json('components.0.effects.html'))->toContain('دوباره پیش‌نمایش بگیرید.');
+    }
+    $all = $post($snapshot, 'previewCampaign', ['campaignAudience' => 'all']);
+    expect($all->json('components.0.effects.html'))->toContain('تأیید ارسال به ۳ نفر');
+    $allSnapshot = $all->json('components.0.snapshot');
+    DB::table('telegram_bot_contacts')->where('chat_id', 882003)->update(['delivery_status' => 'blocked']);
+    $post($allSnapshot, 'confirmCampaign');
+    $this->travel(11)->minutes();
+    $post($snapshot, 'confirmCampaign');
+    expect(DB::table('crm_campaigns')->count())->toBe(0);
+    $fresh = $post($snapshot, 'previewCampaign')->json('components.0.snapshot');
+    $sent = $post($fresh, 'confirmCampaign');
+    $post($fresh, 'confirmCampaign');
+    $campaign = DB::table('crm_campaigns')->sole();
+    expect($campaign->message)->not->toContain('خبر جدید');
+    expect((int) DB::table('telegram_notification_deliveries')->sole()->recipient_user_id)->toBe(array_key_first($contacts));
+    expect($sent->json('components.0.effects.html'))->toContain('توقف ارسال');
+    $post($sent->json('components.0.snapshot'), 'stopCampaign', [], [$campaign->id]);
+    expect(DB::table('telegram_notification_deliveries')->sole()->state)->toBe('cancelled');
+    Http::assertNothingSent();
+});
+
+it('paces recovered campaign sends, rechecks links and refuses uncertain retries', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(8);
+    $campaign = app(CrmCampaign::class);
+    $key = hash('sha256', 'crm-example');
+    expect(fn () => $campaign->start(array_key_first($contacts), $key, 'all', 'خبر', true, $contacts))->toThrow(AuthorizationException::class);
+    $id = $campaign->start($root->id, $key, 'all', 'خبر', true, $contacts);
+    $rows = DB::table('telegram_notification_deliveries')->orderBy('id')->get();
+    expect($rows)->toHaveCount(8);
+    expect($rows[5]->available_at)->not->toBe($rows[0]->available_at);
+    Http::fake(['https://api.telegram.org/botfake-broadcast/sendMessage' => Http::sequence()
+        ->push(['ok' => true])->push(['ok' => false], 403)->push(['ok' => false], 500)
+        ->push(['ok' => false], 400)->push(['ok' => true])
+        ->push(['ok' => false, 'parameters' => ['retry_after' => 12]], 429)
+        ->push(['ok' => true])]);
+    $this->travel(3)->seconds();
+    $send = fn ($row) => (new DispatchTelegramNotification((int) $row->id))->handle(app(TelegramNotificationSender::class));
+    DB::table('telegram_accounts')->where('telegram_user_id', 882008)->update(['telegram_user_id' => 888888]);
+    DB::table('telegram_bot_contacts')->where('chat_id', 882008)->update(['chat_id' => 888888]);
+    foreach ($rows as $row) {
+        $send($row);
+    }
+    $send($rows[2]);
+    $this->artisan('telegram:notifications:dispatch', ['--retry-id' => $rows[2]->id])->assertFailed();
+    Http::assertSentCount(5);
+    Http::assertSent(fn ($request) => $request['text'] === 'خبر' && str_contains($request['reply_markup'], 'sales:buy'));
+    $progress = $campaign->latest($root->id);
+    expect($progress['sent'])->toBe(2)->and($progress['unknown'])->toBe(1)
+        ->and($progress['blocked'])->toBe(1)->and($progress['failed'])->toBe(2)->and($progress['pending'])->toBe(2);
+    $this->travel(2)->seconds();
+    $send($rows[5]);
+    $send($rows[6]);
+    Http::assertSentCount(6);
+    $this->travel(14)->seconds();
+    $send($rows[5]);
+    $campaign->stop($root->id, $id);
+    $send($rows[6]);
+    Http::assertSentCount(7);
+    expect($campaign->latest($root->id)['cancelled'])->toBe(1);
+});

@@ -73,11 +73,12 @@ final class DispatchTelegramNotification implements ShouldQueue
 
         // Filtering group messages also fence ambiguous transport/crashes.
         // Only explicit Telegram rejection permits a subsequent attempt.
-        $state = $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT, CrmPrivateCampaignPilot::EVENT], true)
+        $campaign = $row->event_type === CrmCampaign::EVENT;
+        $state = $campaign || $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT, CrmPrivateCampaignPilot::EVENT], true)
             ? 'sending' : 'processing';
         if ($state === 'sending' && DB::table('telegram_notification_deliveries')
             ->where('id', $this->deliveryId)->where('state', 'processing')
-            ->update(['state' => 'sending', 'leased_until' => $filtering ? now()->addMinutes(2) : null, 'updated_at' => now()]) !== 1) {
+            ->update(['state' => 'sending', 'leased_until' => $filtering || $campaign ? now()->addMinutes(2) : null, 'updated_at' => now()]) !== 1) {
             return;
         }
 
@@ -117,6 +118,23 @@ final class DispatchTelegramNotification implements ShouldQueue
                 DB::table('telegram_notification_deliveries')
                     ->where('id', $this->deliveryId)->where('state', $state)->update($updates);
             }
+        } catch (CampaignDelay $delay) {
+            $terminal = $delay->rejected && (int) $row->attempts >= (int) config('telegram_notifications.max_attempts', 5);
+            $at = now()->addSeconds($delay->seconds);
+            DB::transaction(function () use ($row, $delay, $at, $terminal): void {
+                $id = (int) (explode(':', $row->event_key)[1] ?? 0);
+                $stopped = DB::table('crm_campaigns')->where('id', $id)->lockForUpdate()->value('stopped_at') !== null;
+                $updated = DB::table('telegram_notification_deliveries')
+                    ->where('id', $this->deliveryId)->where('state', 'sending')->update([
+                        'state' => $stopped ? 'cancelled' : ($terminal ? 'dead' : 'pending'),
+                        'available_at' => $at, 'leased_until' => null, 'updated_at' => now(),
+                        'attempts' => $delay->rejected ? $row->attempts : DB::raw('attempts - 1'),
+                        'last_failure' => $delay->rejected ? 'telegram_429' : $row->last_failure,
+                    ]);
+                if ($updated && ! $terminal && ! $stopped) {
+                    self::dispatch($this->deliveryId)->delay($at)->afterCommit();
+                }
+            });
         } catch (FilteringNotificationRateLimited $e) {
             $terminal = (int) $row->attempts >= (int) config('telegram_notifications.max_attempts', 5);
             DB::table('telegram_notification_deliveries')

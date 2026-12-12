@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Interfaces\Telegram\Console;
 
+use App\Interfaces\Telegram\Notifications\CrmCampaign;
 use App\Interfaces\Telegram\Notifications\DispatchTelegramNotification;
 use App\Modules\Filtering\Application\FilteringGroupDestination;
 use App\Modules\Sales\Application\AdminPendingReceiptFollowup;
@@ -37,7 +38,7 @@ final class DispatchPendingNotifications extends Command
             // delivered. Operator retries cannot bypass its at-most-once fence.
             $reset = DB::table('telegram_notification_deliveries')
                 ->where('id', (int) $retry)
-                ->whereNotIn('event_type', [AdminPendingReceiptFollowup::EVENT, AdminSubscriptionLinkResend::EVENT, 'ResellerAnnouncement'])
+                ->whereNotIn('event_type', [AdminPendingReceiptFollowup::EVENT, AdminSubscriptionLinkResend::EVENT, CrmCampaign::EVENT, 'ResellerAnnouncement'])
                 ->whereIn('state', ['dead', 'unavailable'])
                 ->where(function ($query): void {
                     $query->whereNotIn('event_type', FilteringGroupDestination::EVENTS)
@@ -79,6 +80,10 @@ final class DispatchPendingNotifications extends Command
                 Log::warning('Filtering notification send lease expired', ['delivery_id' => (int) $id]);
             }
         }
+
+        DB::table('telegram_notification_deliveries')->where('event_type', CrmCampaign::EVENT)
+            ->where('state', 'sending')->where('leased_until', '<', now())
+            ->update(['state' => 'dead', 'leased_until' => null, 'last_failure' => 'delivery_uncertain', 'updated_at' => now()]);
 
         $ids = DB::table('telegram_notification_deliveries')
             ->where('available_at', '<=', now())
