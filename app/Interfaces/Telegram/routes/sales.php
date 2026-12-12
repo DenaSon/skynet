@@ -496,6 +496,18 @@ $bot->onCallbackQueryData('sales:subs:link:{id}:{cursor}', function (Nutgram $bo
     app(SalesSubscriptionsUi::class)->link($bot, $id, $cursor);
 });
 
+$bot->onCallbackQueryData('sales:subs:revoke:{id}:{cursor}', function (Nutgram $bot, string $id, string $cursor): void {
+    app(SalesSubscriptionsUi::class)->prepareRevoke($bot, $id, $cursor);
+});
+$bot->onCallbackQueryData('sales:rev:confirm:{token}', function (Nutgram $bot, string $token): void {
+    app(SalesSubscriptionsUi::class)->confirmRevoke($bot, $token);
+});
+$bot->onCallbackQueryData('sales:rev:cancel:{token}', function (Nutgram $bot, string $token): void {
+    app(SalesSubscriptionsUi::class)->cancelRevoke($bot, $token);
+});
+$bot->onCallbackQueryData('sales:rev:result:{token}', function (Nutgram $bot, string $token): void {
+    app(SalesSubscriptionsUi::class)->revokeResult($bot, $token);
+});
 $bot->onCallbackQueryData('sales:subs:search:start', function (Nutgram $bot): void {
     app(SalesSubscriptionsUi::class)->beginCustomerSearch($bot);
 });

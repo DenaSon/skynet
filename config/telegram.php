@@ -9,6 +9,7 @@ return [
     'admin_node_widget_enabled' => false,
     'sales' => [
         'enabled' => env('TELEGRAM_SALES_ENABLED', false),
+        'revoke_enabled' => (bool) env('TELEGRAM_SALES_REVOKE_ENABLED', false),
         'token' => env('TELEGRAM_SALES_TOKEN'),
         'webhook_secret' => env('TELEGRAM_SALES_WEBHOOK_SECRET'),
         'bot_username' => env('TELEGRAM_SALES_BOT_USERNAME'),

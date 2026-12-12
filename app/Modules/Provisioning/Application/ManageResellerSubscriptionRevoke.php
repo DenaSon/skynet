@@ -30,18 +30,61 @@ final readonly class ManageResellerSubscriptionRevoke
     public function enabled(): bool
     {
         return config('telegram.sales.enabled') === true
+            && config('telegram.sales.revoke_enabled') === true
             && config('services.remnawave.writes_enabled') === true;
     }
 
-    /** Read-only eligibility for the confirmation screen. */
-    public function authorizeChange(SubscriptionViewer $viewer, int $orderId): void
+    /** Called only after the existing link action verified live usability. */
+    public function canOffer(SubscriptionViewer $viewer, int $orderId): bool
+    {
+        try {
+            $this->linked($this->actor($viewer), $orderId);
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /** Read-only eligibility and nonsecret version fence for the confirmation screen. */
+    public function authorizeChange(SubscriptionViewer $viewer, int $orderId): string
     {
         $actorId = $this->actor($viewer);
-        $this->preflight($viewer, $actorId, $orderId);
+        $binding = $this->linked($actorId, $orderId);
+        $before = $this->read($orderId, $binding);
+        if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
+            throw new AuthorizationException;
+        }
+
+        return $this->version($binding, $before);
+    }
+
+    /** @return 'not_started'|'processing'|'review'|'completed'|'superseded' */
+    public function status(SubscriptionViewer $viewer, int $orderId, string $key): string
+    {
+        $actorId = $this->actor($viewer);
+        $this->assertKey($actorId, $orderId, $key);
+        $binding = $this->linked($actorId, $orderId, true);
+        $state = DB::table('provisioning_operations')
+            ->where('subscription_id', $binding->id)->where('idempotency_key', $key)
+            ->where('actor_user_id', $actorId)->where('kind', 'revoke')->value('state');
+
+        if ($state === null) {
+            return 'not_started';
+        }
+        if ($binding->last_operation_key !== $key) {
+            return 'superseded';
+        }
+
+        return match (true) {
+            $state === 'completed' && $binding->state === 'active' => 'completed',
+            $state === 'reserved' && $binding->state === 'reserved' => 'processing',
+            default => 'review',
+        };
     }
 
     /** Caller must consume its one-use private Sales confirmation before invoking this action. */
-    public function change(SubscriptionViewer $viewer, int $orderId, string $key): void
+    public function change(SubscriptionViewer $viewer, int $orderId, string $key, ?string $expectedVersion = null): void
     {
         $actorId = $this->actor($viewer);
         $this->assertKey($actorId, $orderId, $key);
@@ -51,6 +94,9 @@ final readonly class ManageResellerSubscriptionRevoke
         }
 
         $before = $this->read($orderId, $binding);
+        if ($expectedVersion !== null && ! hash_equals($expectedVersion, $this->version($binding, $before))) {
+            throw ValidationException::withMessages(['subscription' => 'Revocation confirmation is stale.']);
+        }
         $authorize = function () use ($viewer, $actorId, $orderId, $binding): void {
             if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
                 throw new AuthorizationException;
@@ -124,13 +170,12 @@ final readonly class ManageResellerSubscriptionRevoke
         }
     }
 
-    private function preflight(SubscriptionViewer $viewer, int $actorId, int $orderId): void
+    private function version(object $binding, RemnawaveUserSnapshot $remote): string
     {
-        $binding = $this->linked($actorId, $orderId);
-        $this->read($orderId, $binding);
-        if ($this->actor($viewer) !== $actorId || $this->linked($actorId, $orderId) != $binding) {
-            throw new AuthorizationException;
-        }
+        return hash('sha256', json_encode([
+            $binding->id, $binding->remote_user_id, $binding->last_operation_key,
+            $remote->shortUuid, $remote->subscriptionUrl,
+        ], JSON_THROW_ON_ERROR));
     }
 
     private function read(int $orderId, object $binding): RemnawaveUserSnapshot
@@ -149,7 +194,7 @@ final readonly class ManageResellerSubscriptionRevoke
         }
     }
 
-    private function linked(int $actorId, int $orderId): object
+    private function linked(int $actorId, int $orderId, bool $includePending = false): object
     {
         $row = DB::table('sales_orders as orders')
             ->join('sales_fulfillment_outbox as intent', 'intent.sales_order_id', '=', 'orders.id')
@@ -161,9 +206,9 @@ final readonly class ManageResellerSubscriptionRevoke
             ->whereNotNull('orders.plan_id')
             ->where('intent.state', 'completed')
             ->where('sub.reference', 'sales-order:'.$orderId)
-            ->where('sub.state', 'active')
+            ->whereIn('sub.state', $includePending ? ['active', 'reserved', 'needs_review'] : ['active'])
             ->whereNotNull('sub.remote_user_id')
-            ->select('sub.id', 'sub.remote_user_id', 'sub.last_operation_key')
+            ->select('sub.id', 'sub.remote_user_id', 'sub.last_operation_key', 'sub.state')
             ->first();
         if ($row === null) {
             throw new AuthorizationException;

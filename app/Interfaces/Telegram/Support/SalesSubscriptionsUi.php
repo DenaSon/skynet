@@ -11,6 +11,8 @@ use App\Modules\Provisioning\Application\GetMySubscription;
 use App\Modules\Provisioning\Application\GetSubscriptionLink;
 use App\Modules\Provisioning\Application\GetSubscriptionUsage;
 use App\Modules\Provisioning\Application\ListMyServices;
+use App\Modules\Provisioning\Application\ManageResellerSubscriptionRevoke;
+use App\Modules\Provisioning\Jobs\RevokeResellerSubscriptionJob;
 use App\Modules\Sales\Application\CreatePendingRenewalOrder;
 use App\Modules\Sales\Application\ManageResellerServiceLabels;
 use App\Modules\Sales\Application\PrepareRenewalDraft;
@@ -33,7 +35,7 @@ use Throwable;
 
 /**
  * Sales-only navigation over the shared subscription ownership/read actions.
- * No Admin menu, raw provider DTO, new business rules or provider writes.
+ * No Admin menu or raw provider DTO. Confirmed revoke delegates to the provider worker.
  */
 final readonly class SalesSubscriptionsUi
 {
@@ -52,6 +54,8 @@ final readonly class SalesSubscriptionsUi
         private CreatePendingRenewalOrder $renewalOrders,
         private ResolveTelegramActor $actors,
         private ManageResellerServiceLabels $customerLabels,
+        private ManageResellerSubscriptionRevoke $revokes,
+        private SalesRevokeConfirmations $revokeConfirmations,
     ) {}
 
     public function browse(Nutgram $bot, string $cursor = '0'): void
@@ -741,6 +745,152 @@ final readonly class SalesSubscriptionsUi
         $this->deliverLinkCard($bot, $viewer, $orderId, $url, $cursor, true);
     }
 
+    public function prepareRevoke(Nutgram $bot, string $id, string $cursor): void
+    {
+        $viewer = $this->viewer($bot);
+        if ($viewer === null) {
+            return;
+        }
+        $actor = $this->resellerId($bot);
+        $order = $this->id($id);
+        if ($actor === null || $order === null || ! $this->validServiceCursor($cursor)) {
+            $this->notice($bot, 'این عملیات برای حساب شما در دسترس نیست.', $this->homeButtons());
+
+            return;
+        }
+        try {
+            $version = $this->revokes->authorizeChange($viewer, $order);
+            $token = $this->revokeConfirmations->issue($actor, (int) $viewer->telegramUserId, $order, $cursor, $version);
+        } catch (Throwable) {
+            $this->notice($bot, 'تعویض لینک این سرویس در حال حاضر ممکن نیست.', $this->labelBackButtons($order, $cursor));
+
+            return;
+        }
+
+        $context = $this->connectionCardContext($bot, $viewer, $order);
+        $this->render($bot, '<b>⚠️ تعویض لینک اشتراک</b>'
+            .($context === '' ? '' : "\n".$context)
+            ."\n\nبا تأیید، لینک و اطلاعات اتصال قبلی باطل می‌شوند. مشتری باید لینک جدید را دریافت کند."
+            ."\n\nحجم و مدت اعتبار سرویس تغییر نمی‌کند.",
+            InlineKeyboardMarkup::make()
+                ->addRow(InlineKeyboardButton::make('تأیید و تعویض لینک', callback_data: 'sales:rev:confirm:'.$token, style: ButtonStyle::DANGER))
+                ->addRow(InlineKeyboardButton::make('انصراف', callback_data: 'sales:rev:cancel:'.$token)));
+    }
+
+    public function confirmRevoke(Nutgram $bot, string $token): void
+    {
+        $viewer = $this->viewer($bot);
+        if ($viewer === null) {
+            return;
+        }
+        $actor = $this->resellerId($bot);
+        if ($actor === null || ! $this->revokes->enabled()) {
+            $this->notice($bot, 'این عملیات برای حساب شما در دسترس نیست.', $this->homeButtons());
+
+            return;
+        }
+        try {
+            $receipt = $this->revokeConfirmations->consume($token, $actor, (int) $viewer->telegramUserId);
+        } catch (Throwable) {
+            $receipt = null;
+        }
+        if ($receipt === null) {
+            $this->notice($bot, 'این تأیید منقضی شده یا قبلاً استفاده شده است.', $this->homeButtons());
+
+            return;
+        }
+        $order = $receipt['order'];
+        $key = $this->revokeOperationKey($order, $actor, $token);
+        try {
+            RevokeResellerSubscriptionJob::dispatch($actor, (int) $viewer->telegramUserId, $order, $key, $receipt['version'], $receipt['deadline']);
+            $message = 'درخواست تعویض لینک ثبت شد. برای دریافت لینک جدید، نتیجه را بررسی کنید.';
+        } catch (Throwable) {
+            // Queue transport may fail after acceptance. Never dispatch again.
+            $message = 'نتیجه ثبت درخواست نامشخص است. فقط نتیجه را بررسی کنید.';
+        }
+        $this->notice($bot, $message, $this->revokeResultButtons($token, $order, $receipt['cursor']));
+    }
+
+    public function cancelRevoke(Nutgram $bot, string $token): void
+    {
+        $viewer = $this->viewer($bot);
+        if ($viewer === null) {
+            return;
+        }
+        $actor = $this->resellerId($bot);
+        try {
+            $draft = $actor === null ? null : $this->revokeConfirmations->consume($token, $actor, (int) $viewer->telegramUserId, true);
+        } catch (Throwable) {
+            $draft = null;
+        }
+        if ($draft === null) {
+            $this->notice($bot, 'این تأیید دیگر در دسترس نیست.', $this->homeButtons());
+
+            return;
+        }
+
+        $this->link($bot, (string) $draft['order'], $draft['cursor']);
+    }
+
+    public function revokeResult(Nutgram $bot, string $token): void
+    {
+        $viewer = $this->viewer($bot);
+        if ($viewer === null) {
+            return;
+        }
+        $actor = $this->resellerId($bot);
+        if ($actor === null || ! $this->revokes->enabled()) {
+            $this->notice($bot, 'نتیجه برای حساب شما در دسترس نیست.', $this->homeButtons());
+
+            return;
+        }
+        try {
+            $receipt = $this->revokeConfirmations->receipt($token, $actor, (int) $viewer->telegramUserId);
+            if ($receipt === null) {
+                throw new AuthorizationException;
+            }
+            $order = $receipt['order'];
+            $key = $this->revokeOperationKey($order, $actor, $token);
+            $status = $this->revokes->status($viewer, $order, $key);
+            if ($status === 'completed') {
+                $link = $this->revokes->result($viewer, $order, $key);
+                TelegramUi::answerCallback($bot);
+                $this->deliverLinkCard($bot, $viewer, $order, $link->subscriptionUrl, $receipt['cursor'], false, true);
+
+                return;
+            }
+        } catch (Throwable) {
+            $this->notice($bot, 'نتیجه یا لینک جدید فعلاً در دسترس نیست. از صفحه سرویس وضعیت را بررسی کنید.', $this->homeButtons());
+
+            return;
+        }
+
+        $message = match ($status) {
+            'review' => 'نتیجه تعویض لینک نامشخص است و نیازمند بررسی پشتیبانی است. درخواست جدید ثبت نکنید.',
+            'processing' => now()->timestamp >= $receipt['deadline'] + 60
+                ? 'نتیجه هنوز قطعی نیست و نیازمند بررسی است. درخواست جدید ثبت نکنید.'
+                : 'درخواست در حال پردازش است. کمی بعد نتیجه را بررسی کنید.',
+            'superseded' => 'وضعیت سرویس پس از این درخواست تغییر کرده است. از صفحه سرویس لینک فعلی را دریافت کنید.',
+            default => now()->timestamp >= $receipt['deadline'] + 60
+                ? 'نتیجه‌ای برای این درخواست ثبت نشده است. وضعیت سرویس را بررسی کنید.'
+                : 'نتیجه هنوز ثبت نشده است. کمی بعد دوباره بررسی کنید.',
+        };
+        $this->notice($bot, $message, $this->revokeResultButtons($token, $order, $receipt['cursor']));
+    }
+
+    private function revokeOperationKey(int $order, int $actor, string $token): string
+    {
+        return 'sales:revoke:'.$order.':'.$actor.':'.$token;
+    }
+
+    private function revokeResultButtons(string $token, int $order, string $cursor): InlineKeyboardMarkup
+    {
+        return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('بررسی نتیجه', callback_data: 'sales:rev:result:'.$token))
+            ->addRow(InlineKeyboardButton::make('💬 پشتیبانی', callback_data: 'sales:support'))
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس', callback_data: 'sales:subs:view:'.$order.':'.$cursor));
+    }
+
     /**
      * Presentation only: never retrieve or persist credentials here. Caller has
      * already passed fresh ownership and remote subscription verification.
@@ -752,6 +902,7 @@ final readonly class SalesSubscriptionsUi
         string $url,
         string $cursor,
         bool $subscriptionPage,
+        bool $revoked = false,
     ): void {
         $canCopy = mb_strlen($url) <= 256;
         $keyboard = InlineKeyboardMarkup::make();
@@ -765,6 +916,10 @@ final readonly class SalesSubscriptionsUi
             $keyboard->addRow(InlineKeyboardButton::make('🔐 نمایش کد اتصال',
                 callback_data: 'sales:subs:link:'.$orderId.':'.$cursor));
         }
+        if (! $subscriptionPage && ! $revoked && $this->revokes->canOffer($viewer, $orderId)) {
+            $keyboard->addRow(InlineKeyboardButton::make('🔄 تعویض لینک اشتراک',
+                callback_data: 'sales:subs:revoke:'.$orderId.':'.$cursor, style: ButtonStyle::DANGER));
+        }
         $keyboard->addRow(InlineKeyboardButton::make('📚 آموزش اتصال', callback_data: 'sales:help:apps'));
         if (! $subscriptionPage) {
             $keyboard->addRow(InlineKeyboardButton::make('💬 پشتیبانی', callback_data: 'sales:support'));
@@ -773,9 +928,10 @@ final readonly class SalesSubscriptionsUi
             '◀️ بازگشت به سرویس', callback_data: 'sales:subs:view:'.$orderId.':'.$cursor,
         ));
 
-        $heading = $subscriptionPage ? '🌐 صفحه اشتراک' : '🔐 اتصال سرویس';
+        $heading = $revoked ? '✅ لینک اشتراک با موفقیت تعویض شد' : ($subscriptionPage ? '🌐 صفحه اشتراک' : '🔐 اتصال سرویس');
         $context = $this->connectionCardContext($bot, $viewer, $orderId);
-        $intro = '<b>'.$heading.'</b>'.($context === '' ? '' : "\n".$context);
+        $intro = '<b>'.$heading.'</b>'.($context === '' ? '' : "\n".$context)
+            .($revoked ? "\nلینک جدید را برای مشتری ارسال کنید." : '');
         $caption = $intro."\n\n🔗 <b>لینک اشتراک</b>\n".TelegramUi::code($url)
             ."\n\n📱 QR را اسکن کنید یا لینک را در برنامه اتصال وارد کنید."
             ."\n🔒 لینک اختصاصی است؛ فقط با مشتری همین سرویس به اشتراک بگذارید.";
