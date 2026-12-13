@@ -553,7 +553,7 @@ final readonly class ManageAdminArianetFloatingIps
             }
         } else {
             $source = $this->identity($snapshot['sourceId']);
-            $this->inventory->assertIdleFloating($source['id']);
+            ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($source['id'])['data'] ?? null);
             if ($source['serverId'] !== $snapshot['serverId'] || $source['ip'] !== $old
                 || $source['datacenter'] !== $snapshot['datacenter']) {
                 throw new RuntimeException('Old Floating IPv4 assignment changed.');
@@ -735,7 +735,7 @@ final readonly class ManageAdminArianetFloatingIps
         if ($serverId === null) {
             throw new RuntimeException('Floating IPv4 is not assigned.');
         }
-        $this->inventory->assertIdleFloating($id);
+        ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($id)['data'] ?? null);
         $server = $this->read->server($serverId)['data'] ?? null;
         if (! is_array($server) || ($server['id'] ?? null) !== $serverId
             || ($server['datacenter'] ?? null) !== $ip['datacenter']
@@ -1094,7 +1094,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($operation === 'delete' && ($ip['serverId'] !== null || $ip['protected']))) {
             throw new RuntimeException('Floating IP assignment or delete protection prevents this operation.');
         }
-        $this->inventory->assertIdleFloating($id);
+        ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($id)['data'] ?? null);
         $serverName = null;
         $serverIp = null;
         if ($target !== null) {

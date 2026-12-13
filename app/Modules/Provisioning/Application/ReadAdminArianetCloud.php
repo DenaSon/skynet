@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
+use App\Support\Health\NodeTcpProbe;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -119,9 +120,8 @@ final readonly class ReadAdminArianetCloud
         return ['servers' => $servers, 'floating' => $floating];
     }
 
-    public function assertIdleFloating(int $id): void
+    public static function assertIdleFloating(mixed $actions): void
     {
-        $actions = $this->cloud->floatingIpActions($id)['data'] ?? null;
         if (! is_array($actions) || ! array_is_list($actions) || count($actions) > 500) {
             throw new RuntimeException('Floating IP action history is unverified.');
         }
@@ -157,7 +157,7 @@ final readonly class ReadAdminArianetCloud
         $allocations = [];
         foreach (array_unique($addresses) as $address) {
             $matches = $owners[$address] ?? [];
-            if (count($matches) !== 1 || filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_GLOBAL_RANGE) === false) {
+            if (count($matches) !== 1 || ! NodeTcpProbe::approvedPublicIpv4($address)) {
                 throw new RuntimeException('Replacement source ownership is unverified.');
             }
             $match = $matches[0];
@@ -174,7 +174,7 @@ final readonly class ReadAdminArianetCloud
         }
         foreach ($allocations as $id) {
             if ($id !== 0) {
-                $this->assertIdleFloating($id);
+                self::assertIdleFloating($this->cloud->floatingIpActions($id)['data'] ?? null);
             }
         }
         ksort($allocations);
