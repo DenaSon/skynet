@@ -63,6 +63,11 @@ final readonly class ReplaceAdminNode
             $preview = $this->previewTarget($actorId, $target, $newIp);
             $this->assertWritable($preview);
             $current = $preview['node'];
+            // Inbound order is not part of the selected Node's identity.
+            sort($current['inboundUuids'], SORT_STRING);
+            if (is_array($target['inboundUuids'] ?? null)) {
+                sort($target['inboundUuids'], SORT_STRING);
+            }
             foreach (['address', 'port', 'profileUuid', 'inboundUuids'] as $field) {
                 if ($current[$field] !== ($target[$field] ?? null)) {
                     throw new NodeReplacementPreflightFailed('Replacement inventory changed after confirmation; review it again.');
@@ -76,9 +81,9 @@ final readonly class ReplaceAdminNode
     }
 
     /** @param array<string,mixed> $preview */
-    private function assertWritable(array $preview): void
+    private function assertWritable(array $preview, bool $requireEnabledNode = true): void
     {
-        if ($preview['node']['disabled']) {
+        if ($requireEnabledNode && $preview['node']['disabled']) {
             throw new NodeReplacementPreflightFailed('Enable the existing Node before replacing its server.');
         }
         if (config('services.remnawave.writes_enabled') !== true) {
@@ -431,9 +436,8 @@ final readonly class ReplaceAdminNode
     {
         try {
             $current = $readyPreview === null ? $this->preview($actorId, $identifier) : $readyPreview();
-            if ($readyPreview !== null && (config('services.remnawave.writes_enabled') !== true
-                || ($current['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true))) {
-                throw new RuntimeException('Required provider write gates are disabled.');
+            if ($readyPreview !== null) {
+                $this->assertWritable($current, requireEnabledNode: false);
             }
             // Only the approved targets are compared. Fresh preview already
             // checks existence, association and conflicts with other endpoints.
@@ -509,8 +513,10 @@ final readonly class ReplaceAdminNode
                     }
                 } catch (Throwable $exception) {
                     $state['stage'] = 'partial';
+                    $state['failureStage'] = $stage;
+                    $state['failureReason'] = CriticalOperationLog::infrastructureFailureDetails($exception)['reason_code'];
+                    $state['errorId'] = CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
                     $persist($state);
-                    CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
 
                     return $state;
                 }
@@ -666,6 +672,9 @@ final readonly class ReplaceAdminNode
     private function progressResult(array $state, array $node): array
     {
         return [
+            'failureStage' => $state['failureStage'] ?? null,
+            'failureReason' => $state['failureReason'] ?? null,
+            'errorId' => LogSanitizer::errorId($state['errorId'] ?? null),
             'simple' => ($state['simple'] ?? false) === true,
             'stage' => $state['stage'],
             'connected' => $node['connected'],

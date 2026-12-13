@@ -564,7 +564,9 @@ it('shows per-target partial results without another confirmation or a lasting I
     $bot->shouldReceive('sendRichMessage')->once()->andReturnUsing(function (...$arguments) use ($ready): null {
         $rich = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InputRichMessage);
         $keyboard = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InlineKeyboardMarkup);
-        expect($rich->html)->toContain('انتقال کامل تأیید نشد', 'fr.coreflare.ir', 'تأیید نشد', 'اجرا نشد');
+        expect($rich->html)->toContain('انتقال کامل تأیید نشد', 'fr.coreflare.ir', 'تأیید نشد', 'اجرا نشد')
+            ->toContain('تغییر رکورد DNS', 'ارائه‌دهنده در دسترس نیست', 'ERR-')
+            ->not->toContain('nw05-cloudflare-token', 'RuntimeException');
         expect(json_encode($keyboard, JSON_THROW_ON_ERROR))->toContain('nw5:reconcile:'.$ready['id'])
             ->not->toContain('nw5:accept:');
 

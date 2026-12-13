@@ -1285,6 +1285,13 @@ final readonly class AdminNodeSetupUi
                 } else {
                     $message .= "\n\n⚠️ انتقال کامل تأیید نشد. نتیجه هر بخش در بالا آمده است. تغییرات تکرار نمی‌شوند.";
                     $rows .= $this->replacementRichRow('نتیجه', 'انتقال کامل تأیید نشد');
+                    if (isset($progress['failureStage'], $progress['failureReason'])) {
+                        $stage = CriticalOperationLog::STAGES[$progress['failureStage']] ?? 'انتقال';
+                        $reason = CriticalOperationLog::REASONS[$progress['failureReason']] ?? 'نتیجه تأیید نشد';
+                        $failure = $stage.' — '.$reason.(isset($progress['errorId']) ? ' · '.$progress['errorId'] : '');
+                        $message .= "\n".$failure;
+                        $rows .= $this->replacementRichRow('علت توقف', $failure);
+                    }
                     $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی وضعیت عملیات', callback_data: 'nw5:reconcile:'.$identifier, style: ButtonStyle::PRIMARY));
                 }
             } elseif ($progress['stage'] === 'applying') {
@@ -2261,7 +2268,7 @@ final readonly class AdminNodeSetupUi
     private function replacementIssue(Throwable $exception, string $stage, ?string $nodeId = null): string
     {
         $failure = $exception instanceof NodeReplacementPreflightFailed ? $exception : null;
-        $reference = CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $failure?->targetId ?? $nodeId);
+        $reference = CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $failure->targetId ?? $nodeId);
         $details = CriticalOperationLog::infrastructureFailureDetails($exception);
         $reason = CriticalOperationLog::REASONS[$details['reason_code']] ?? 'بررسی اطلاعات سرور ممکن نشد';
         $heading = $stage === 'replacement_install' ? 'نصب شروع نشد.' : 'انتقال شروع نشد.';

@@ -105,6 +105,8 @@ final class CriticalOperationLog
         'cloud_ipv4_or_status_changed' => 'آدرس یا وضعیت سرور تغییر کرده است',
         'node_endpoint_changed' => 'آدرس مدیریتی نود تغییر کرده است',
         'node_disabled' => 'نود انتخاب‌شده غیرفعال است',
+        'node_incomplete' => 'آدرس یا اطلاعات اتصال نود کامل نیست',
+        'dns_invalid_name' => 'نام دامنهٔ ثبت‌شده معتبر نیست',
         'node_port' => 'برای جایگزینی، پورت مدیریت نود باید ۲۲۲۲ باشد',
         'node_proxy' => 'پروکسی دامنه مدیریت نود باید خاموش باشد',
         'node_same_ip' => 'آی‌پی جدید با آی‌پی فعلی یکسان است',
@@ -473,7 +475,7 @@ final class CriticalOperationLog
             return null;
         }
 
-        if ($alerts && isset($context['error_id'])) {
+        if ($alerts) {
             DispatchOperationalAlert::enqueue($event, $context);
         }
 
@@ -639,6 +641,9 @@ final class CriticalOperationLog
             }
             $infrastructureReason = match ($cause->getMessage()) {
                 'Enable the existing Node before replacing its server.', 'Disabled Node cannot be replaced.' => 'node_disabled',
+                'Invalid Node or Host hostname.' => 'dns_invalid_name',
+                'Invalid Node management endpoint in replacement inventory.', 'Node replacement snapshot is incomplete.' => 'node_incomplete',
+                'Invalid peer Host address.' => 'host_incomplete',
                 'This replacement flow supports Nodes using the current fixed management port 2222 only.' => 'node_port',
                 'The Node management hostname must remain DNS Only on port 2222.' => 'node_proxy',
                 'The new server IP is the same as the current server IP.' => 'node_same_ip',
