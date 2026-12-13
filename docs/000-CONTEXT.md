@@ -1,3 +1,7 @@
+## NW-05 — replacement checks before installation (2026-12-13)
+
+For automatic replacement, run the existing read-only target review on IP entry and again on Start before consuming consent or reserving the VPS. Purchased handoff also checks local write gates. Require the DNS gate only for DNS targets. A failed check creates no installation or transfer receipt. Preflight authorizes no writes and cannot prove provider-side write permissions. A fresh post-install preview and one-use transfer confirmation remain mandatory. Keep peer endpoint, ambiguous legacy membership and collision checks, even for disabled peers. Ignore peer presentation data. No change to active execution locks, installer admission leases, floating address policy or partial transfer recovery.
+
 ## CLEAN-01 — primary Cloud IPv4 change retired (2026-12-07)
 
 The Arianet ARI-03 execution workflow and dedicated tests are removed; older references are historical. Existing Floating IPv4 assignment and activation, bank history, NW-05, purchases, server maintenance and shared safety controls remain. No production data is erased. Outstanding ARI-03 operations and jobs must be resolved before deployment.

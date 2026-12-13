@@ -121,17 +121,18 @@ final readonly class ManageAdminNodes
 
         $addresses = [];
         foreach ($nodes as $node) {
-            $safe = $this->safeNode($node);
+            // Conflict detection needs the endpoint, not peer display or connection status.
+            $uuid = $node['uuid'] ?? null;
             $address = $node['address'] ?? null;
             $port = $node['port'] ?? null;
-            if (! is_string($address) || trim($address) === '' || trim($address) !== $address
+            if (! self::uuidValid($uuid) || ! is_string($address) || trim($address) === '' || trim($address) !== $address
                 || strlen($address) > 253
                 || (filter_var($address, FILTER_VALIDATE_IP) === false
                     && filter_var($address, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === false)
                 || ! is_int($port) || $port < 1 || $port > 65535) {
                 throw new UnexpectedValueException('Invalid Node management endpoint in replacement inventory.');
             }
-            $addresses[] = ['uuid' => $safe['uuid'], 'address' => $address, 'port' => $port];
+            $addresses[] = ['uuid' => strtolower($uuid), 'address' => $address, 'port' => $port];
         }
 
         return $addresses;

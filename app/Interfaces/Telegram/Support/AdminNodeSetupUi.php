@@ -172,8 +172,12 @@ final readonly class AdminNodeSetupUi
             if ($cloud !== null) {
                 $this->nodes->validateIdentity($id, $target['name'], $cloud['ipv4']);
                 $this->ssh->validateTarget($id, $cloud['ipv4'], 22);
-                $this->replacement->previewTarget($id, $target, $cloud['ipv4']);
+                $this->replacement->preflightInstallation($id, $target, $cloud['ipv4']);
             }
+        } catch (NodeReplacementPreflightFailed $exception) {
+            $this->render($bot, $this->replacementIssue($exception, 'replacement_install', $uuid), $purchaseId === null ? $this->back() : $this->purchaseBack($purchaseId));
+
+            return;
         } catch (Throwable) {
             $this->render($bot, $purchaseId === null
                 ? 'مشخصات نود یا پروفایل‌های فعلی قابل بررسی نیستند. ابتدا وضعیت نود را بررسی کنید.'
@@ -320,13 +324,20 @@ final readonly class AdminNodeSetupUi
             try {
                 $this->nodes->validateIdentity($id, $name, $ip);
                 $this->ssh->validateTarget($id, $ip, 22);
-                foreach ($this->nodes->all($id) as $node) {
-                    if (mb_strtolower($node['name']) === mb_strtolower($name)
-                        && (! is_array($draft['replacement'] ?? null)
-                            || strtolower($node['uuid']) !== strtolower($draft['replacement']['uuid']))) {
-                        throw new \RuntimeException('Duplicate name.');
+                if (! is_array($draft['replacement'] ?? null)) {
+                    foreach ($this->nodes->all($id) as $node) {
+                        if (mb_strtolower($node['name']) === mb_strtolower($name)) {
+                            throw new \RuntimeException('Duplicate name.');
+                        }
                     }
+                } elseif (($draft['preparedNode'] ?? false) !== true) {
+                    $this->replacement->preflightInstallation($id, $draft['replacement'], $ip);
                 }
+            } catch (NodeReplacementPreflightFailed $exception) {
+                $message = $this->replacementIssue($exception, 'replacement_install', $draft['replacement']['uuid']);
+                $this->render($bot, $message."\nپس از رفع مشکل، آی‌پی را دوباره بفرستید.", $this->cancelButton(false));
+
+                return true;
             } catch (Throwable) {
                 $this->render($bot, 'IP عمومی یا نام سرور نامعتبر است، یا نام تکراری است.', $this->cancelButton());
 
@@ -1001,10 +1012,31 @@ final readonly class AdminNodeSetupUi
 
         try {
             $key = 'nw02:ready:'.$root;
-            $state = Cache::lock($key.':lock', 10)->block(2, static function () use ($key, $token): mixed {
-                $ready = Cache::get($key);
-                if (! is_array($ready) || ! is_string($ready['installToken'] ?? null)
-                    || ! hash_equals($ready['installToken'], $token)) {
+            $ready = Cache::get($key);
+            if (! is_array($ready) || ! is_string($ready['installToken'] ?? null)
+                || ! hash_equals($ready['installToken'], $token)) {
+                $this->expired($bot);
+
+                return;
+            }
+
+            $this->acknowledgeCallback($bot);
+
+            // Do not hold a lock across provider reads or consume a failed check.
+            if (is_array($ready['replacement'] ?? null)) {
+                try {
+                    $this->replacement->preflightInstallation($root, $ready['replacement'], $ready['ip']);
+                } catch (NodeReplacementPreflightFailed $exception) {
+                    $message = $this->replacementIssue($exception, 'replacement_install', $ready['replacement']['uuid']);
+                    $this->renderReplacement($bot, $message, InlineKeyboardMarkup::make()
+                        ->addRow(InlineKeyboardButton::make('🔄 بررسی مجدد و شروع نصب', callback_data: 'nw2:start:'.$token))
+                        ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'nw1:cancel')));
+
+                    return;
+                }
+            }
+            $state = Cache::lock($key.':lock', 10)->block(2, static function () use ($key, $ready): mixed {
+                if (Cache::get($key) !== $ready) {
                     return null;
                 }
                 Cache::forget($key);
@@ -1012,15 +1044,15 @@ final readonly class AdminNodeSetupUi
                 return $ready;
             });
             if (! is_array($state)) {
-                $this->expired($bot);
+                $this->renderReplacement($bot, 'این مرحله منقضی شده یا تمام شده است.', $this->back());
 
                 return;
             }
             $identifier = $this->installer->enqueue($root, $state);
-            $this->render($bot, "🕒 درخواست نصب ثبت شد.\n\nنتیجه از بخش وضعیت نصب قابل پیگیری است.",
+            $this->renderReplacement($bot, "🕒 درخواست نصب ثبت شد.\n\nنتیجه از بخش وضعیت نصب قابل پیگیری است.",
                 $this->statusKeyboard($identifier));
         } catch (Throwable) {
-            $this->render($bot, 'شروع نصب ممکن نشد یا برای این سرور درخواست دیگری ثبت شده است.', $this->back());
+            $this->renderReplacement($bot, 'شروع نصب ممکن نشد یا برای این سرور درخواست دیگری ثبت شده است.', $this->back());
         }
     }
 
@@ -1344,8 +1376,13 @@ final readonly class AdminNodeSetupUi
                     ->addRow(InlineKeyboardButton::make('✅ تأیید انتقال سرور و دامنه‌ها', callback_data: 'nw5:apply:'.$token, style: ButtonStyle::SUCCESS))
                     ->addRow(InlineKeyboardButton::make('◀️ بازگشت', callback_data: 'nw5:resume:'.$identifier)));
         } catch (Throwable $exception) {
-            $this->logSafeFailure('NW-05 replacement preview could not be prepared', $exception);
-            $this->renderReplacement($bot, 'اطلاعات Node یا Hostها کامل نیست، دامنه‌ای خارج از Cloudflare وجود دارد یا رکورد DNS با IP فعلی تطبیق ندارد. هیچ تغییری انجام نشد.', $this->back());
+            $message = $this->replacementIssue($exception, 'replacement_preview');
+            $keyboard = InlineKeyboardMarkup::make();
+            if (preg_match('/\A[a-f0-9]{32}\z/D', $identifier) === 1 && $exception->getMessage() !== 'Installation status expired.') {
+                $keyboard->addRow(InlineKeyboardButton::make('🔎 بررسی مجدد', callback_data: 'nw5:resume:'.$identifier, style: ButtonStyle::PRIMARY));
+            }
+            $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت نودها', callback_data: 'node1:list:1'));
+            $this->renderReplacement($bot, $message, $keyboard);
         }
     }
 
@@ -1394,19 +1431,12 @@ final readonly class AdminNodeSetupUi
             $cause = $preflight ? ($exception->getPrevious() ?? $exception) : $exception;
             $this->logSafeFailure('NW-05 replacement application failed', $cause, [
                 'phase' => $preflight ? 'preflight' : 'checkpoint_or_transfer',
-                'reason' => $this->replacementFailureReason($cause),
+                'reason' => CriticalOperationLog::infrastructureFailureDetails($exception)['reason_code'],
             ]);
 
             $keyboard = InlineKeyboardMarkup::make();
             if ($preflight) {
-                $message = 'انتقال شروع نشد. '.match ($this->replacementFailureReason($cause)) {
-                    'write_gates_disabled' => 'مجوز تغییر آدرس‌ها فعال نیست.',
-                    'confirmation_inventory_changed' => 'مقصد یا رکوردهای مرتبط تغییر کرده‌اند؛ پیش‌نمایش را تازه کنید.',
-                    'node_address_conflict', 'host_inventory_or_ownership_changed' => 'آدرس یا دامنه با نود دیگری تداخل دارد.',
-                    'dns_changed_or_unverified' => 'رکورد DNS مرتبط معتبر نیست یا تغییر کرده است.',
-                    'address_operation_conflict' => 'نصب دیگری روی آدرس در حال اجراست.',
-                    default => 'دریافت اطلاعات نود یا رکوردهای مرتبط ممکن نشد؛ بازبینی کنید.',
-                };
+                $message = $this->replacementIssue($exception, 'replacement_confirm', $confirmation['expected']['node']['uuid'] ?? null);
                 $keyboard->addRow(InlineKeyboardButton::make('🔎 بازبینی دوباره', callback_data: 'nw5:resume:'.$confirmation['id'], style: ButtonStyle::PRIMARY));
             } else {
                 $message = 'نتیجه انتقال مشخص نیست. از گزینه بررسی وضعیت استفاده کنید و عملیات را دوباره تأیید نکنید.';
@@ -2228,37 +2258,21 @@ final readonly class AdminNodeSetupUi
             || str_contains($description, 'message identifier is not specified');
     }
 
-    /**
-     * Only fixed, locally authored guard messages may become diagnostic reasons.
-     * Provider/HTTP exceptions can contain credentials or response payloads.
-     */
-    private function replacementFailureReason(Throwable $exception): string
+    private function replacementIssue(Throwable $exception, string $stage, ?string $nodeId = null): string
     {
-        return match ($exception->getMessage()) {
-            'Required provider write gates are disabled.',
-            'Cloudflare DNS writes are disabled.' => 'write_gates_disabled',
-            'Replacement already started; reconcile its status instead of applying again.' => 'already_started',
-            'Replacement inventory changed after confirmation; review it again.' => 'confirmation_inventory_changed',
-            'The existing Node changed during installation; replacement stopped.',
-            'Node identity changed during replacement; stop and review before continuing.',
-            'Node address update could not be verified.' => 'node_identity_or_address_changed',
-            'Enable the existing Node before replacing its server.' => 'node_disabled',
-            'A Node installation is active for this address.',
-            'A Node replacement is active for this address.',
-            'A Cloud server operation is awaiting review.',
-            'A Cloud IPv4 change is awaiting review.' => 'address_operation_conflict',
-            'Host inventory changed during replacement; stop and review before continuing.',
-            'A Host is shared with another Node. Resolve shared Host membership before replacement.',
-            'A Node/Host hostname is also used by another or unassigned Host; manual review required.' => 'host_inventory_or_ownership_changed',
-            'The current Node IP is also assigned to another Node; manual review required.',
-            'The replacement IP is already assigned to another Node; choose an unused public IP.' => 'node_address_conflict',
-            'A Node/Host DNS record does not point to the current server IP.',
-            'DNS record changed since preview.',
-            'Cloudflare DNS replacement could not be verified.',
-            'A transferred DNS record changed before the Node address update.',
-            'The hostname has multiple DNS records; manual review required.' => 'dns_changed_or_unverified',
-            default => 'provider_or_internal_error',
-        };
+        $failure = $exception instanceof NodeReplacementPreflightFailed ? $exception : null;
+        $reference = CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $failure?->targetId ?? $nodeId);
+        $details = CriticalOperationLog::infrastructureFailureDetails($exception);
+        $reason = CriticalOperationLog::REASONS[$details['reason_code']] ?? 'بررسی اطلاعات سرور ممکن نشد';
+        $heading = $stage === 'replacement_install' ? 'نصب شروع نشد.' : 'انتقال شروع نشد.';
+        $hostname = $failure?->hostname;
+        if (is_string($hostname) && str_contains($hostname, '.')
+            && filter_var($hostname, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false
+            && filter_var($hostname, FILTER_VALIDATE_IP) === false) {
+            $heading .= ' دامنهٔ '.$hostname;
+        }
+
+        return $heading."\n".$reason.'.'.($reference === null ? '' : "\nشناسه پیگیری: ".$reference);
     }
 
     /** @param array<string,string> $context */
