@@ -54,6 +54,9 @@ final class CriticalOperationLog
         'credit' => 'افزایش اعتبار',
         'reversal' => 'اصلاح تراکنش',
         'preflight' => 'آماده‌سازی',
+        'replacement_install' => 'بررسی پیش از نصب',
+        'replacement_preview' => 'بازبینی انتقال',
+        'replacement_confirm' => 'بررسی نهایی انتقال',
         'provider_create' => 'ساخت اشتراک',
         'provider_update' => 'به‌روزرسانی اشتراک',
         'local_completion' => 'ثبت نتیجه',
@@ -101,6 +104,28 @@ final class CriticalOperationLog
         'coordination_checkpoint_unavailable' => 'وضعیت هماهنگی در دسترس نیست',
         'cloud_ipv4_or_status_changed' => 'آدرس یا وضعیت سرور تغییر کرده است',
         'node_endpoint_changed' => 'آدرس مدیریتی نود تغییر کرده است',
+        'node_disabled' => 'نود انتخاب‌شده غیرفعال است',
+        'node_incomplete' => 'آدرس یا اطلاعات اتصال نود کامل نیست',
+        'dns_invalid_name' => 'نام دامنهٔ ثبت‌شده معتبر نیست',
+        'node_port' => 'برای جایگزینی، پورت مدیریت نود باید ۲۲۲۲ باشد',
+        'node_proxy' => 'پروکسی دامنه مدیریت نود باید خاموش باشد',
+        'node_same_ip' => 'آی‌پی جدید با آی‌پی فعلی یکسان است',
+        'node_old_ip_shared' => 'آی‌پی فعلی بین چند نود مشترک است',
+        'node_new_ip_used' => 'آی‌پی جدید در اختیار نود دیگری است',
+        'node_peer_unverified' => 'آدرس مدیریتی نود دیگر قابل تأیید نیست',
+        'node_write_disabled' => 'مجوز تغییر آدرس نود غیرفعال است',
+        'host_shared' => 'هاست یا دامنه با نود دیگری مشترک است',
+        'host_incomplete' => 'اطلاعات اتصال هاست به نود کامل نیست',
+        'host_ip_mismatch' => 'آی‌پی هاست با آی‌پی فعلی نود یکسان نیست',
+        'host_limit' => 'تعداد دامنه‌ها یا هاست‌های مستقیم بیشتر از ۱۰ است',
+        'dns_ip_mismatch' => 'رکورد دامنه به آی‌پی فعلی نود اشاره نمی‌کند',
+        'dns_not_allowed' => 'دامنه در فهرست مجاز کلادفلر نیست',
+        'dns_zone_unverified' => 'مالکیت دامنه در کلادفلر قابل تأیید نیست',
+        'dns_not_unique' => 'برای این دامنه باید دقیقاً یک رکورد A و هیچ رکورد دیگری وجود داشته باشد',
+        'dns_not_editable' => 'رکورد دامنه برای انتقال قابل ویرایش نیست',
+        'dns_write_disabled' => 'مجوز تغییر رکوردهای کلادفلر غیرفعال است',
+        'dns_not_configured' => 'اتصال به کلادفلر تنظیم نشده است',
+        'replacement_expired' => 'زمان پیگیری نصب تمام شده است',
         'node_address_unverified' => 'آدرس جدید نود تأیید نشد',
         'dns_record_unverified' => 'تغییر رکورد DNS تأیید نشد',
         'install_failed' => 'نصب روی سرور ناموفق اعلام شد',
@@ -270,6 +295,18 @@ final class CriticalOperationLog
         'Shared Node endpoint is not verified.',
         'Replacement inventory changed after confirmation; review it again.',
         'Required provider write gates are disabled.',
+        'Enable the existing Node before replacing its server.',
+        'The new server IP is the same as the current server IP.',
+        'Cloudflare is not configured.',
+        'Cloudflare zone identity is ambiguous.',
+        'Invalid Node or Host hostname.',
+        'Installation status expired.',
+        'Host Node membership is unavailable; replacement stopped.',
+        'Incomplete Host inbound identity.',
+        'Malformed Host identity.',
+        'Invalid peer Host address.',
+        'Invalid Node management endpoint in replacement inventory.',
+        'Node replacement snapshot is incomplete.',
         'Managed DNS scope or IPv4 is unverified.',
         'Managed DNS zone cannot be verified.',
         'An unrelated managed DNS record references this IPv4.',
@@ -383,10 +420,10 @@ final class CriticalOperationLog
     }
 
     /** @param array<string,int> $ids */
-    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null): void
+    public static function failure(string $event, string $stage, array $ids, Throwable $exception, ?string $targetId = null): ?string
     {
         if (! isset(self::EVENTS[$event], self::STAGES[$stage]) || self::reported($exception)) {
-            return;
+            return null;
         }
 
         $context = ['stage' => $stage, 'reason_code' => self::reason($exception)];
@@ -426,7 +463,8 @@ final class CriticalOperationLog
         }
 
         try {
-            if (config('telegram_notifications.operational_alerts_enabled', false) === true) {
+            $alerts = config('telegram_notifications.operational_alerts_enabled', false) === true;
+            if ($alerts || $event === 'node_replacement') {
                 $context['error_id'] = 'ERR-'.strtoupper(bin2hex(random_bytes(8)));
             }
             Log::error('denagate.operation.'.$event, $context);
@@ -434,12 +472,14 @@ final class CriticalOperationLog
             self::$reported[$exception] = true;
         } catch (Throwable) {
             // Diagnostics must never alter a financial result or provider checkpoint.
-            return;
+            return null;
         }
 
-        if (isset($context['error_id'])) {
+        if ($alerts) {
             DispatchOperationalAlert::enqueue($event, $context);
         }
+
+        return $context['error_id'] ?? null;
     }
 
     /** Safe diagnostic evidence for an existing private operation receipt.
@@ -600,6 +640,37 @@ final class CriticalOperationLog
                 };
             }
             $infrastructureReason = match ($cause->getMessage()) {
+                'Enable the existing Node before replacing its server.', 'Disabled Node cannot be replaced.' => 'node_disabled',
+                'Invalid Node or Host hostname.' => 'dns_invalid_name',
+                'Invalid Node management endpoint in replacement inventory.', 'Node replacement snapshot is incomplete.' => 'node_incomplete',
+                'Invalid peer Host address.' => 'host_incomplete',
+                'This replacement flow supports Nodes using the current fixed management port 2222 only.' => 'node_port',
+                'The Node management hostname must remain DNS Only on port 2222.' => 'node_proxy',
+                'The new server IP is the same as the current server IP.' => 'node_same_ip',
+                'The current Node IP is also assigned to another Node; manual review required.' => 'node_old_ip_shared',
+                'The replacement IP is already assigned to another Node; choose an unused public IP.' => 'node_new_ip_used',
+                'A peer Node management hostname cannot be verified; manual review required.' => 'node_peer_unverified',
+                'Required provider write gates are disabled.' => 'node_write_disabled',
+                'Cloudflare DNS writes are disabled.' => 'dns_write_disabled',
+                'Cloudflare is not configured.' => 'dns_not_configured',
+                'A Node or Host hostname is outside the Cloudflare allowlist.' => 'dns_not_allowed',
+                'Cloudflare zone identity is ambiguous.' => 'dns_zone_unverified',
+                'Hostname must have exactly one A record and no competing DNS records.' => 'dns_not_unique',
+                'Node/Host A record is not eligible for managed replacement.' => 'dns_not_editable',
+                'A Node/Host DNS record does not point to the current server IP.',
+                'A Host with empty Node membership does not resolve to the current server IP; manual review required.' => 'dns_ip_mismatch',
+                'A Host with empty Node membership does not match the current server IP; manual review required.',
+                'A direct-IP Host does not match the current Node IP; manual review required.' => 'host_ip_mismatch',
+                'A Host with empty Node membership has incomplete association evidence; manual review required.',
+                'Host Node membership is unavailable; replacement stopped.', 'Incomplete Host inbound identity.', 'Malformed Host identity.' => 'host_incomplete',
+                'A Host is shared with another Node. Resolve shared Host membership before replacement.',
+                'Another Host uses the current server IP outside this Node; manual review required.',
+                'A hostname being transferred is also used as another Node management address; manual review required.',
+                'A Node/Host hostname is also used by another or unassigned Host; manual review required.' => 'host_shared',
+                'The Node has too many Host addresses for a bounded replacement.' => 'host_limit',
+                'Replacement inventory changed after confirmation; review it again.' => 'coordination_targets_changed',
+                'Installation status expired.' => 'replacement_expired',
+                'A Node installation is active for this address.', 'A Cloud server operation is awaiting review.' => 'resource_busy',
                 'Trial owner verification failed.' => 'trial_owner_unverified',
                 'Trial binding verification failed.' => 'trial_binding_unverified',
                 'Trial provider verification failed.' => 'trial_provider_unverified',

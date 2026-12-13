@@ -564,7 +564,9 @@ it('shows per-target partial results without another confirmation or a lasting I
     $bot->shouldReceive('sendRichMessage')->once()->andReturnUsing(function (...$arguments) use ($ready): null {
         $rich = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InputRichMessage);
         $keyboard = collect($arguments)->first(static fn (mixed $argument): bool => $argument instanceof InlineKeyboardMarkup);
-        expect($rich->html)->toContain('انتقال کامل تأیید نشد', 'fr.coreflare.ir', 'تأیید نشد', 'اجرا نشد');
+        expect($rich->html)->toContain('انتقال کامل تأیید نشد', 'fr.coreflare.ir', 'تأیید نشد', 'اجرا نشد')
+            ->toContain('تغییر رکورد DNS', 'ارائه‌دهنده در دسترس نیست', 'ERR-')
+            ->not->toContain('nw05-cloudflare-token', 'RuntimeException');
         expect(json_encode($keyboard, JSON_THROW_ON_ERROR))->toContain('nw5:reconcile:'.$ready['id'])
             ->not->toContain('nw5:accept:');
 
@@ -1955,5 +1957,152 @@ it('rejects shared management peers in the ordinary single Node replacement path
     $ready = nw05ReplacementReady();
     $remote = nw05ReplacementApi(sharedNodeManagementHostname: true);
     expect(fn () => app(ReplaceAdminNode::class)->preview($ready['actor']->id, $ready['id']))->toThrow(RuntimeException::class)
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('checks replacement DNS at IP entry without credentials or a reservation and lets the operator correct it', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi(mismatchedDns: true);
+    Queue::fake();
+    Log::spy();
+    config()->set('telegram_notifications.operational_alerts_enabled', false);
+    $bot = Mockery::mock(Nutgram::class);
+    $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
+    $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
+    $bot->shouldReceive('isCallbackQuery')->andReturn(false);
+    $messages = [];
+    $bot->shouldReceive('sendMessage')->andReturnUsing(function (...$args) use (&$messages): null {
+        $messages[] = $args[0];
+
+        return null;
+    });
+    $ui = app(AdminNodeSetupUi::class);
+    $ui->beginInstallReplacement($bot, NW05_NODE);
+    $key = TelegramBotContext::current()->cacheKey('nw01:draft:'.$ready['actor']->id);
+    expect($ui->text($bot, NW05_NEW_IP))->toBeTrue()
+        ->and(Cache::get($key)['stage'])->toBe('ip')
+        ->and(Cache::get($key))->not->toHaveKey('secret')
+        ->and(Cache::has('nw02:host:'.NW05_NEW_IP))->toBeFalse()
+        ->and(Cache::has('nw05:confirm:'.$ready['actor']->id))->toBeFalse();
+    $notice = end($messages);
+    expect($notice)->toContain('نصب شروع نشد', 'xhttp.coreflare.ir', 'آی‌پی فعلی نود')
+        ->not->toContain('nw05-cloudflare-token', 'RuntimeException', 'NW-05');
+    Log::shouldHaveReceived('error')->once()->withArgs(static function (string $event, array $context) use ($notice): bool {
+        expect($event)->toBe('denagate.operation.node_replacement')
+            ->and($context['stage'])->toBe('replacement_install')
+            ->and($context['target_id'])->toBe(NW05_RECORD_XHTTP)
+            ->and($context['reason_code'])->toBe('dns_ip_mismatch')
+            ->and($context['error_id'])->toMatch('/^ERR-[0-9A-F]{16}$/')
+            ->and($notice)->toContain($context['error_id'])
+            ->and(json_encode($context))->not->toContain('nw05-cloudflare-token', 'xhttp.coreflare.ir');
+
+        return true;
+    });
+
+    $api->records[NW05_RECORD_XHTTP]['content'] = NW05_OLD_IP;
+    expect($ui->text($bot, NW05_NEW_IP))->toBeTrue()
+        ->and(Cache::get($key)['stage'])->toBe('port')
+        ->and(nw05MutationCount())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('rechecks DNS before consuming installation consent and queues exactly once after correction', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi();
+    Queue::fake();
+    config()->set('queue.default', 'database');
+    config()->set('telegram_notifications.operational_alerts_enabled', false);
+    $state = Cache::get('nw02:status:'.$ready['id']);
+    $key = 'nw02:ready:'.$ready['actor']->id;
+    $token = str_repeat('c', 32);
+    Cache::put($key, [
+        'name' => $state['name'], 'replacement' => $state['replacement'], 'installToken' => $token,
+        'ip' => NW05_NEW_IP, 'port' => 22, 'username' => 'root', 'authMode' => 'key',
+        'host' => ['knownHost' => NW05_NEW_IP.' ssh-ed25519 fixture'],
+    ], now()->addMinutes(10));
+    $bot = Mockery::mock(Nutgram::class);
+    $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
+    $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
+    $bot->shouldReceive('isCallbackQuery')->andReturn(false);
+    $bot->shouldReceive('sendMessage')->andReturnNull();
+    $ui = app(AdminNodeSetupUi::class);
+    $ui->install($bot, str_repeat('e', 32));
+    Http::assertNothingSent();
+
+    $api->records[NW05_RECORD_XHTTP]['content'] = '9.9.9.9';
+    $ui->install($bot, $token);
+    Queue::assertNothingPushed();
+    expect(Cache::get($key)['installToken'])->toBe($token)
+        ->and(Cache::has('nw02:host:'.NW05_NEW_IP))->toBeFalse();
+    $api->records[NW05_RECORD_XHTTP]['content'] = NW05_OLD_IP;
+    $ui->install($bot, $token);
+    $ui->install($bot, $token);
+    Queue::assertPushed(InstallRemnawaveNode::class, 1);
+    expect(Cache::has($key))->toBeFalse()
+        ->and(Cache::has('nw05:confirm:'.$ready['actor']->id))->toBeFalse()
+        ->and(nw05MutationCount())->toBe(0);
+});
+
+it('checks each required write gate without sending any provider mutation', function (string $gate, string $reason): void {
+    $ready = nw05ReplacementReady();
+    nw05ReplacementApi();
+    $state = Cache::get('nw02:status:'.$ready['id']);
+    config()->set($gate, false);
+    $action = app(ReplaceAdminNode::class);
+    expect(fn () => $action->preflightInstallation($ready['actor']->id, $state['replacement'], NW05_NEW_IP))
+        ->toThrow(NodeReplacementPreflightFailed::class, $reason);
+    expect(nw05MutationCount())->toBe(0);
+})->with([
+    ['services.remnawave.writes_enabled', 'Required provider write gates are disabled.'],
+    ['services.cloudflare.dns_writes_enabled', 'Cloudflare DNS writes are disabled.'],
+]);
+
+it('does not require DNS writes for a direct-only Node and rejects a stale target before installation', function (): void {
+    $ready = nw05ReplacementReady(true);
+    $api = nw05ReplacementApi(directIpNode: true);
+    $api->hosts = [$api->hosts[0]];
+    config()->set('services.cloudflare.dns_writes_enabled', false);
+    $state = Cache::get('nw02:status:'.$ready['id']);
+    $action = app(ReplaceAdminNode::class);
+    $action->preflightInstallation($ready['actor']->id, $state['replacement'], NW05_NEW_IP);
+    $state['replacement']['address'] = '9.9.9.9';
+    expect(fn () => $action->preflightInstallation($ready['actor']->id, $state['replacement'], NW05_NEW_IP))
+        ->toThrow(NodeReplacementPreflightFailed::class, 'inventory changed');
+    expect(nw05MutationCount())->toBe(0);
+});
+
+it('ignores peer display metadata but still blocks a conflicting peer Host endpoint', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi(sharedHostname: true);
+    $api->nodes[] = ['uuid' => NW05_OTHER_NODE, 'address' => '9.9.9.9', 'port' => 2222];
+    $api->hosts[2] = ['uuid' => NW05_HOST_OTHER, 'address' => 'other.example.org', 'nodes' => [NW05_OTHER_NODE]];
+    $action = app(ReplaceAdminNode::class);
+    $review = $action->preview($ready['actor']->id, $ready['id']);
+    expect($review['hosts'])->toHaveCount(2);
+    $api->hosts[2]['address'] = 'xhttp.coreflare.ir';
+    expect(fn () => $action->apply($ready['actor']->id, $ready['id'], $review))
+        ->toThrow(NodeReplacementPreflightFailed::class, 'another or unassigned Host');
+    expect(nw05MutationCount())->toBe(0);
+});
+
+it('offers a read-only retry for a failed post-install preview without exposing provider data', function (): void {
+    $ready = nw05ReplacementReady();
+    $api = nw05ReplacementApi();
+    $api->hosts[1]['address'] = 'cdn.outside.example';
+    $bot = Mockery::mock(Nutgram::class);
+    $bot->shouldReceive('chat')->andReturn(Chat::make(985501, ChatType::PRIVATE));
+    $bot->shouldReceive('user')->andReturn(TelegramUser::make(985501, false, 'Operator'));
+    $bot->shouldReceive('isCallbackQuery')->andReturn(false);
+    $bot->shouldReceive('sendMessage')->once()->andReturnUsing(function (...$args) use ($ready): null {
+        expect($args[0])->toContain('انتقال شروع نشد', 'cdn.outside.example', 'فهرست مجاز', 'ERR-')
+            ->not->toContain('nw05-test-token', 'RuntimeException');
+        $keyboard = collect($args)->first(static fn (mixed $arg): bool => $arg instanceof InlineKeyboardMarkup);
+        expect(json_encode($keyboard, JSON_THROW_ON_ERROR))->toContain('nw5:resume:'.$ready['id'])
+            ->not->toContain('nw5:apply:', 'nw2:start:');
+
+        return null;
+    });
+    app(AdminNodeSetupUi::class)->replacementOverview($bot, $ready['id']);
+    expect(Cache::has('nw05:confirm:'.$ready['actor']->id))->toBeFalse()
         ->and(nw05MutationCount())->toBe(0);
 });

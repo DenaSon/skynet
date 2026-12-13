@@ -46,7 +46,62 @@ final readonly class ReplaceAdminNode
             $this->purchases->assertReadyTarget($actorId, $setup['cloudPurchaseId'], $newIp);
         }
 
-        return $this->previewTarget($actorId, $target, $newIp);
+        $preview = $this->previewTarget($actorId, $target, $newIp);
+        $this->assertWritable($preview);
+
+        return $preview;
+    }
+
+    /**
+     * Read-only, before SSH credentials and again before installation admission.
+     *
+     * @param  array<string,mixed>  $target
+     */
+    public function preflightInstallation(int $actorId, array $target, string $newIp): void
+    {
+        try {
+            $preview = $this->previewTarget($actorId, $target, $newIp);
+            $this->assertWritable($preview);
+            $current = $preview['node'];
+            // Inbound order is not part of the selected Node's identity.
+            sort($current['inboundUuids'], SORT_STRING);
+            if (is_array($target['inboundUuids'] ?? null)) {
+                sort($target['inboundUuids'], SORT_STRING);
+            }
+            foreach (['address', 'port', 'profileUuid', 'inboundUuids'] as $field) {
+                if ($current[$field] !== ($target[$field] ?? null)) {
+                    throw new NodeReplacementPreflightFailed('Replacement inventory changed after confirmation; review it again.');
+                }
+            }
+        } catch (NodeReplacementPreflightFailed $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            throw new NodeReplacementPreflightFailed('Node replacement preflight failed.', $exception);
+        }
+    }
+
+    /** @param array<string,mixed> $preview */
+    private function assertWritable(array $preview, bool $requireEnabledNode = true): void
+    {
+        if ($requireEnabledNode && $preview['node']['disabled']) {
+            throw new NodeReplacementPreflightFailed('Enable the existing Node before replacing its server.');
+        }
+        if (config('services.remnawave.writes_enabled') !== true) {
+            throw new NodeReplacementPreflightFailed('Required provider write gates are disabled.');
+        }
+        if ($preview['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true) {
+            throw new NodeReplacementPreflightFailed('Cloudflare DNS writes are disabled.');
+        }
+    }
+
+    /** @return array{zoneId:string,zone:string,record:array<string,mixed>} */
+    private function resolveRecord(int $actorId, string $hostname): array
+    {
+        try {
+            return $this->dns->replacementRecord($actorId, $hostname);
+        } catch (Throwable $exception) {
+            throw new NodeReplacementPreflightFailed('Replacement DNS lookup failed.', $exception, $hostname);
+        }
     }
 
     /** @return array{uuid:string,address:string,ip:string} */
@@ -93,10 +148,10 @@ final readonly class ReplaceAdminNode
         if ($nodeAddressIsIp) {
             $oldIp = $current['address'];
         } else {
-            $nodeDns = $this->dns->replacementRecord($actorId, $current['address']);
+            $nodeDns = $this->resolveRecord($actorId, $current['address']);
             $oldIp = $nodeDns['record']['content'];
             if ($nodeDns['record']['proxied'] !== false) {
-                throw new RuntimeException('The Node management hostname must remain DNS Only on port 2222.');
+                throw new NodeReplacementPreflightFailed('The Node management hostname must remain DNS Only on port 2222.', hostname: $current['address'], targetId: $nodeDns['record']['id']);
             }
         }
         if ($newIp === $oldIp) {
@@ -129,10 +184,10 @@ final readonly class ReplaceAdminNode
             try {
                 $peerDns = $this->dns->replacementRecord($actorId, $peerAddress);
             } catch (Throwable $exception) {
-                throw new RuntimeException(
+                throw new NodeReplacementPreflightFailed(
                     'A peer Node management hostname cannot be verified; manual review required.',
-                    0,
                     $exception,
+                    $peerAddress,
                 );
             }
 
@@ -147,7 +202,7 @@ final readonly class ReplaceAdminNode
         }
 
         $groupIds = [$current['uuid']];
-        $hostInventory = $this->hosts->replacementInventory($actorId);
+        $hostInventory = $this->hosts->replacementInventory($actorId, $current['uuid']);
         /** @var list<array<string,mixed>> $assignedHosts */
         $assignedHosts = [];
         /** @var array<string,array{zoneId:string,zone:string,record:array<string,mixed>}> $inferredDns */
@@ -189,7 +244,7 @@ final readonly class ReplaceAdminNode
                     continue;
                 }
                 if ($host['address'] !== $oldIp) {
-                    throw new RuntimeException('A Host with empty Node membership does not match the current server IP; manual review required.');
+                    throw new NodeReplacementPreflightFailed('A Host with empty Node membership does not match the current server IP; manual review required.', targetId: $host['uuid']);
                 }
 
                 $assignedHosts[] = [...$host, 'association' => 'inbound_address'];
@@ -197,24 +252,16 @@ final readonly class ReplaceAdminNode
                 continue;
             }
 
-            try {
-                $resolved = strtolower($host['address']) === strtolower($current['address']) && $nodeDns !== null
-                    ? $nodeDns
-                    : $this->dns->replacementRecord($actorId, $host['address']);
-            } catch (Throwable $exception) {
-                throw new RuntimeException(
-                    'A Host with empty Node membership has an ambiguous address; manual review required.',
-                    0,
-                    $exception,
-                );
-            }
+            $resolved = strtolower($host['address']) === strtolower($current['address']) && $nodeDns !== null
+                ? $nodeDns
+                : $this->resolveRecord($actorId, $host['address']);
 
             if (isset($peerManagementIps[$resolved['record']['content']])) {
                 continue;
             }
 
             if ($resolved['record']['content'] !== $oldIp) {
-                throw new RuntimeException('A Host with empty Node membership does not resolve to the current server IP; manual review required.');
+                throw new NodeReplacementPreflightFailed('A Host with empty Node membership does not resolve to the current server IP; manual review required.', hostname: $host['address'], targetId: $resolved['record']['id']);
             }
 
             $inferredDns[strtolower($host['address'])] = $resolved;
@@ -227,11 +274,11 @@ final readonly class ReplaceAdminNode
         $directHosts = [];
         foreach ($assignedHosts as $host) {
             if (array_diff($host['nodes'], $groupIds) !== []) {
-                throw new RuntimeException('A Host is shared with another Node. Resolve shared Host membership before replacement.');
+                throw new NodeReplacementPreflightFailed('A Host is shared with another Node. Resolve shared Host membership before replacement.', hostname: $host['address'], targetId: $host['uuid']);
             }
             if (filter_var($host['address'], FILTER_VALIDATE_IP) !== false) {
                 if ($host['address'] !== $oldIp) {
-                    throw new RuntimeException('A direct-IP Host does not match the current Node IP; manual review required.');
+                    throw new NodeReplacementPreflightFailed('A direct-IP Host does not match the current Node IP; manual review required.', targetId: $host['uuid']);
                 }
                 $directHosts[] = $host;
 
@@ -263,7 +310,7 @@ final readonly class ReplaceAdminNode
         }
         foreach ($hostInventory as $host) {
             if (isset($targetHostnames[strtolower($host['address'])]) && ! isset($targetHostIds[$host['uuid']])) {
-                throw new RuntimeException('A Node/Host hostname is also used by another or unassigned Host; manual review required.');
+                throw new NodeReplacementPreflightFailed('A Node/Host hostname is also used by another or unassigned Host; manual review required.', hostname: $host['address'], targetId: $host['uuid']);
             }
             if ($host['address'] === $oldIp && ! isset($targetHostIds[$host['uuid']])) {
                 throw new RuntimeException('Another Host uses the current server IP outside this Node; manual review required.');
@@ -274,10 +321,10 @@ final readonly class ReplaceAdminNode
         $names = array_keys($hostnames);
         sort($names, SORT_STRING);
         foreach ($names as $hostname) {
-            $resolved = $groupDns[$hostname] ?? $inferredDns[$hostname] ?? $this->dns->replacementRecord($actorId, $hostname);
+            $resolved = $groupDns[$hostname] ?? $inferredDns[$hostname] ?? $this->resolveRecord($actorId, $hostname);
             $record = $resolved['record'];
             if ($record['content'] !== $oldIp) {
-                throw new RuntimeException('A Node/Host DNS record does not point to the current server IP.');
+                throw new NodeReplacementPreflightFailed('A Node/Host DNS record does not point to the current server IP.', hostname: $hostname, targetId: $record['id']);
             }
             $dnsRecords[] = [
                 'hostname' => $hostname,
@@ -389,17 +436,18 @@ final readonly class ReplaceAdminNode
     {
         try {
             $current = $readyPreview === null ? $this->preview($actorId, $identifier) : $readyPreview();
-            if (config('services.remnawave.writes_enabled') !== true
-                || ($current['dnsRecords'] !== [] && config('services.cloudflare.dns_writes_enabled') !== true)) {
-                throw new RuntimeException('Required provider write gates are disabled.');
+            if ($readyPreview !== null) {
+                $this->assertWritable($current, requireEnabledNode: false);
             }
             // Only the approved targets are compared. Fresh preview already
             // checks existence, association and conflicts with other endpoints.
             if ($this->transferTargets($current) !== $this->transferTargets($expected)) {
                 throw new RuntimeException('Replacement inventory changed after confirmation; review it again.');
             }
+        } catch (NodeReplacementPreflightFailed $exception) {
+            throw $exception;
         } catch (Throwable $exception) {
-            throw new NodeReplacementPreflightFailed($exception->getMessage(), 0, $exception);
+            throw new NodeReplacementPreflightFailed($exception->getMessage(), $exception);
         }
 
         $state = $this->transferState($actorId, $current);
@@ -465,8 +513,10 @@ final readonly class ReplaceAdminNode
                     }
                 } catch (Throwable $exception) {
                     $state['stage'] = 'partial';
+                    $state['failureStage'] = $stage;
+                    $state['failureReason'] = CriticalOperationLog::infrastructureFailureDetails($exception)['reason_code'];
+                    $state['errorId'] = CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
                     $persist($state);
-                    CriticalOperationLog::failure('node_replacement', $stage, [], $exception, $target);
 
                     return $state;
                 }
@@ -622,6 +672,9 @@ final readonly class ReplaceAdminNode
     private function progressResult(array $state, array $node): array
     {
         return [
+            'failureStage' => $state['failureStage'] ?? null,
+            'failureReason' => $state['failureReason'] ?? null,
+            'errorId' => LogSanitizer::errorId($state['errorId'] ?? null),
             'simple' => ($state['simple'] ?? false) === true,
             'stage' => $state['stage'],
             'connected' => $node['connected'],

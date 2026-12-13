@@ -83,9 +83,11 @@ final readonly class ManageAdminHosts
      * Empty membership is preserved so replacement can use inbound/address evidence
      * or fail closed; it must never silently omit a potentially affected Host.
      *
-     * @return list<array{uuid:string,remark:string,address:string,port:int,disabled:bool|null,profileUuid:string|null,inboundUuid:string|null,nodes:list<string>}>
+     * For a specific replacement, peers only contribute collision evidence.
+     *
+     * @return list<array{uuid:string,address:string,nodes:list<string>,remark?:string,port?:int,disabled?:bool|null,profileUuid?:string|null,inboundUuid?:string|null}>
      */
-    public function replacementInventory(int $actorId): array
+    public function replacementInventory(int $actorId, ?string $targetNode = null): array
     {
         $this->access->handle($actorId);
         $result = $this->factory->make()->call('HostsController_getHosts');
@@ -117,7 +119,15 @@ final readonly class ManageAdminHosts
             }
             sort($normalized, SORT_STRING);
 
-            $host = self::safeHost($remote);
+            if ($targetNode !== null && $normalized !== [] && ! in_array($targetNode, $normalized, true)) {
+                $address = $remote['address'] ?? null;
+                if (! is_string($address) || ! self::label($address, 253) || trim($address) !== $address) {
+                    throw new UnexpectedValueException('Invalid peer Host address.');
+                }
+                $host = ['uuid' => self::uuid($remote['uuid'] ?? ''), 'address' => $address];
+            } else {
+                $host = self::safeHost($remote);
+            }
             if (isset($seen[$host['uuid']])) {
                 throw new UnexpectedValueException('Duplicate Host in Node replacement inventory.');
             }
