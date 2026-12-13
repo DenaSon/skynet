@@ -1368,6 +1368,7 @@ final readonly class AdminNodeSetupUi
 
             foreach ($review['dnsRecords'] as $record) {
                 $proxy = $record['record']['proxied'] ? 'Proxied' : 'DNS Only';
+                $proxy = $record['record']['content'].' → '.$review['newIp'].' · '.$proxy;
                 $message .= "\n• ".TelegramUi::code($record['hostname']).' — '.$proxy;
                 $rows .= $this->replacementRichRow($record['hostname'], $proxy);
             }

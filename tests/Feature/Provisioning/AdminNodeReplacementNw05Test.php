@@ -2106,3 +2106,60 @@ it('offers a read-only retry for a failed post-install preview without exposing 
     expect(Cache::has('nw05:confirm:'.$ready['actor']->id))->toBeFalse()
         ->and(nw05MutationCount())->toBe(0);
 });
+
+it('moves two independently assigned source addresses after fresh ownership checks without changing proxy flags', function (): void {
+    $ready = nw05ReplacementReady(true);
+    config()->set('services.arianet_cloud.read_token', 'fixture');
+    $api = nw05ReplacementApi(directIpNode: true, cloud: fip04aCloud(...));
+    $api->hosts[0]['address'] = 'fr.coreflare.ir';
+    $api->records[NW05_RECORD_NODE]['content'] = '208.67.222.222';
+    $api->records[NW05_RECORD_XHTTP]['content'] = '9.9.9.9';
+    $action = app(ReplaceAdminNode::class);
+    $actor = $ready['actor']->id;
+    $review = $action->preview($actor, $ready['id']);
+    expect($review['source']['serverId'])->toBe(90)
+        ->and($review['source']['allocations'])->toHaveCount(3)
+        ->and(nw05MutationCount())->toBe(0);
+    $action->preflightInstallation($actor, $review['node'], NW05_NEW_IP);
+    expect(fn () => $action->previewTarget($actor, $review['node'], NW05_NEW_IP))->toThrow(NodeReplacementPreflightFailed::class);
+    $action->apply($actor, $ready['id'], $review);
+    expect($api->node['address'])->toBe(NW05_NEW_IP)
+        ->and($api->records[NW05_RECORD_NODE])->toMatchArray(['content' => NW05_NEW_IP, 'proxied' => false])
+        ->and($api->records[NW05_RECORD_XHTTP])->toMatchArray(['content' => NW05_NEW_IP, 'proxied' => true])
+        ->and(nw05MutationCount())->toBe(3);
+});
+
+it('stops before any mutation if a source allocation moves to another server after preview', function (): void {
+    $ready = nw05ReplacementReady(true);
+    config()->set('services.arianet_cloud.read_token', 'fixture');
+    $api = nw05ReplacementApi(directIpNode: true, cloud: fip04aCloud(...));
+    $api->hosts[0]['address'] = NW05_NEW_IP;
+    $status = Cache::get('nw02:status:'.$ready['id']);
+    $status['ip'] = '1.0.0.1';
+    Cache::put('nw02:status:'.$ready['id'], $status);
+    $action = app(ReplaceAdminNode::class);
+    $actor = $ready['actor']->id;
+    $review = $action->preview($actor, $ready['id']);
+    config()->set('fip04a.fixture.target_server', 91);
+    expect(fn () => $action->apply($actor, $ready['id'], $review))->toThrow(NodeReplacementPreflightFailed::class)
+        ->and(nw05MutationCount())->toBe(0)
+        ->and(Cache::has('nw05:state:'.$ready['id']))->toBeFalse();
+});
+
+it('rejects foreign, ambiguous and busy sources without extending legacy ownership rules', function (string $mode): void {
+    $ready = nw05ReplacementReady(true);
+    config()->set('services.arianet_cloud.read_token', 'fixture');
+    $api = nw05ReplacementApi(directIpNode: true, emptyMembership: $mode === 'legacy', cloud: static function (Request $request) use ($mode) {
+        if ($mode === 'busy' && str_ends_with($request->url(), '/floating-ips/82/actions')) {
+            return Http::response(['data' => [['status' => 'running']]]);
+        }
+
+        return fip04aCloud($request);
+    });
+    $api->records[NW05_RECORD_XHTTP]['content'] = $mode === 'foreign' ? '8.8.8.8' : '9.9.9.9';
+    if ($mode === 'peer') {
+        $api->nodes[] = ['uuid' => NW05_OTHER_NODE, 'port' => 2222, 'address' => '9.9.9.9'];
+    }
+    expect(fn () => app(ReplaceAdminNode::class)->preview($ready['actor']->id, $ready['id']))->toThrow(RuntimeException::class);
+    expect(nw05MutationCount())->toBe(0);
+})->with(['foreign', 'legacy', 'busy', 'peer']);

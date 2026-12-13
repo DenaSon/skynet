@@ -1,3 +1,7 @@
+## NW-05 — verified mixed source addresses (2026-12-13)
+
+For a VPS replacement, exclusively assigned Hosts may use different active Arianet IPv4 addresses on the same live server. Confirm exact primary, allocation IDs and endpoint identities again under the existing server mutex. Never infer ownership from historical receipts or change allocations. Single-IP and FIP activation paths need no new cloud calls.
+
 ## NW-05 — replacement checks before installation (2026-12-13)
 
 For automatic replacement, run the existing read-only target review on IP entry and again on Start before consuming consent or reserving the VPS. Purchased handoff also checks local write gates. Require the DNS gate only for DNS targets. A failed check creates no installation or transfer receipt. Preflight authorizes no writes and cannot prove provider-side write permissions. A fresh post-install preview and one-use transfer confirmation remain mandatory. Keep peer endpoint, ambiguous legacy membership and collision checks, even for disabled peers. Ignore peer presentation data. No change to active execution locks, installer admission leases, floating address policy or partial transfer recovery.

@@ -118,6 +118,7 @@ final class CriticalOperationLog
         'host_incomplete' => 'اطلاعات اتصال هاست به نود کامل نیست',
         'host_ip_mismatch' => 'آی‌پی هاست با آی‌پی فعلی نود یکسان نیست',
         'host_limit' => 'تعداد دامنه‌ها یا هاست‌های مستقیم بیشتر از ۱۰ است',
+        'source_unverified' => 'تعلق همهٔ آی‌پی‌های مبدأ به یک سرور تأیید نشد',
         'dns_ip_mismatch' => 'رکورد دامنه به آی‌پی فعلی نود اشاره نمی‌کند',
         'dns_not_allowed' => 'دامنه در فهرست مجاز کلادفلر نیست',
         'dns_zone_unverified' => 'مالکیت دامنه در کلادفلر قابل تأیید نیست',
@@ -641,6 +642,8 @@ final class CriticalOperationLog
             }
             $infrastructureReason = match ($cause->getMessage()) {
                 'Enable the existing Node before replacing its server.', 'Disabled Node cannot be replaced.' => 'node_disabled',
+                'Replacement source ownership is unverified.', 'Cloud Node link contradicts the selected address.' => 'source_unverified',
+                'Floating IP has an active or unverified action.', 'Floating IP action history is unverified.' => 'resource_busy',
                 'Invalid Node or Host hostname.' => 'dns_invalid_name',
                 'Invalid Node management endpoint in replacement inventory.', 'Node replacement snapshot is incomplete.' => 'node_incomplete',
                 'Invalid peer Host address.' => 'host_incomplete',

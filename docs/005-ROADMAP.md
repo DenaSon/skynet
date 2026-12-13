@@ -1,3 +1,7 @@
+## NW-05 — phase 2A
+
+Move verified same-server DNS and direct Host addresses to one destination, preserving proxy flags. Ambiguous membership, contradictory links, pending allocations and peer collisions stop the operation. Roll back by reverting this change. No schema changes.
+
 ## NW-05 — phase 1 (2026-12-13)
 
 Approved scope covers GET-only replacement checks before installation, removal of unrelated metadata blockers and private, traceable errors. Check for no SSH start, reservation or queued install on a failed check, a fresh check after correction, and no duplicate jobs or provider writes. Distinct ingress IP ownership and resuming unfinished writes are deferred. Real VPS and provider acceptance remain separate.
