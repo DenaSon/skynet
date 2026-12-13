@@ -27,6 +27,8 @@ final readonly class ReplaceAdminNode
         private ManageAdminHosts $hosts,
         private ManageCloudflareDns $dns,
         private PurchaseAdminArianetCloud $purchases,
+        private ReadAdminArianetCloud $cloud,
+        private ManageAdminArianetCloudLinks $links,
     ) {}
 
     /** @return array<string,mixed> */
@@ -46,7 +48,7 @@ final readonly class ReplaceAdminNode
             $this->purchases->assertReadyTarget($actorId, $setup['cloudPurchaseId'], $newIp);
         }
 
-        $preview = $this->previewTarget($actorId, $target, $newIp);
+        $preview = $this->previewAddressTargets($actorId, $target, $newIp, allowFloating: true);
         $this->assertWritable($preview);
 
         return $preview;
@@ -60,7 +62,7 @@ final readonly class ReplaceAdminNode
     public function preflightInstallation(int $actorId, array $target, string $newIp): void
     {
         try {
-            $preview = $this->previewTarget($actorId, $target, $newIp);
+            $preview = $this->previewAddressTargets($actorId, $target, $newIp, allowFloating: true);
             $this->assertWritable($preview);
             $current = $preview['node'];
             // Inbound order is not part of the selected Node's identity.
@@ -135,7 +137,7 @@ final readonly class ReplaceAdminNode
     /** @param array<string,mixed> $target
      * @return array<string,mixed>
      */
-    private function previewAddressTargets(int $actorId, array $target, string $newIp): array
+    private function previewAddressTargets(int $actorId, array $target, string $newIp, bool $allowFloating = false): array
     {
         $current = $this->nodes->replacementSnapshot($actorId, $target['uuid']);
         if ($current['port'] !== 2222) {
@@ -272,13 +274,17 @@ final readonly class ReplaceAdminNode
 
         $hostnames = [];
         $directHosts = [];
+        $extraIps = [];
         foreach ($assignedHosts as $host) {
             if (array_diff($host['nodes'], $groupIds) !== []) {
                 throw new NodeReplacementPreflightFailed('A Host is shared with another Node. Resolve shared Host membership before replacement.', hostname: $host['address'], targetId: $host['uuid']);
             }
             if (filter_var($host['address'], FILTER_VALIDATE_IP) !== false) {
                 if ($host['address'] !== $oldIp) {
-                    throw new NodeReplacementPreflightFailed('A direct-IP Host does not match the current Node IP; manual review required.', targetId: $host['uuid']);
+                    if (! $allowFloating || ! filled(config('services.arianet_cloud.read_token')) || $host['address'] === $newIp || isset($peerManagementIps[$host['address']])) {
+                        throw new NodeReplacementPreflightFailed('A direct-IP Host does not match the current Node IP; manual review required.', targetId: $host['uuid']);
+                    }
+                    $extraIps[$host['address']] = true;
                 }
                 $directHosts[] = $host;
 
@@ -324,7 +330,10 @@ final readonly class ReplaceAdminNode
             $resolved = $groupDns[$hostname] ?? $inferredDns[$hostname] ?? $this->resolveRecord($actorId, $hostname);
             $record = $resolved['record'];
             if ($record['content'] !== $oldIp) {
-                throw new NodeReplacementPreflightFailed('A Node/Host DNS record does not point to the current server IP.', hostname: $hostname, targetId: $record['id']);
+                if (! $allowFloating || ! filled(config('services.arianet_cloud.read_token')) || $record['content'] === $newIp || isset($peerManagementIps[$record['content']])) {
+                    throw new NodeReplacementPreflightFailed('A Node/Host DNS record does not point to the current server IP.', hostname: $hostname, targetId: $record['id']);
+                }
+                $extraIps[$record['content']] = true;
             }
             $dnsRecords[] = [
                 'hostname' => $hostname,
@@ -332,6 +341,17 @@ final readonly class ReplaceAdminNode
                 'zone' => $resolved['zone'],
                 'record' => $record,
             ];
+        }
+
+        $source = null;
+        if ($extraIps !== []) {
+            foreach ($hostInventory as $host) {
+                if (isset($extraIps[$host['address']]) && ! isset($targetHostIds[$host['uuid']])) {
+                    throw new NodeReplacementPreflightFailed('Another Host uses the current server IP outside this Node; manual review required.', targetId: $host['uuid']);
+                }
+            }
+            $source = $this->cloud->replacementSource($actorId, [$oldIp, ...array_keys($extraIps)]);
+            $this->links->assertCompatible($actorId, $source['serverId'], $current['uuid']);
         }
 
         $hostRows = array_map(static fn (array $host): array => [
@@ -360,6 +380,7 @@ final readonly class ReplaceAdminNode
 
         return [
             'node' => $current,
+            'source' => $source,
             'oldIp' => $oldIp,
             'newIp' => $newIp,
             'nodeAddressMode' => $nodeAddressIsIp ? 'ip' : 'domain',
@@ -380,6 +401,16 @@ final readonly class ReplaceAdminNode
      */
     public function apply(int $actorId, string $identifier, array $expected): void
     {
+        $serverId = $expected['source']['serverId'] ?? null;
+        if (is_int($serverId)) {
+            $this->access->handle($actorId);
+            // Same order as activation: source server before the two endpoint locks.
+            Cache::lock('arianet:ipv4:'.$serverId, 300)->block(2, function () use ($actorId, $identifier, $expected): void {
+                $this->applyTransfer($actorId, $identifier, $expected);
+            });
+
+            return;
+        }
         $this->applyTransfer($actorId, $identifier, $expected);
     }
 
@@ -589,6 +620,7 @@ final readonly class ReplaceAdminNode
         return [
             'node' => self::targetFields($preview['node'] ?? [], ['uuid', 'address']),
             'nodes' => array_map(static fn (array $member): array => self::targetFields($member, ['uuid', 'address']), $preview['nodes'] ?? []),
+            'source' => $preview['source'] ?? null,
             'oldIp' => $preview['oldIp'] ?? null,
             'newIp' => $preview['newIp'] ?? null,
             'nodeAddressTarget' => $preview['nodeAddressTarget'] ?? null,

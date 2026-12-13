@@ -553,7 +553,7 @@ final readonly class ManageAdminArianetFloatingIps
             }
         } else {
             $source = $this->identity($snapshot['sourceId']);
-            $this->assertIdleFloating($source['id']);
+            ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($source['id'])['data'] ?? null);
             if ($source['serverId'] !== $snapshot['serverId'] || $source['ip'] !== $old
                 || $source['datacenter'] !== $snapshot['datacenter']) {
                 throw new RuntimeException('Old Floating IPv4 assignment changed.');
@@ -735,7 +735,7 @@ final readonly class ManageAdminArianetFloatingIps
         if ($serverId === null) {
             throw new RuntimeException('Floating IPv4 is not assigned.');
         }
-        $this->assertIdleFloating($id);
+        ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($id)['data'] ?? null);
         $server = $this->read->server($serverId)['data'] ?? null;
         if (! is_array($server) || ($server['id'] ?? null) !== $serverId
             || ($server['datacenter'] ?? null) !== $ip['datacenter']
@@ -1094,7 +1094,7 @@ final readonly class ManageAdminArianetFloatingIps
             || ($operation === 'delete' && ($ip['serverId'] !== null || $ip['protected']))) {
             throw new RuntimeException('Floating IP assignment or delete protection prevents this operation.');
         }
-        $this->assertIdleFloating($id);
+        ReadAdminArianetCloud::assertIdleFloating($this->read->floatingIpActions($id)['data'] ?? null);
         $serverName = null;
         $serverIp = null;
         if ($target !== null) {
@@ -1112,19 +1112,6 @@ final readonly class ManageAdminArianetFloatingIps
         }
 
         return $ip + ['target' => $target, 'targetName' => $serverName, 'targetIp' => $serverIp];
-    }
-
-    private function assertIdleFloating(int $id): void
-    {
-        $actions = $this->read->floatingIpActions($id)['data'] ?? null;
-        if (! is_array($actions) || ! array_is_list($actions) || count($actions) > 500) {
-            throw new RuntimeException('Floating IP action history is unverified.');
-        }
-        foreach ($actions as $action) {
-            if (! is_array($action) || ! in_array($action['status'] ?? null, ['success', 'error'], true)) {
-                throw new RuntimeException('Floating IP has an active or unverified action.');
-            }
-        }
     }
 
     /** @return array{id:int,name:string,datacenter:string,ip:string,serverId:?int,protected:bool} */

@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use App\Modules\Provisioning\Infrastructure\Arianet\ArianetCloudReadClient;
+use App\Support\Health\NodeTcpProbe;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -117,6 +118,68 @@ final readonly class ReadAdminArianetCloud
         }
 
         return ['servers' => $servers, 'floating' => $floating];
+    }
+
+    public static function assertIdleFloating(mixed $actions): void
+    {
+        if (! is_array($actions) || ! array_is_list($actions) || count($actions) > 500) {
+            throw new RuntimeException('Floating IP action history is unverified.');
+        }
+        foreach ($actions as $action) {
+            if (! is_array($action) || ! in_array($action['status'] ?? null, ['success', 'error'], true)) {
+                throw new RuntimeException('Floating IP has an active or unverified action.');
+            }
+        }
+    }
+
+    /**
+     * Prove only the addresses being moved. Never infer ownership from a past allocation.
+     *
+     * @param  list<string>  $addresses
+     * @return array{serverId:int,primary:string,allocations:array<string,int>}
+     */
+    public function replacementSource(int $actorId, array $addresses): array
+    {
+        $inventory = $this->floatingSwitchInventory($actorId);
+        $owners = [];
+        $servers = [];
+        foreach ($inventory['servers'] as $server) {
+            $servers[$server['id']] = $server;
+            $owners[$server['ipv4']][] = ['serverId' => $server['id'], 'id' => 0];
+        }
+        foreach ($inventory['floating'] as $row) {
+            if ($row['type'] === 'ipv4') {
+                $owners[$row['ip']][] = $row;
+            }
+        }
+
+        $source = null;
+        $allocations = [];
+        foreach (array_unique($addresses) as $address) {
+            $matches = $owners[$address] ?? [];
+            if (count($matches) !== 1 || ! NodeTcpProbe::approvedPublicIpv4($address)) {
+                throw new RuntimeException('Replacement source ownership is unverified.');
+            }
+            $match = $matches[0];
+            $server = $servers[$match['serverId']] ?? null;
+            if ($server === null || ($source !== null && $source['id'] !== $server['id'])
+                || ($match['id'] !== 0 && ($match['status'] !== 'active' || $match['datacenter'] !== $server['datacenter']))) {
+                throw new RuntimeException('Replacement source ownership is unverified.');
+            }
+            $source = $server;
+            $allocations[$address] = $match['id'];
+        }
+        if ($source === null) {
+            throw new RuntimeException('Replacement source ownership is unverified.');
+        }
+        foreach ($allocations as $id) {
+            if ($id !== 0) {
+                self::assertIdleFloating($this->cloud->floatingIpActions($id)['data'] ?? null);
+            }
+        }
+        ksort($allocations);
+
+        return ['serverId' => $source['id'], 'primary' => $source['ipv4'], 'allocations' => $allocations];
     }
 
     /** @return array<string,mixed> */

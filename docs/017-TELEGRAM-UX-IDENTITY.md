@@ -1,3 +1,7 @@
+## NW-05 — address review
+
+Show each original DNS IPv4, destination and proxy mode in both private confirmation views.
+
 ## NW-05 — replacement errors (2026-12-13)
 
 On an automatic replacement IP check failure, keep the IP step. On a failed Start check, allow an explicit recheck and start within the original consent lifetime. After installation, offer a read-only preview retry. Private Persian notices show the stage, safe reason, validated domain when known and the operational error ID. Never expose raw exceptions or credentials. Keep the final Rich preview, native fallback and single-use confirmation.
