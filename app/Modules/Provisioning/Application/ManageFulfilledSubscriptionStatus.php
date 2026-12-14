@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use DateTimeImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -104,11 +105,14 @@ final readonly class ManageFulfilledSubscriptionStatus
             throw ValidationException::withMessages(['subscription' => 'Invalid history page.']);
         }
 
-        // The mvp04 key prefix identifies Admin Bot requests; reseller status
-        // changes share the same lifecycle but must not be attributed to Admin.
+        // Include Admin status requests and receipt-driven operations, not
+        // reseller changes that share the same lifecycle.
         $rows = DB::table('provisioning_operations')
             ->where('subscription_id', $linked->id)
-            ->where('idempotency_key', 'like', 'mvp04:'.$orderId.':%')
+            ->where(function (Builder $query) use ($orderId): void {
+                $query->where('idempotency_key', 'like', 'mvp04:'.$orderId.':%')
+                    ->orWhere('idempotency_key', 'like', 'bank-status:'.$orderId.':%');
+            })
             ->whereIn('kind', ['enable', 'disable'])
             ->orderByDesc('id')
             ->offset(($page - 1) * 8)

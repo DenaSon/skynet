@@ -242,14 +242,16 @@ final class RemnawaveSubscriptionLifecycle
         ]);
     }
 
-    public function disable(string $reference, string $idempotencyKey, ?int $actorId = null, ?string $reasonCode = null, ?string $preflightStatus = null): int
+    /** @param  (Closure(object):void)|null  $beforeReservation */
+    public function disable(string $reference, string $idempotencyKey, ?int $actorId = null, ?string $reasonCode = null, ?string $preflightStatus = null, ?Closure $beforeReservation = null, ?int $guardOrderId = null): int
     {
-        return $this->mutate($reference, $idempotencyKey, 'disable', ['status' => 'DISABLED'], [], $actorId, $reasonCode, $preflightStatus);
+        return $this->mutate($reference, $idempotencyKey, 'disable', ['status' => 'DISABLED'], [], $actorId, $reasonCode, $preflightStatus, $beforeReservation, $guardOrderId);
     }
 
-    public function enable(string $reference, string $idempotencyKey, ?int $actorId = null, ?string $reasonCode = null, ?string $preflightStatus = null): int
+    /** @param  (Closure(object):void)|null  $beforeReservation */
+    public function enable(string $reference, string $idempotencyKey, ?int $actorId = null, ?string $reasonCode = null, ?string $preflightStatus = null, ?Closure $beforeReservation = null, ?int $guardOrderId = null): int
     {
-        return $this->mutate($reference, $idempotencyKey, 'enable', ['status' => 'ACTIVE'], [], $actorId, $reasonCode, $preflightStatus);
+        return $this->mutate($reference, $idempotencyKey, 'enable', ['status' => 'ACTIVE'], [], $actorId, $reasonCode, $preflightStatus, $beforeReservation, $guardOrderId);
     }
 
     /**
@@ -574,6 +576,7 @@ final class RemnawaveSubscriptionLifecycle
     /**
      * @param  array<string, mixed>  $fields
      * @param  array<string, mixed>  $postconditions
+     * @param  (Closure(object):void)|null  $beforeReservation
      */
     private function mutate(
         string $reference,
@@ -584,19 +587,21 @@ final class RemnawaveSubscriptionLifecycle
         ?int $actorId = null,
         ?string $reasonCode = null,
         ?string $preflightStatus = null,
+        ?Closure $beforeReservation = null,
+        ?int $guardOrderId = null,
     ): int {
         $this->assertEnabled();
         $this->assertKeys($reference, $key);
 
         if (($actorId !== null && $actorId < 1)
             || ($actorId === null && ($reasonCode !== null || $preflightStatus !== null))
-            || ($reasonCode !== null && ! in_array($reasonCode, ['customer', 'support', 'other'], true))
+            || ($reasonCode !== null && ! in_array($reasonCode, ['customer', 'support', 'other', 'bank_receipt'], true))
             || ($preflightStatus !== null && ! in_array($preflightStatus, ['ACTIVE', 'DISABLED'], true))) {
             throw new InvalidArgumentException('Invalid administrative operation metadata.');
         }
 
         $expected = array_merge($fields, $postconditions);
-        $reserved = $this->reserve($reference, $key, $kind, $expected, false, $actorId, $reasonCode, $preflightStatus);
+        $reserved = $this->reserve($reference, $key, $kind, $expected, false, $actorId, $reasonCode, $preflightStatus, beforeReservation: $beforeReservation, guardOrderId: $guardOrderId);
 
         if ($reserved['alreadyComplete']) {
             return $reserved['remoteId'];
@@ -631,10 +636,18 @@ final class RemnawaveSubscriptionLifecycle
         ?string $preflightStatus = null,
         bool $recovery = false,
         ?Closure $beforeReservation = null,
+        ?int $guardOrderId = null,
     ): array {
         $hash = hash('sha256', json_encode([$reference, $kind, $payload], JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($reference, $key, $kind, $hash, $payload, $creating, $actorId, $reasonCode, $preflightStatus, $recovery, $beforeReservation): array {
+        return DB::transaction(function () use ($reference, $key, $kind, $hash, $payload, $creating, $actorId, $reasonCode, $preflightStatus, $recovery, $beforeReservation, $guardOrderId): array {
+            if ($guardOrderId !== null) {
+                // Receipt coordination uses the same order-first lock as Billing.
+                if ($reference !== 'sales-order:'.$guardOrderId
+                    || DB::table('sales_orders')->where('id', $guardOrderId)->lockForUpdate()->first() === null) {
+                    throw new RuntimeException('Guarded subscription order unavailable.');
+                }
+            }
             if ($recovery) {
                 // Match the existing order → outbox → subscription lock order.
                 // A concurrent reconciliation may complete between GET and

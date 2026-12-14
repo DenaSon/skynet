@@ -3,17 +3,23 @@
 declare(strict_types=1);
 
 use App\Interfaces\Telegram\Support\AdminSubscriptionStatusUi;
+use App\Modules\Billing\Application\RecordDirectBankPayment;
+use App\Modules\Billing\Application\ReverseDirectBankReceipt;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageFulfilledSubscriptionStatus;
+use App\Modules\Provisioning\Application\SyncBankReceiptSubscription;
 use App\Modules\Provisioning\Jobs\ChangeFulfilledSubscriptionStatusJob;
+use App\Modules\Provisioning\Jobs\SyncBankReceiptSubscriptionJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -370,4 +376,141 @@ it('keeps local Admin history accessible during RW outages and never reveals it 
 
     Http::assertSent(static fn (Request $request): bool => $request->method() === 'GET');
     Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
+});
+
+/** @return array{root:User,buyer:User,order:int,claim:int,journal:int,amount:int} */
+function bankStatusFixture(): array
+{
+    $data = adminHistoryFixture();
+    config()->set('sales.manual_bank_review_enabled', true);
+    config()->set('services.remnawave.writes_enabled', true);
+    $amount = 1000000;
+    $order = $data['order'];
+    $root = $data['root'];
+    $claim = DB::table('sales_bank_payment_claims')->insertGetId([
+        'sales_order_id' => $order, 'buyer_user_id' => $data['buyer']->id,
+        'photo_encrypted' => 'fixture', 'photo_fingerprint' => hash('sha256', 'bank-status-'.$order),
+        'telegram_message_key' => 'bank-status-'.$order, 'status' => 'approved',
+        'reviewed_by' => $root->id, 'reviewed_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $reference = 'BANKSTATUS'.$order;
+    $journal = DB::transaction(function () use ($root, $order, $claim, $amount, $reference): int {
+        $id = app(RecordDirectBankPayment::class)->handle($root->id, $order, $amount, $reference);
+        DB::table('sales_bank_settlements')->insert([
+            'sales_order_id' => $order, 'payment_claim_id' => $claim, 'billing_journal_id' => $id,
+            'verified_by' => $root->id, 'payment_reference' => $reference, 'amount_rials' => $amount, 'settled_at' => now(),
+        ]);
+
+        return $id;
+    });
+
+    return $data + compact('claim', 'journal', 'amount');
+}
+
+it('disables and restores only the service associated with the exact receipt correction', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim, 'journal' => $journal, 'amount' => $amount] = bankStatusFixture();
+    $remote = adminHistoryRemote($order);
+    Http::fake(static function (Request $request) use (&$remote) {
+        if ($request->method() === 'PATCH') {
+            $remote['status'] = $request['status'];
+        }
+
+        return Http::response(['response' => $remote], 200);
+    });
+    $billing = app(ReverseDirectBankReceipt::class);
+    $sync = app(SyncBankReceiptSubscription::class);
+    $reversal = $billing->handle($root->id, $claim, $order, $journal, $amount);
+    Http::assertNothingSent();
+    expect($sync->summary($root->id, $claim, $reversal)['canSync'])->toBeTrue();
+    $sync->handle($root->id, $claim, $reversal);
+    $sync->handle($root->id, $claim, $reversal);
+    expect($remote['status'])->toBe('DISABLED')
+        ->and($sync->summary($root->id, $claim, $reversal)['state'])->toBe('completed');
+
+    $restored = $billing->restore($root->id, $claim, $order, $journal, $amount, $reversal);
+    $sync->handle($root->id, $claim, $reversal);
+    $sync->handle($root->id, $claim, $restored);
+    expect($remote['status'])->toBe('ACTIVE')
+        ->and($remote['trafficLimitBytes'])->toBe(10 * 1073741824)
+        ->and($remote['userTraffic']['usedTrafficBytes'])->toBe(3 * 1073741824)
+        ->and($sync->summary($root->id, $claim, $restored)['state'])->toBe('completed')
+        ->and(DB::table('provisioning_operations')->where('reason_code', 'bank_receipt')->count())->toBe(2)
+        ->and(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('approved');
+    Http::assertSentCount(4);
+    Http::assertNotSent(static fn (Request $request): bool => in_array($request->method(), ['POST', 'DELETE'], true));
+});
+
+it('does not re-enable a manually disabled service or replay a stale queued reversal', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim, 'journal' => $journal, 'amount' => $amount] = bankStatusFixture();
+    Http::fake(['*' => Http::response(['response' => adminHistoryRemote($order, 'DISABLED')], 200)]);
+    $billing = app(ReverseDirectBankReceipt::class);
+    $sync = app(SyncBankReceiptSubscription::class);
+    $reversal = $billing->handle($root->id, $claim, $order, $journal, $amount);
+    $sync->handle($root->id, $claim, $reversal);
+    $restored = $billing->restore($root->id, $claim, $order, $journal, $amount, $reversal);
+    $sync->handle($root->id, $claim, $reversal);
+    $sync->handle($root->id, $claim, $restored);
+    expect(DB::table('provisioning_operations')->count())->toBe(0);
+    Http::assertSentCount(1);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'PATCH');
+});
+
+it('keeps financial correction recorded and fences uncertain provider writes until GET reconciliation', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim, 'journal' => $journal, 'amount' => $amount] = bankStatusFixture();
+    $remote = adminHistoryRemote($order);
+    Http::fake(static function (Request $request) use (&$remote) {
+        if ($request->method() === 'PATCH') {
+            $remote['status'] = 'DISABLED';
+
+            return Http::response([], 503);
+        }
+
+        return Http::response(['response' => $remote], 200);
+    });
+    $billing = app(ReverseDirectBankReceipt::class);
+    $sync = app(SyncBankReceiptSubscription::class);
+    $reversal = $billing->handle($root->id, $claim, $order, $journal, $amount);
+    expect(fn () => $sync->handle($root->id, $claim, $reversal))->toThrow(RuntimeException::class)
+        ->and(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('voided')
+        ->and($sync->summary($root->id, $claim, $reversal)['state'])->toBe('review')
+        ->and(fn () => $billing->restore($root->id, $claim, $order, $journal, $amount, $reversal))->toThrow(ValidationException::class);
+    $sync->handle($root->id, $claim, $reversal);
+    app(ManageFulfilledSubscriptionStatus::class)->reconcile($root->id, $order);
+    expect($sync->summary($root->id, $claim, $reversal)['state'])->toBe('completed');
+    Http::assertSentCount(3);
+});
+
+it('does not disable a service with a paid renewal when its original receipt is voided', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim, 'journal' => $journal, 'amount' => $amount] = bankStatusFixture();
+    $copy = (array) DB::table('sales_orders')->where('id', $order)->first();
+    unset($copy['id']);
+    $copy['idempotency_key'] = 'bank-status-renewal-'.$order;
+    $copy['status'] = 'paid';
+    $renewal = DB::table('sales_orders')->insertGetId($copy);
+    DB::table('sales_renewal_orders')->insert([
+        'sales_order_id' => $renewal, 'source_order_id' => $order,
+        'provisioning_subscription_id' => DB::table('provisioning_order_links')->where('sales_order_id', $order)->value('provisioning_subscription_id'),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $reversal = app(ReverseDirectBankReceipt::class)->handle($root->id, $claim, $order, $journal, $amount);
+    $sync = app(SyncBankReceiptSubscription::class);
+    expect($sync->summary($root->id, $claim, $reversal)['canSync'])->toBeFalse();
+    $sync->handle($root->id, $claim, $reversal);
+    Http::assertNothingSent();
+});
+
+it('queues receipt-bound provider work from the Admin Bot without contacting Remnawave inline', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim] = bankStatusFixture();
+    Queue::fake();
+    $bot = adminHistoryBot(994201, $root);
+    $bot->hearCallbackQueryData('bank:inspect:'.$claim)->reply();
+    $draft = Cache::get('bank-reversal:'.$root->id);
+    expect($draft)->toBeArray();
+    $bot->hearCallbackQueryData('bank:reverse:'.$draft['token'])->reply();
+    $revision = (int) DB::table('billing_journals')->where('kind', 'direct_bank_sale_reversal')->value('id');
+
+    Queue::assertPushed(SyncBankReceiptSubscriptionJob::class, static fn (SyncBankReceiptSubscriptionJob $job): bool => $job->receiptId === $claim
+        && $job->orderId === $order && $job->actorId === $root->id && $job->revision === $revision);
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('voided');
+    Http::assertNothingSent();
 });

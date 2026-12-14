@@ -12,6 +12,8 @@ use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Application\SuperAdminTrust;
 use App\Modules\Identity\Application\TelegramActor;
+use App\Modules\Provisioning\Application\SyncBankReceiptSubscription;
+use App\Modules\Provisioning\Jobs\SyncBankReceiptSubscriptionJob;
 use App\Modules\Sales\Application\ManageResellerServiceLabels;
 use App\Modules\Sales\Application\ManualBankPayments;
 use App\Modules\Sales\Application\OrderReader;
@@ -460,18 +462,29 @@ final readonly class ManualPaymentUi
         $keyboard = InlineKeyboardMarkup::make();
         $restore = $row->status === 'voided';
         $token = bin2hex(random_bytes(16));
+        $revision = app(ReverseDirectBankReceipt::class)->revision($actor->userId, (int) $row->order_id, (int) $row->journal);
         Cache::put('bank-reversal:'.$actor->userId, [
             'token' => $token, 'claim' => (int) $row->receipt, 'order' => (int) $row->order_id,
             'journal' => (int) $row->journal, 'amount' => (int) $row->amount,
-            'revision' => app(ReverseDirectBankReceipt::class)->revision($actor->userId, (int) $row->order_id, (int) $row->journal),
+            'revision' => $revision,
             'restore' => $restore,
         ], now()->addMinutes(3));
         if ($restore) {
-            $notice = 'این رسید برگشت خورده است. فقط پس از احراز واریز واقعی همین مبلغ، بازگردانی را تأیید کنید. مبلغ دوباره به گزارش فروش و دریافت برمی‌گردد؛ وضعیت سرویس تغییر نمی‌کند.';
+            $notice = 'این رسید برگشت خورده است. فقط پس از احراز واریز واقعی همین مبلغ، بازگردانی را تأیید کنید. مبلغ به گزارش فروش و دریافت برمی‌گردد؛ سرویس فقط اگر با همین ابطال غیرفعال شده و هنوز واجد شرایط باشد، فعال می‌شود.';
             $keyboard->addRow(InlineKeyboardButton::make('واریز شده؛ تأیید بازگردانی رسید', callback_data: 'bank:restore:'.$token, style: ButtonStyle::SUCCESS));
         } else {
-            $notice = 'فقط اگر گردش حساب بانکی را بررسی کرده‌اید و واریزی انجام نشده، برگشت را تأیید کنید. کل مبلغ از گزارش دریافت و فروش کسر می‌شود. وضعیت سرویس جداگانه مدیریت می‌شود.';
+            $notice = 'فقط اگر گردش حساب بانکی را بررسی کرده‌اید و واریزی انجام نشده، برگشت را تأیید کنید. کل مبلغ از گزارش دریافت و فروش کسر می‌شود و سرویس خرید جدید، در صورت احراز شرایط، غیرفعال خواهد شد. تمدیدها نیازمند بررسی جداگانه هستند.';
             $keyboard->addRow(InlineKeyboardButton::make('واریز نشده؛ تأیید برگشت رسید', callback_data: 'bank:reverse:'.$token, style: ButtonStyle::DANGER));
+        }
+        if ($revision !== (int) $row->journal) {
+            $summary = app(SyncBankReceiptSubscription::class)->summary($actor->userId, (int) $row->receipt, $revision);
+            $notice .= "\n".self::bankServiceLabel($summary['state']);
+            if ($summary['canSync']) {
+                $keyboard->addRow(InlineKeyboardButton::make('هماهنگی وضعیت سرویس', callback_data: 'bank:sync:'.$token));
+            }
+            if ($summary['order'] > 0) {
+                $keyboard->addRow(InlineKeyboardButton::make('بررسی وضعیت سرویس', callback_data: 'full:service:view:'.$summary['order']));
+            }
         }
         $keyboard->addRow(InlineKeyboardButton::make('بازگشت به رسیدها', callback_data: 'bank:history:1'));
         $this->render($bot, $title."\n".$body."\n".$notice, $keyboard,
@@ -498,12 +511,60 @@ final readonly class ManualPaymentUi
                 ? $action->restore($actor->userId, $draft['claim'], $draft['order'], $draft['journal'], $draft['amount'], $draft['revision'])
                 : $action->handle($actor->userId, $draft['claim'], $draft['order'], $draft['journal'], $draft['amount'], $draft['revision']);
         } catch (Throwable) {
-            $this->notice($bot, 'ثبت اصلاحیه تأیید نشد. دوباره سوابق رسید را بررسی کنید.');
+            $this->notice($bot, 'ثبت اصلاحیه تأیید نشد. سوابق رسید و وضعیت تغییر قبلی سرویس را بررسی کنید.');
 
             return;
         }
         Cache::forget($key);
-        $this->notice($bot, ($restore ? 'بازگردانی' : 'برگشت').' رسید #'.$draft['claim'].' ثبت شد. شماره سند اصلاحی: #'.$id);
+        $message = ($restore ? 'بازگردانی' : 'برگشت').' رسید #'.$draft['claim'].' ثبت شد. شماره سند اصلاحی: #'.$id;
+        $this->bankServiceResult($bot, $actor->userId, $draft['claim'], $id, $message);
+    }
+
+    public function syncBankService(Nutgram $bot, string $token): void
+    {
+        $actor = $this->viewer($bot);
+        if ($actor?->canManageRoles() !== true) {
+            return;
+        }
+        $key = 'bank-reversal:'.$actor->userId;
+        $draft = Cache::get($key);
+        if (! is_array($draft) || ($draft['token'] ?? null) !== $token || ! is_int($draft['revision'] ?? null)) {
+            $this->notice($bot, 'تأیید منقضی شده است. رسید را دوباره باز کنید.');
+
+            return;
+        }
+        Cache::forget($key);
+        $this->bankServiceResult($bot, $actor->userId, $draft['claim'], $draft['revision'], 'وضعیت مالی تغییر نکرد.');
+    }
+
+    private function bankServiceResult(Nutgram $bot, int $actor, int $receipt, int $revision, string $message): void
+    {
+        try {
+            $summary = app(SyncBankReceiptSubscription::class)->summary($actor, $receipt, $revision);
+            if ($summary['canSync']) {
+                SyncBankReceiptSubscriptionJob::dispatch($actor, $receipt, $revision, $summary['order']);
+                $message .= "\nدرخواست هماهنگی سرویس به صف ارسال شد؛ نتیجه را از جزئیات رسید بررسی کنید.";
+            } else {
+                $message .= "\n".self::bankServiceLabel($summary['state']);
+            }
+        } catch (Throwable) {
+            $message .= "\nهماهنگی سرویس تأیید نشد؛ جزئیات رسید را بررسی کنید.";
+        }
+        $this->render($bot, $message, InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('جزئیات رسید', callback_data: 'bank:inspect:'.$receipt))
+            ->addRow(InlineKeyboardButton::make('بازگشت به رسیدها', callback_data: 'bank:history:1')));
+    }
+
+    private static function bankServiceLabel(string $state): string
+    {
+        return match ($state) {
+            'completed' => 'تغییر وضعیت سرویس با موفقیت ثبت شده است.',
+            'changed' => 'پس از این اصلاحیه، وضعیت سرویس دوباره تغییر کرده است.',
+            'review' => 'وضعیت سرویس نیازمند بررسی است؛ تغییر نامشخص تکرار نمی‌شود.',
+            'not_recorded' => 'تغییر وضعیت سرویس هنوز ثبت نشده؛ در صورت نیاز هماهنگی را درخواست کنید.',
+            'writes_off' => 'تغییر وضعیت سرویس در حال حاضر غیرفعال است.',
+            default => 'تغییر خودکار سرویس مجاز نیست؛ در صورت نیاز جداگانه بررسی کنید.',
+        };
     }
 
     public function show(Nutgram $bot, string $claim): void

@@ -965,6 +965,9 @@ $bot->onCallbackQueryData('bank:reverse:{token}', function (Nutgram $bot, string
 $bot->onCallbackQueryData('bank:restore:{token}', function (Nutgram $bot, string $token): void {
     app(ManualPaymentUi::class)->reverseBankReceipt($bot, $token, true);
 });
+$bot->onCallbackQueryData('bank:sync:{token}', function (Nutgram $bot, string $token): void {
+    app(ManualPaymentUi::class)->syncBankService($bot, $token);
+});
 
 $bot->onCallbackQueryData('bank:list', function (Nutgram $bot): void {
     app(ManualPaymentUi::class)->list($bot);

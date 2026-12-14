@@ -342,6 +342,7 @@ final readonly class AdminSubscriptionStatusUi
         return match ($reason) {
             'customer' => 'درخواست مشتری',
             'support' => 'بررسی پشتیبانی',
+            'bank_receipt' => 'اصلاح رسید بانکی',
             'other' => 'سایر',
             default => 'ثبت نشده',
         };
