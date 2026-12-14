@@ -378,7 +378,6 @@ it('keeps local Admin history accessible during RW outages and never reveals it 
     Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
 });
 
-
 /** @return array{root:User,buyer:User,order:int,claim:int,journal:int,amount:int} */
 function bankStatusFixture(): array
 {
@@ -499,7 +498,6 @@ it('does not disable a service with a paid renewal when its original receipt is 
     $sync->handle($root->id, $claim, $reversal);
     Http::assertNothingSent();
 });
-
 
 it('queues receipt-bound provider work from the Admin Bot without contacting Remnawave inline', function (): void {
     ['root' => $root, 'order' => $order, 'claim' => $claim] = bankStatusFixture();

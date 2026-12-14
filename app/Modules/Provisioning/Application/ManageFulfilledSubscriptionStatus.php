@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\Application;
 
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
 use DateTimeImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -108,7 +109,7 @@ final readonly class ManageFulfilledSubscriptionStatus
         // reseller changes that share the same lifecycle.
         $rows = DB::table('provisioning_operations')
             ->where('subscription_id', $linked->id)
-            ->where(function (\Illuminate\Database\Query\Builder $query) use ($orderId): void {
+            ->where(function (Builder $query) use ($orderId): void {
                 $query->where('idempotency_key', 'like', 'mvp04:'.$orderId.':%')
                     ->orWhere('idempotency_key', 'like', 'bank-status:'.$orderId.':%');
             })
