@@ -28,11 +28,11 @@ final readonly class ReverseDirectBankReceipt
                 's.amount_rials as amount', 'c.status', 'o.buyer_user_id as buyer');
     }
 
-    public function revision(int $operator, int $orderId, int $journal): int
+    public function revision(int $operator, int $orderId, int $journal, bool $lock = false): int
     {
         $this->access->reviewer($operator);
 
-        return (int) ($this->latestCorrection($orderId, $journal)->id ?? $journal);
+        return (int) ($this->latestCorrection($orderId, $journal, $lock)->id ?? $journal);
     }
 
     public function handle(int $operator, int $receipt, int $orderId, int $journal, int $amount, ?int $revision = null): int
@@ -57,6 +57,14 @@ final readonly class ReverseDirectBankReceipt
                     || (int) $row->order_id !== $orderId || (int) $row->journal !== $journal
                     || (int) $row->amount !== $amount || $amount <= 0) {
                     throw ValidationException::withMessages(['receipt' => 'Receipt changed or unavailable.']);
+                }
+
+                // Do not race a confirmed or uncertain bank-driven provider write.
+                // A not-yet-started job is fenced by the correction revision instead.
+                $subscription = DB::table('provisioning_subscriptions')->where('reference', 'sales-order:'.$orderId)->lockForUpdate()->first();
+                if ($subscription !== null && in_array($subscription->state, ['reserved', 'needs_review'], true)
+                    && str_starts_with((string) $subscription->last_operation_key, 'bank-status:')) {
+                    throw ValidationException::withMessages(['receipt' => 'Verify the previous service status change first.']);
                 }
 
                 $previous = $this->latestCorrection($orderId, $journal, true);
