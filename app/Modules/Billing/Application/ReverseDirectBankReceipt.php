@@ -59,7 +59,7 @@ final readonly class ReverseDirectBankReceipt
                     throw ValidationException::withMessages(['receipt' => 'Receipt changed or unavailable.']);
                 }
 
-                $previous = $this->latestCorrection($orderId, $journal);
+                $previous = $this->latestCorrection($orderId, $journal, true);
                 if ((int) ($previous?->id ?? $journal) !== $revision
                     || ($restore && ($previous === null || $previous->kind !== 'direct_bank_sale_reversal'))
                     || (! $restore && $previous !== null && $previous->kind !== 'direct_bank_sale_restore')) {
@@ -103,14 +103,16 @@ final readonly class ReverseDirectBankReceipt
         );
     }
 
-    private function latestCorrection(int $orderId, int $journal): ?object
+    private function latestCorrection(int $orderId, int $journal, bool $lock = false): ?object
     {
-        return DB::table('billing_journals')
+        $query = DB::table('billing_journals')
             ->where(function (Builder $query) use ($orderId, $journal): void {
                 $query->where('idempotency_key', 'reverse:direct-bank:journal:'.$journal)
                     ->orWhere('idempotency_key', 'like', 'restore:direct-bank:order:'.$orderId.':after:%')
                     ->orWhere('idempotency_key', 'like', 'reverse:direct-bank:order:'.$orderId.':after:%');
-            })->orderByDesc('id')->first();
+            })->orderByDesc('id');
+
+        return ($lock ? $query->lockForUpdate() : $query)->first();
     }
 
     private function assertCorrection(object $journal, int $amount, bool $restored): void
