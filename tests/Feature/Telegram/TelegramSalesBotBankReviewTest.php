@@ -610,7 +610,6 @@ it('rechecks the bank gate and order status when an old receipt button is presse
     Http::assertNothingSent();
 });
 
-
 it('restores a voided delivered bank receipt through an actor-bound Admin Bot confirmation', function (): void {
     $data = sb04Order();
     config()->set('sales.manual_bank_review_enabled', true);

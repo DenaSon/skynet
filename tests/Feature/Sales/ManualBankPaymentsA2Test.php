@@ -2,8 +2,8 @@
 
 use App\Interfaces\Telegram\Support\PaymentDecisionTokens;
 use App\Modules\Billing\Application\RequestTopup;
-use App\Modules\Billing\Application\ReviewTopup;
 use App\Modules\Billing\Application\ReverseDirectBankReceipt;
+use App\Modules\Billing\Application\ReviewTopup;
 use App\Modules\Billing\Application\SubmitTopupReference;
 use App\Modules\Billing\Application\ValidBankSettlements;
 use App\Modules\Identity\Application\SubscriptionViewer;
@@ -542,7 +542,6 @@ it('paginates purchase receipts newest-first without hiding the thirteenth and l
     expect(DB::table('sales_bank_payment_claims')->where('status', 'submitted')->count())->toBe(19)
         ->and(DB::table('billing_journals')->count())->toBe(0);
 });
-
 
 it('restores a legacy reversed bank receipt and permits a fresh correction without replaying settlement', function (): void {
     a2Setup();
