@@ -836,17 +836,21 @@ final readonly class TelegramNotificationSender
     }
 
     /** Send only to the current Radar group; never retry an ambiguous Rich response. */
-    public function operationalAlert(int $chat, string $rich, string $plain, string $keyboard): void
+    public function operationalAlert(int $chat, string $rich, string $plain, ?string $keyboard = null): void
     {
         if ($chat !== FilteringGroupDestination::chatId() || $chat >= 0) {
             throw new NotificationUnavailable('filtering_group_not_configured');
         }
 
-        $response = Http::timeout(10)->asJson()->post($this->api($this->token('admin'), 'sendRichMessage'), [
+        $fields = [
             'chat_id' => $chat,
             'rich_message' => ['html' => $rich, 'is_rtl' => true],
-            'reply_markup' => json_decode($keyboard, true, flags: JSON_THROW_ON_ERROR),
-        ]);
+        ];
+        if ($keyboard !== null) {
+            $fields['reply_markup'] = json_decode($keyboard, true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        $response = Http::timeout(10)->asJson()->post($this->api($this->token('admin'), 'sendRichMessage'), $fields);
         if (in_array($response->status(), [400, 404], true) && $response->json('ok') === false) {
             $this->text('admin', $chat, $plain, $keyboard, 'HTML', false, false);
 
