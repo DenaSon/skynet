@@ -32,7 +32,7 @@ final readonly class ReverseDirectBankReceipt
     {
         $this->access->reviewer($operator);
 
-        return (int) ($this->latestCorrection($orderId, $journal)?->id ?? $journal);
+        return (int) ($this->latestCorrection($orderId, $journal)->id ?? $journal);
     }
 
     public function handle(int $operator, int $receipt, int $orderId, int $journal, int $amount, ?int $revision = null): int
@@ -60,7 +60,7 @@ final readonly class ReverseDirectBankReceipt
                 }
 
                 $previous = $this->latestCorrection($orderId, $journal, true);
-                if ((int) ($previous?->id ?? $journal) !== $revision
+                if ((int) ($previous->id ?? $journal) !== $revision
                     || ($restore && ($previous === null || $previous->kind !== 'direct_bank_sale_reversal'))
                     || (! $restore && $previous !== null && $previous->kind !== 'direct_bank_sale_restore')) {
                     throw ValidationException::withMessages(['receipt' => 'Receipt correction history changed.']);
