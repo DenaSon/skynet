@@ -10,10 +10,12 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Provisioning\Application\ManageFulfilledSubscriptionStatus;
 use App\Modules\Provisioning\Application\SyncBankReceiptSubscription;
 use App\Modules\Provisioning\Jobs\ChangeFulfilledSubscriptionStatusJob;
+use App\Modules\Provisioning\Jobs\SyncBankReceiptSubscriptionJob;
 use GuzzleHttp\Psr7\Request as NutgramRequest;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -495,5 +497,22 @@ it('does not disable a service with a paid renewal when its original receipt is 
     $sync = app(SyncBankReceiptSubscription::class);
     expect($sync->summary($root->id, $claim, $reversal)['canSync'])->toBeFalse();
     $sync->handle($root->id, $claim, $reversal);
+    Http::assertNothingSent();
+});
+
+
+it('queues receipt-bound provider work from the Admin Bot without contacting Remnawave inline', function (): void {
+    ['root' => $root, 'order' => $order, 'claim' => $claim] = bankStatusFixture();
+    Queue::fake();
+    $bot = adminHistoryBot(994201, $root);
+    $bot->hearCallbackQueryData('bank:inspect:'.$claim)->reply();
+    $draft = Cache::get('bank-reversal:'.$root->id);
+    expect($draft)->toBeArray();
+    $bot->hearCallbackQueryData('bank:reverse:'.$draft['token'])->reply();
+    $revision = (int) DB::table('billing_journals')->where('kind', 'direct_bank_sale_reversal')->value('id');
+
+    Queue::assertPushed(SyncBankReceiptSubscriptionJob::class, static fn (SyncBankReceiptSubscriptionJob $job): bool => $job->receiptId === $claim
+        && $job->orderId === $order && $job->actorId === $root->id && $job->revision === $revision);
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('voided');
     Http::assertNothingSent();
 });
