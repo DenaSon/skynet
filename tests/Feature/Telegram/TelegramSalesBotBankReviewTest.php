@@ -609,3 +609,36 @@ it('rechecks the bank gate and order status when an old receipt button is presse
         ->and(DB::table('billing_journals')->count())->toBe(0);
     Http::assertNothingSent();
 });
+
+it('restores a voided delivered bank receipt through an actor-bound Admin Bot confirmation', function (): void {
+    $data = sb04Order();
+    config()->set('sales.manual_bank_review_enabled', true);
+    config()->set('services.remnawave.squad_bindings_live_verified', true);
+    Queue::fake();
+    $claim = app(ManualBankPayments::class)->submit(
+        SubscriptionViewer::telegram(974099), $data['order'],
+        'restore-purchase-photo', 'restore-purchase-unique', 705, 'sales',
+    );
+    app(ManualBankPayments::class)->review($data['root']->id, $claim, true, 'REALBANKRESTORE705', sb04VerifiedRials($claim));
+    DB::table('sales_orders')->where('id', $data['order'])->update(['status' => 'fulfilled']);
+
+    $admin = sb04AdminBot();
+    $key = 'bank-reversal:'.$data['root']->id;
+    $admin->hearCallbackQueryData('bank:inspect:'.$claim)->reply();
+    $reverse = Cache::get($key);
+    expect($reverse)->toBeArray()->and($reverse['restore'])->toBeFalse();
+    $admin->hearCallbackQueryData('bank:reverse:'.$reverse['token'])->reply();
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('voided');
+
+    $admin->hearCallbackQueryData('bank:inspect:'.$claim)->reply();
+    $restore = Cache::get($key);
+    expect($restore)->toBeArray()->and($restore['restore'])->toBeTrue();
+    $admin->hearCallbackQueryData('bank:reverse:'.$restore['token'])->reply();
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('voided');
+    $admin->hearCallbackQueryData('bank:restore:'.$restore['token'])->reply();
+    $admin->hearCallbackQueryData('bank:restore:'.$restore['token'])->reply();
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('approved')
+        ->and(DB::table('billing_journals')->where('kind', 'direct_bank_sale_restore')->count())->toBe(1)
+        ->and(DB::table('provisioning_subscriptions')->count())->toBe(0);
+    Http::assertNothingSent();
+});

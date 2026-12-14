@@ -196,6 +196,7 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:bank:history:{page}';
     $expected['ADMIN'][] = 'callback:bank:inspect:{claim}';
     $expected['ADMIN'][] = 'callback:bank:reverse:{token}';
+    $expected['ADMIN'][] = 'callback:bank:restore:{token}';
     $expected['ADMIN'][] = 'callback:bank:list:{page}';
     $expected['ADMIN'][] = 'callback:full:service:view:{id}';
     $expected['ADMIN'][] = 'callback:full:service:prepare:{id}:{mode}';
@@ -479,8 +480,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(428)
-        ->and(count(array_unique($legacy)))->toBe(428);
+        ->and(count($legacy))->toBe(429)
+        ->and(count(array_unique($legacy)))->toBe(429);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

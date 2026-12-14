@@ -2,8 +2,10 @@
 
 use App\Interfaces\Telegram\Support\PaymentDecisionTokens;
 use App\Modules\Billing\Application\RequestTopup;
+use App\Modules\Billing\Application\ReverseDirectBankReceipt;
 use App\Modules\Billing\Application\ReviewTopup;
 use App\Modules\Billing\Application\SubmitTopupReference;
+use App\Modules\Billing\Application\ValidBankSettlements;
 use App\Modules\Identity\Application\SubscriptionViewer;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
@@ -539,4 +541,47 @@ it('paginates purchase receipts newest-first without hiding the thirteenth and l
         ->assertCalled('answerCallbackQuery', 1)->assertCalled('editMessageText', 1);
     expect(DB::table('sales_bank_payment_claims')->where('status', 'submitted')->count())->toBe(19)
         ->and(DB::table('billing_journals')->count())->toBe(0);
+});
+
+it('restores a legacy reversed bank receipt and permits a fresh correction without replaying settlement', function (): void {
+    a2Setup();
+    config()->set('sales.manual_bank_review_enabled', true);
+    $buyer = a2Account(990171);
+    $root = a2Account(990101, 'super-admin');
+    $order = a2Order($buyer);
+    $claim = a2Submit(990171, $order, 171);
+    $amount = a2VerifiedRials($claim);
+    app(ManualBankPayments::class)->review($root->id, $claim, true, 'BANKRESTORE171', $amount);
+    // Simulate the already fulfilled local order; this test performs no Provider write.
+    DB::table('sales_orders')->where('id', $order)->update(['status' => 'fulfilled']);
+    $journal = (int) DB::table('sales_bank_settlements')->where('sales_order_id', $order)->value('billing_journal_id');
+    $action = app(ReverseDirectBankReceipt::class);
+    Http::fake();
+
+    $reversal = $action->handle($root->id, $claim, $order, $journal, $amount);
+    expect(ValidBankSettlements::query()->count())->toBe(0)
+        ->and($action->revision($root->id, $order, $journal))->toBe($reversal)
+        ->and(fn () => $action->restore($buyer->id, $claim, $order, $journal, $amount, $reversal))->toThrow(AuthorizationException::class)
+        ->and(fn () => $action->restore($root->id, $claim, $order, $journal, $amount, $journal))->toThrow(ValidationException::class);
+
+    $restored = $action->restore($root->id, $claim, $order, $journal, $amount, $reversal);
+    expect(DB::table('sales_bank_payment_claims')->where('id', $claim)->value('status'))->toBe('approved')
+        ->and(ValidBankSettlements::query()->sum('amount_rials'))->toEqual($amount)
+        ->and(DB::table('billing_journals')->where('id', $restored)->value('kind'))->toBe('direct_bank_sale_restore')
+        ->and(DB::table('billing_postings')->where('journal_id', $restored)->where('account_code', 'cash_clearing')->where('side', 'debit')->sum('amount_rials'))->toEqual($amount)
+        ->and(DB::table('billing_postings')->where('journal_id', $restored)->where('account_code', 'order_liability')->where('side', 'credit')->sum('amount_rials'))->toEqual($amount)
+        ->and(fn () => $action->restore($root->id, $claim, $order, $journal, $amount, $reversal))->toThrow(ValidationException::class)
+        ->and(fn () => $action->handle($root->id, $claim, $order, $journal, $amount, $journal))->toThrow(ValidationException::class);
+
+    $second = $action->handle($root->id, $claim, $order, $journal, $amount, $restored);
+    expect(fn () => $action->restore($root->id, $claim, $order, $journal, $amount, $reversal))->toThrow(ValidationException::class);
+    $action->restore($root->id, $claim, $order, $journal, $amount, $second);
+    expect(ValidBankSettlements::query()->sum('amount_rials'))->toEqual($amount)
+        ->and(DB::table('billing_journals')->count())->toBe(5)
+        ->and(DB::table('billing_postings')->count())->toBe(10)
+        ->and(DB::table('sales_bank_settlements')->count())->toBe(1)
+        ->and(DB::table('billing_bank_reference_claims')->count())->toBe(1)
+        ->and(DB::table('sales_payment_review_audits')->where('decision', 'bank_restored')->count())->toBe(2)
+        ->and(DB::table('sales_orders')->where('id', $order)->value('status'))->toBe('fulfilled');
+    Http::assertNothingSent();
 });

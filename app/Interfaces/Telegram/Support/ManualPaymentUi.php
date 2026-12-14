@@ -458,13 +458,18 @@ final readonly class ManualPaymentUi
         $title = 'رسید #'.$row->receipt.' · سفارش #'.$row->order_id;
         $body = 'کاربر #'.$row->buyer.' · سند #'.$row->journal.' · '.TelegramUi::toman((int) $row->amount).' تومان';
         $keyboard = InlineKeyboardMarkup::make();
-        $notice = 'این رسید قبلاً برگشت خورده است.';
-        if ($row->status === 'approved') {
-            $token = bin2hex(random_bytes(16));
-            Cache::put('bank-reversal:'.$actor->userId, [
-                'token' => $token, 'claim' => (int) $row->receipt, 'order' => (int) $row->order_id,
-                'journal' => (int) $row->journal, 'amount' => (int) $row->amount,
-            ], now()->addMinutes(3));
+        $restore = $row->status === 'voided';
+        $token = bin2hex(random_bytes(16));
+        Cache::put('bank-reversal:'.$actor->userId, [
+            'token' => $token, 'claim' => (int) $row->receipt, 'order' => (int) $row->order_id,
+            'journal' => (int) $row->journal, 'amount' => (int) $row->amount,
+            'revision' => app(ReverseDirectBankReceipt::class)->revision($actor->userId, (int) $row->order_id, (int) $row->journal),
+            'restore' => $restore,
+        ], now()->addMinutes(3));
+        if ($restore) {
+            $notice = 'این رسید برگشت خورده است. فقط پس از احراز واریز واقعی همین مبلغ، بازگردانی را تأیید کنید. مبلغ دوباره به گزارش فروش و دریافت برمی‌گردد؛ وضعیت سرویس تغییر نمی‌کند.';
+            $keyboard->addRow(InlineKeyboardButton::make('واریز شده؛ تأیید بازگردانی رسید', callback_data: 'bank:restore:'.$token, style: ButtonStyle::SUCCESS));
+        } else {
             $notice = 'فقط اگر گردش حساب بانکی را بررسی کرده‌اید و واریزی انجام نشده، برگشت را تأیید کنید. کل مبلغ از گزارش دریافت و فروش کسر می‌شود. وضعیت سرویس جداگانه مدیریت می‌شود.';
             $keyboard->addRow(InlineKeyboardButton::make('واریز نشده؛ تأیید برگشت رسید', callback_data: 'bank:reverse:'.$token, style: ButtonStyle::DANGER));
         }
@@ -473,7 +478,7 @@ final readonly class ManualPaymentUi
             richHtml: '<h2>'.$title.'</h2><p>'.$body.'</p><p>'.$notice.'</p>');
     }
 
-    public function reverseBankReceipt(Nutgram $bot, string $token): void
+    public function reverseBankReceipt(Nutgram $bot, string $token, bool $restore = false): void
     {
         $actor = $this->viewer($bot);
         if ($actor?->canManageRoles() !== true) {
@@ -481,20 +486,24 @@ final readonly class ManualPaymentUi
         }
         $key = 'bank-reversal:'.$actor->userId;
         $draft = Cache::get($key);
-        if (! is_array($draft) || ($draft['token'] ?? null) !== $token) {
+        if (! is_array($draft) || ($draft['token'] ?? null) !== $token
+            || ($draft['restore'] ?? null) !== $restore || ! is_int($draft['revision'] ?? null)) {
             $this->notice($bot, 'تأیید منقضی شده است. رسید را دوباره باز کنید.');
 
             return;
         }
         try {
-            $id = app(ReverseDirectBankReceipt::class)->handle($actor->userId, $draft['claim'], $draft['order'], $draft['journal'], $draft['amount']);
+            $action = app(ReverseDirectBankReceipt::class);
+            $id = $restore
+                ? $action->restore($actor->userId, $draft['claim'], $draft['order'], $draft['journal'], $draft['amount'], $draft['revision'])
+                : $action->handle($actor->userId, $draft['claim'], $draft['order'], $draft['journal'], $draft['amount'], $draft['revision']);
         } catch (Throwable) {
-            $this->notice($bot, 'ثبت برگشت تأیید نشد. دوباره سوابق رسید را بررسی کنید.');
+            $this->notice($bot, 'ثبت اصلاحیه تأیید نشد. دوباره سوابق رسید را بررسی کنید.');
 
             return;
         }
         Cache::forget($key);
-        $this->notice($bot, 'برگشت رسید #'.$draft['claim'].' ثبت شد. شماره سند اصلاحی: #'.$id);
+        $this->notice($bot, ($restore ? 'بازگردانی' : 'برگشت').' رسید #'.$draft['claim'].' ثبت شد. شماره سند اصلاحی: #'.$id);
     }
 
     public function show(Nutgram $bot, string $claim): void
