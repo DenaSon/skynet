@@ -19,6 +19,7 @@ use App\Modules\Trial\Application\TrialAvailability;
 use App\Modules\Trial\Jobs\ProvisionFreeTrialJob;
 use App\Support\Health\NodeTcpProbe;
 use App\Support\Health\OperationalProbe;
+use App\Support\Health\QueueHealthRadarAlert;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -192,6 +193,10 @@ Schedule::command(DispatchQueueCheckJobsCommand::class)
 Schedule::command(ScheduleCheckHeartbeatCommand::class)
     ->everyTwoMinutes()->when(static fn (): bool => config('denagate_health.enabled') === true)
     ->withoutOverlapping(5);
+Schedule::call(static function (): void {
+    app(QueueHealthRadarAlert::class)->check();
+})->name('denagate:queue-health-radar')
+    ->everyTwoMinutes()->when(static fn (): bool => config('denagate_health.enabled') === true);
 Schedule::command('health:check --no-notification')
     ->everyTwoMinutes()->when(static fn (): bool => config('denagate_health.enabled') === true)
     ->withoutOverlapping(5);

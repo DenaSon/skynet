@@ -1,3 +1,7 @@
+## OPS-ALERT-02 — Queue health Radar alert (2026-12-14)
+
+Approved scope: use the existing registered Spatie queue check and configured Radar destination to send an urgent direct Telegram alert from the scheduler, without any queued dispatch. Evaluate every two minutes using the existing five-minute heartbeat threshold; a missing initial heartbeat receives a five-minute grace period. A shared cache lock and group-scoped incident marker suppress repeated alerts; send recovery after a healthy check. An explicit transport rejection can be retried after ten minutes; an ambiguous response is logged but not replayed automatically. The monitor inherits the current check's default-queue scope and the existing health, notification and operational alert gates. No worker restart, financial operation, schema or dependency changes. A shared cache, running scheduler and Telegram connectivity remain operational prerequisites. Verify outage, deduplication, recovery, new incident, disabled gates, fallback and transport failure with tests; real Radar delivery and deployment acceptance remain separate.
+
 ## NW-05 — phase 2A
 
 Move verified same-server DNS and direct Host addresses to one destination, preserving proxy flags. Ambiguous membership, contradictory links, pending allocations and peer collisions stop the operation. Roll back by reverting this change. No schema changes.
