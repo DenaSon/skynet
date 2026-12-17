@@ -180,7 +180,8 @@ final readonly class SalesSubscriptionsUi
         $lines = ['<b>👥 سرویس‌های مشتریان</b>', '', $overview, ''];
         $html = '<h4>👥 سرویس‌های مشتریان</h4><p>'.$overview.'</p>';
         $keyboard = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('🔎 جستجوی مشتری', callback_data: 'sales:subs:search:start', style: ButtonStyle::PRIMARY));
+            ->addRow(InlineKeyboardButton::make('🔎 جستجوی مشتری', callback_data: 'sales:subs:search:start', style: ButtonStyle::PRIMARY),
+                InlineKeyboardButton::make('📡 وضعیت سرویس‌ها', callback_data: 'sales:health:'.$cursor));
         $detailButtons = [];
         if ($page->items === []) {
             $empty = $cursor === '0' ? 'هنوز سرویسی برای این حساب ثبت نشده است.' : 'مورد دیگری در این صفحه وجود ندارد.';
