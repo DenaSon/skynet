@@ -83,8 +83,9 @@ final readonly class SalesReceiptRecoveryUi
 
         try {
             $this->clear($telegramId);
-            if ($this->duplicate($photo->file_unique_id)) {
-                $this->notice($bot, 'این تصویر قبلاً ثبت شده یا قابل استفاده نیست. وضعیت پرداخت را در سوابق خرید یا اعتبار من بررسی کنید.');
+            $duplicate = $this->duplicateNotice($actor->userId, $photo->file_unique_id);
+            if ($duplicate !== null) {
+                $this->notice($bot, $duplicate);
 
                 return;
             }
@@ -155,7 +156,7 @@ final readonly class SalesReceiptRecoveryUi
             if ($action === 'confirm' && $value === '0' && $draft['selected'] !== null) {
                 $selected = $draft['selected'];
                 $target = $this->target($actor, $selected['kind'], $selected['id']);
-                if ($target === $selected && ! $this->duplicate($draft['file_unique_id'])) {
+                if ($target === $selected && $this->duplicateNotice($actor->userId, $draft['file_unique_id']) === null) {
                     // Consume before submitting; the original message ID and fingerprint
                     // retain the existing receipt idempotency and cross-flow guards.
                     $this->clear($telegramId);
@@ -238,7 +239,10 @@ final readonly class SalesReceiptRecoveryUi
         $this->render($bot, "<b>📷 تصویر شما دریافت شد</b>\nاین تصویر هنوز ثبت نشده است. رسید مربوط به کدام پرداخت است؟\n۱۵ دقیقه از زمان ارسال تصویر فرصت دارید.", $keyboard);
     }
 
-    /** @param Draft $draft @param Target $target */
+    /**
+     * @param  Draft  $draft
+     * @param  Target  $target
+     */
     private function showConfirmation(Nutgram $bot, int $telegramId, array $draft, array $target): void
     {
         $draft['selected'] = $target;
@@ -296,7 +300,7 @@ final readonly class SalesReceiptRecoveryUi
         return $query->select('id', 'total_price_rials', 'product_name', 'traffic_gb', 'duration_days');
     }
 
-    /** @return ?Target */
+    /** @return Target|null */
     private function target(TelegramActor $actor, string $kind, int $id): ?array
     {
         $row = $this->query($actor, $kind)?->where('id', $id)->first();
@@ -317,13 +321,41 @@ final readonly class SalesReceiptRecoveryUi
         ];
     }
 
-    private function duplicate(string $uniqueId): bool
+    private function duplicateNotice(int $buyerId, string $uniqueId): ?string
     {
         $fingerprint = hash('sha256', $uniqueId);
+        $claim = DB::table('sales_bank_payment_claims')->where('photo_fingerprint', $fingerprint)
+            ->first(['buyer_user_id', 'status']);
+        if ($claim !== null) {
+            return (int) $claim->buyer_user_id === $buyerId
+                ? $this->receiptStatus((string) $claim->status)
+                : 'این تصویر قابل ثبت نیست. لطفاً تصویر رسید معتبر دیگری بفرستید.';
+        }
+        if (! Schema::hasTable('billing_topup_photos')) {
+            return null;
+        }
+        $topup = DB::table('billing_topup_photos as photos')
+            ->join('billing_topups as topups', 'topups.id', '=', 'photos.topup_id')
+            ->join('billing_wallets as wallets', 'wallets.id', '=', 'topups.wallet_id')
+            ->where('photos.photo_fingerprint', $fingerprint)->first(['wallets.user_id', 'topups.status']);
 
-        return DB::table('sales_bank_payment_claims')->where('photo_fingerprint', $fingerprint)->exists()
-            || (Schema::hasTable('billing_topup_photos')
-                && DB::table('billing_topup_photos')->where('photo_fingerprint', $fingerprint)->exists());
+        if ($topup === null) {
+            return null;
+        }
+
+        return (int) $topup->user_id === $buyerId
+            ? $this->receiptStatus((string) $topup->status)
+            : 'این تصویر قابل ثبت نیست. لطفاً تصویر رسید معتبر دیگری بفرستید.';
+    }
+
+    private function receiptStatus(string $status): string
+    {
+        return match ($status) {
+            'submitted' => 'این رسید قبلاً ثبت شده و در انتظار بررسی مدیر است. نیازی به ارسال مجدد نیست.',
+            'approved' => 'این رسید قبلاً تأیید شده است. پرداخت مجدد انجام ندهید؛ وضعیت سفارش یا اعتبار را بررسی کنید.',
+            'rejected' => 'این رسید قبلاً ثبت و رد شده است. وضعیت پرداخت را بررسی کنید و در صورت نیاز تصویر دیگری بفرستید.',
+            default => 'این تصویر قبلاً ثبت شده است. وضعیت پرداخت را از سوابق خرید یا اعتبار من بررسی کنید.',
+        };
     }
 
     private function actor(int $telegramId): ?TelegramActor
@@ -334,7 +366,7 @@ final readonly class SalesReceiptRecoveryUi
             ? $actor : null;
     }
 
-    /** @return ?Draft */
+    /** @return Draft|null */
     private function draft(int $telegramId): ?array
     {
         /** @var Draft|null $draft */
