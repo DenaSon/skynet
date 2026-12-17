@@ -575,6 +575,7 @@ it('keeps Sales identity, navigation and buyer routes isolated from Admin callba
         'callback:sales:checkout:phone:cancel',
         'callback:sales:checkout:orders:simple',
         'callback:sales:checkout:orders',
+        'callback:sales:checkout:history:{filter}:{cursor}',
         'callback:sales:checkout:view:{id}',
         'callback:sales:payment:start:{id}',
         'callback:sales:payment:receipt:{id}',
