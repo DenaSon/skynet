@@ -881,7 +881,10 @@ final readonly class SalesHomeUi
             ));
         }
         $this->pendingBuilder->forget($buyerId);
-        app(SalesReceiptRecoveryUi::class)->clear($buyerId);
+        $telegramId = $bot === null ? null : $this->privateUser->id($bot);
+        if ($telegramId !== null) {
+            app(SalesReceiptRecoveryUi::class)->clear($telegramId);
+        }
         Cache::forget(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$buyerId));
         Cache::forget(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$buyerId));
         Cache::forget(TelegramBotContext::current()->cacheKey('telegram:wallet:topup:'.$buyerId));
