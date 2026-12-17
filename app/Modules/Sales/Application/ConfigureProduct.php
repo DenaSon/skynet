@@ -7,7 +7,7 @@ use Illuminate\Validation\ValidationException;
 
 final class ConfigureProduct
 {
-    public const MAX_GB = 500;
+    public const MAX_GB = 1000;
 
     public function handle(string $slug, string $name, int $minGb = 1, int $maxGb = 100, bool $active = true): void
     {
@@ -23,7 +23,7 @@ final class ConfigureProduct
         }
 
         if ($minGb < 1 || $maxGb > self::MAX_GB || $minGb > $maxGb) {
-            throw ValidationException::withMessages(['traffic' => 'Volume limits must be between 1 and 500 GB.']);
+            throw ValidationException::withMessages(['traffic' => 'Volume limits must be between 1 and 1000 GB.']);
         }
 
         DB::table('sales_products')->updateOrInsert(
