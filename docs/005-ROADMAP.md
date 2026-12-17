@@ -1,3 +1,7 @@
+## UX-08 — reseller service follow-up (2026-12-18; operator-approved)
+
+Improve the existing Sales Bot bounded health view only: reseller directory shortcut on the same cursor, priority display of verified 72-hour expiry and actionable results within the checked page, previous/next and explicit same-page recheck/back. Reuse the optional owner-scoped reverse cursor from UX-07; keep existing read cap, remote ownership/identity checks, counts and thresholds. No automatic checks from the directory, off-page scan, scheduler, provider write, financial action or dependency/schema changes. Verify priority order and remaining time, current cursor details/back, explicit retry, unchanged member access, same-snapshot native fallback and exactly bounded GETs. Source CI and actual device acceptance separate. UX-09 remains a separate phase.
+
 ## UX-07 — reseller service directory (2026-12-18; operator-approved)
 
 Compact Rich RTL directory and HTML fallback, six owned services per page, previous/next cursor navigation and direct customer search. Preserve existing status semantics, actions and callbacks; no new Provider requests, writes, dependency, migration or finance changes. Verify three-page traversal with interleaved foreign rows, empty/stale cursor, escaping, repeated labels, Rich transport fallback and unchanged member behavior. CI and live device acceptance remain separate. UX-08 (service health entry and presentation) and UX-09 (purchase history) remain separate phases.
