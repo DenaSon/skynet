@@ -745,7 +745,7 @@ final readonly class SalesCheckoutUi
             .($payable && $balance !== null && $balance < $order->totalPriceRials
                 ? $this->shortfallText($balance, $order->totalPriceRials) : '')
             .($card !== null && $walletEligible
-                ? "\nشماره کارت: {$card}\nپس از واریز، «ارسال رسید پرداخت» را انتخاب کنید." : '')
+                ? "\nشماره کارت: {$card}\nپس از واریز، «ارسال رسید پرداخت» را انتخاب کنید یا عکس رسید را همین‌جا بفرستید." : '')
             ."\n\n".($isReseller && $payable
                 ? ($walletEligible
                     ? 'اعتبار کافی است. برای خرید، «پرداخت از اعتبار» را انتخاب کنید.'
