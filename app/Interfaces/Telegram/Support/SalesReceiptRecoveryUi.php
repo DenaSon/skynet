@@ -216,7 +216,7 @@ final readonly class SalesReceiptRecoveryUi
             return;
         }
         if (count($targets) === 1 && $page === 0 && ! $more) {
-            $this->showConfirmation($bot, $telegramId, $draft, $targets[0]);
+            $this->showConfirmation($bot, $telegramId, $draft, $targets[0], false);
 
             return;
         }
@@ -243,7 +243,7 @@ final readonly class SalesReceiptRecoveryUi
      * @param  Draft  $draft
      * @param  Target  $target
      */
-    private function showConfirmation(Nutgram $bot, int $telegramId, array $draft, array $target): void
+    private function showConfirmation(Nutgram $bot, int $telegramId, array $draft, array $target, bool $canChooseAnother = true): void
     {
         $draft['selected'] = $target;
         $this->save($telegramId, $draft);
@@ -257,9 +257,11 @@ final readonly class SalesReceiptRecoveryUi
             ."\nمبلغ: <b>".TelegramUi::tomanPersian($target['amount'])." تومان</b>\n\n"
             .'تصویر هنوز ثبت نشده است؛ فقط پس از تأیید شما برای بررسی ارسال می‌شود. ۱۵ دقیقه از زمان ارسال تصویر فرصت دارید.';
         $keyboard = InlineKeyboardMarkup::make()
-            ->addRow(InlineKeyboardButton::make('✅ تأیید و ثبت رسید', callback_data: $this->data('confirm', $draft['token']), style: ButtonStyle::SUCCESS))
-            ->addRow(InlineKeyboardButton::make('◀️ انتخاب پرداخت دیگر', callback_data: $this->data('page', $draft['token'])))
-            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: $this->data('cancel', $draft['token'])));
+            ->addRow(InlineKeyboardButton::make('✅ تأیید و ثبت رسید', callback_data: $this->data('confirm', $draft['token']), style: ButtonStyle::SUCCESS));
+        if ($canChooseAnother) {
+            $keyboard->addRow(InlineKeyboardButton::make('◀️ انتخاب پرداخت دیگر', callback_data: $this->data('page', $draft['token'])));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: $this->data('cancel', $draft['token'])));
         $this->render($bot, $text, $keyboard);
     }
 
@@ -275,7 +277,9 @@ final readonly class SalesReceiptRecoveryUi
 
             return DB::table('billing_topups')->where('status', 'pending')
                 ->whereIn('wallet_id', DB::table('billing_wallets')->where('user_id', $actor->userId)->select('id'))
-                ->select('id', 'amount_rials');
+                ->whereNotExists(static function (Builder $photos): void {
+                    $photos->selectRaw('1')->from('billing_topup_photos')->whereColumn('topup_id', 'billing_topups.id');
+                })->select('id', 'amount_rials');
         }
         if ($kind !== 'order' || in_array('reseller', $actor->roles, true)
             || config('sales.manual_bank_review_enabled', false) !== true) {
