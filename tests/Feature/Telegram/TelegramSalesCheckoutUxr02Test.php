@@ -1281,7 +1281,6 @@ it('keeps terminal orders and approved receipt inconsistencies out of checkout',
     Http::assertNothingSent();
 })->with([false, true]);
 
-
 /** @return array<string, mixed> */
 function ux06Draft(int $telegramId): array
 {
