@@ -151,11 +151,11 @@ final readonly class ManualPaymentUi
             Cache::forget(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$actor->userId));
 
             if ($receiptRequested) {
-                Cache::put(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$actor->userId), $order->id, now()->addMinutes(10));
+                Cache::put(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$actor->userId), $order->id, now()->addMinutes(15));
                 Cache::put(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$actor->userId), $order->id, now()->addHour());
 
                 $this->renderPayment($bot,
-                    "<b>📷 ارسال رسید پرداخت #{$order->id}</b>\n\nلطفاً عکس رسید واریز را در همین گفت‌وگو بفرستید.\n<blockquote>۱۰ دقیقه فرصت دارید. ثبت رسید به‌معنای تأیید واریز نیست.</blockquote>",
+                    "<b>📷 ارسال رسید پرداخت #{$order->id}</b>\n\nلطفاً عکس رسید واریز را در همین گفت‌وگو بفرستید.\n<blockquote>۱۵ دقیقه فرصت دارید. ثبت رسید به‌معنای تأیید واریز نیست.</blockquote>",
                     InlineKeyboardMarkup::make()
                         ->addRow(InlineKeyboardButton::make('◀️ بازگشت به پرداخت', callback_data: 'sales:payment:start:'.$order->id))
                         ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home')),
@@ -260,23 +260,24 @@ final readonly class ManualPaymentUi
     {
         $actor = $this->actor($bot);
 
-        if ($actor === null || config('sales.manual_bank_review_enabled', false) !== true) {
+        if ($actor === null) {
+            return;
+        }
+
+        $sales = TelegramBotContext::current()->key === TelegramBotContext::SALES;
+        if (config('sales.manual_bank_review_enabled', false) !== true) {
+            if ($sales) {
+                app(SalesReceiptRecoveryUi::class)->offer($bot);
+            }
+
             return;
         }
 
         $orderId = $this->cachedOrderId(Cache::get(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$actor->userId)));
 
         if ($orderId === null) {
-            $recent = TelegramBotContext::current()->key === TelegramBotContext::SALES
-                ? $this->cachedOrderId(Cache::get(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$actor->userId)))
-                : null;
-            if ($recent !== null) {
-                $receipt = $this->payments->latestReceiptStatus(
-                    SubscriptionViewer::telegram((int) $this->private->id($bot)), $recent,
-                );
-                $this->notice($bot, $receipt === 'submitted'
-                    ? 'رسید این سفارش قبلاً دریافت شده؛ منتظر بررسی مدیر باشید.'
-                    : 'زمان دریافت رسید تمام شده است. از «سوابق خرید» ادامه پرداخت را باز کنید.');
+            if ($sales) {
+                app(SalesReceiptRecoveryUi::class)->offer($bot);
             }
 
             return;
@@ -292,12 +293,18 @@ final readonly class ManualPaymentUi
             return;
         }
 
+        $this->submitPhoto($bot, $actor, $orderId, $photo->file_id, $photo->file_unique_id, $messageId);
+    }
+
+    /** Reuse the canonical receipt submission and notification path after explicit selection. */
+    public function submitPhoto(Nutgram $bot, TelegramActor $actor, int $orderId, string $fileId, string $fileUniqueId, int $messageId): void
+    {
         try {
             $claimId = $this->payments->submit(
                 SubscriptionViewer::telegram($this->private->id($bot)),
                 $orderId,
-                $photo->file_id,
-                $photo->file_unique_id,
+                $fileId,
+                $fileUniqueId,
                 $messageId,
                 TelegramBotContext::current()->key,
             );
