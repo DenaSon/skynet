@@ -181,6 +181,7 @@ it('lets a reseller name their service in Sales Bot and displays escaped labels 
                 && ! str_contains($html, 'سرویس #')
                 && ! str_contains($html, 'علی & <دوست>')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
+                && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
                 && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === 'جزئیات 1'
                 && count($keyboard['inline_keyboard'][1]) === 1
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:')
@@ -667,6 +668,7 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
                 && str_contains($html, 'کل سرویس‌ها: <b>13</b>')
                 && str_contains($html, 'وضعیت‌های این فهرست از سوابق داخلی‌اند')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
+                && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[12]}:0"
                 && str_contains($callbacks, "sales:subs:list:{$orders[7]}")
                 && ! str_contains($callbacks, 'sales:subs:list:0')
@@ -739,6 +741,7 @@ it('falls back to the same owned reseller service rows and actions when Rich tra
                 && str_contains($text, 'پلن نمایندگی · 10 گیگ · 30 روز')
                 && str_contains($text, 'فعال ثبت‌شده')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
+                && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
                 && str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:checkout:orders');
         }, index: 2);
@@ -761,7 +764,8 @@ it('renders ordinary member services as Rich while retaining every native detail
                 && str_contains($html, 'وضعیت ثبت‌شده:')
                 && ! str_contains($html, '👥 سرویس‌های مشتریان')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
-                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:search:start');
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:search:start')
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:health:');
         }, index: 1);
     Http::assertNothingSent();
 });
