@@ -1,3 +1,7 @@
+## UX-08 — page-local health navigation (2026-12-18)
+
+The existing six-item reseller health Action accepts an optional previous-cursor flag (false by default), using the existing ListMyServices boundary. Only Telegram opts in; the Mini App's read policy and row order remain unchanged. The Sales presenter prioritizes the same verified rows without changing the Action's status/count logic, order IDs, 72-hour/7-day thresholds or RW reads. The directory shortcut and return/detail cursors are local; no automatic health reads from browsing. Explicit recheck uses the existing health callback and bounded GETs. Rich fallback reuses the already-read snapshot. No new cache, routes, scheduler, dependency, migration, settlement or mutation. Device acceptance remains separate.
+
 ## UX-07 — Sales reseller list navigation (2026-12-18)
 
 The reseller service directory uses the existing local ListMyServices ownership boundary and a single optional bounded reverse-cursor read for older pages. A nullable previousBeforeOrderId defaults to null for existing callers; 0 means the newest page. No new cache, routes or Provider GETs. Rich and native views use the same local snapshot and preserve purchase, history, Home, search and service details. Recorded active status is not a live check. Ordinary member, Admin and Mini App behavior remains unchanged.
