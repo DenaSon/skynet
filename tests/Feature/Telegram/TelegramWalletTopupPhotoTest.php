@@ -376,3 +376,40 @@ it('shows green in-content topup amounts, a single green add-credit action and a
     expect(DB::table('billing_journals')->count())->toBe(0);
     Http::assertNothingSent();
 });
+
+it('recovers a reseller topup photo sent on the payment page without another upload', function (): void {
+    Role::findOrCreate('reseller', 'web');
+    $buyer = User::factory()->create();
+    $buyer->syncRoles(['reseller']);
+    $bot = wallet02Bot(985190, $buyer);
+    $bot->hearCallbackQueryData('sales:wallet:topup')->reply();
+    $bot->hearCallbackQueryData('sales:wallet:topup:quick:1000000')->reply();
+    $topup = (int) DB::table('billing_topups')->sole()->id;
+
+    $bot->hearMessage(['message_id' => 901, 'photo' => [
+        ['file_id' => 'recovery-topup-original', 'file_unique_id' => 'recovery-topup-original-unique', 'width' => 400, 'height' => 400],
+    ]])->reply()->assertCalled('sendMessage');
+    $key = TelegramBotContext::current()->cacheKey('telegram:receipt:recovery:985190');
+    $first = Cache::get($key);
+    expect($first['selected']['id'])->toBe($topup)
+        ->and($first['selected']['kind'])->toBe('topup')
+        ->and(DB::table('billing_topup_photos')->count())->toBe(0);
+
+    // A replacement photo invalidates the first confirmation.
+    $bot->hearMessage(['message_id' => 902, 'photo' => [
+        ['file_id' => 'recovery-topup-replacement', 'file_unique_id' => 'recovery-topup-replacement-unique', 'width' => 400, 'height' => 400],
+    ]])->reply()->assertCalled('sendMessage');
+    $second = Cache::get($key);
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$first['token'].':0')->reply();
+    expect(DB::table('billing_topup_photos')->count())->toBe(0);
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$second['token'].':0')->reply()->assertCalled('editMessageText');
+
+    $photo = DB::table('billing_topup_photos')->sole();
+    expect((int) $photo->topup_id)->toBe($topup)
+        ->and($photo->telegram_message_key)->toBe('tg:sales:topup:985190:902')
+        ->and($photo->photo_fingerprint)->toBe(hash('sha256', 'recovery-topup-replacement-unique'))
+        ->and(DB::table('billing_topups')->value('status'))->toBe('submitted')
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('billing_postings')->count())->toBe(0);
+    Http::assertNothingSent();
+});
