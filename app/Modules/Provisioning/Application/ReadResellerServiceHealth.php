@@ -35,10 +35,10 @@ final readonly class ReadResellerServiceHealth
     /**
      * @return array{
      *  total:int,localActive:int,checked:int,active:int,expired:int,attention:int,unknown:int,expiringSoon:int,
-     *  nextBeforeOrderId:?int,rows:list<array{orderId:int,name:string,status:string,action:string,remainingSeconds:?int}>
+     *  nextBeforeOrderId:?int,previousBeforeOrderId:?int,rows:list<array{orderId:int,name:string,status:string,action:string,remainingSeconds:?int}>
      * }
      */
-    public function handle(SubscriptionViewer $viewer, ?int $beforeOrderId = null, ?SubscriptionCursorPage $visiblePage = null): array
+    public function handle(SubscriptionViewer $viewer, ?int $beforeOrderId = null, ?SubscriptionCursorPage $visiblePage = null, bool $includePrevious = false): array
     {
         $buyerId = $this->authorize->userId($viewer);
         if (! $this->buyers->isReseller($buyerId)) {
@@ -48,7 +48,7 @@ final readonly class ReadResellerServiceHealth
         $counts = $this->services->counts($viewer);
         // A web search may supply its own server-resolved, owned six-item page.
         // The same per-service GET still independently verifies ownership.
-        $page = $visiblePage ?? $this->services->handle($viewer, self::PAGE_SIZE, $beforeOrderId);
+        $page = $visiblePage ?? $this->services->handle($viewer, self::PAGE_SIZE, $beforeOrderId, includePrevious: $includePrevious);
         if (count($page->items) > self::PAGE_SIZE) {
             throw new \InvalidArgumentException('Too many services for a health page.');
         }
@@ -136,6 +136,7 @@ final readonly class ReadResellerServiceHealth
             'unknown' => $unknown,
             'expiringSoon' => $expiringSoon,
             'nextBeforeOrderId' => $page->nextBeforeOrderId,
+            'previousBeforeOrderId' => $page->previousBeforeOrderId,
             'rows' => $rows,
         ];
     }

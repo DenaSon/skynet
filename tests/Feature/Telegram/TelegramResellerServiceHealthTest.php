@@ -274,7 +274,7 @@ it('bounds remote checks to six latest services and keeps unauthorized users and
     Http::assertSentCount(6);
 });
 
-it('renders a compact RTL status table without redundant refresh', function (): void {
+it('renders a compact RTL status table with explicit page recheck and return navigation', function (): void {
     $buyer = rshUser();
     $order = rshOrder($buyer);
     app(ManageResellerServiceLabels::class)->save($buyer->id, $order, 'علی <دوست> &');
@@ -300,7 +300,9 @@ it('renders a compact RTL status table without redundant refresh', function (): 
                 && ! str_contains($html, 'علی <دوست> &')
                 && ! str_contains($html, 'private-health.test')
                 && str_contains($buttons, "sales:subs:view:{$order}:0")
-                && ! str_contains($buttons, 'sales:health:0')
+                && str_contains($buttons, 'sales:health:0')
+                && str_contains($buttons, 'sales:subs:list:0')
+                && ! str_contains($html, 'Provider')
                 && ! str_contains($buttons, 'sales:health:simple:0')
                 && str_contains($buttons, 'sales:report:30')
                 && str_contains($buttons, 'sales:home');
@@ -314,7 +316,8 @@ it('renders a compact RTL status table without redundant refresh', function (): 
                 && str_contains((string) ($data['text'] ?? ''), 'بررسی لحظه‌ای')
                 && str_contains((string) ($data['text'] ?? ''), 'نیازمند پیگیری')
                 && ! str_contains((string) ($data['text'] ?? ''), '<table')
-                && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:health:0');
+                && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:health:0')
+                && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:list:0');
         }, index: 1);
     Http::assertSentCount(2);
 });
@@ -457,4 +460,106 @@ it('keeps 72-hour counts page-local without reordering or fetching off-page subs
         ->and($second['nextBeforeOrderId'])->toBeNull()
         ->and(array_column($second['rows'], 'orderId'))->toBe(array_reverse(array_slice($orders, 0, 2)));
     Http::assertSentCount(8);
+});
+
+it('prioritizes only the checked page, preserves exact detail cursors and never checks services on list navigation', function (): void {
+    $buyer = rshUser();
+    $foreign = rshUser();
+    $orders = [];
+    for ($i = 0; $i < 8; $i++) {
+        $orders[] = rshOrder($buyer);
+        rshOrder($foreign);
+    }
+    $foreignOrder = rshOrder($foreign);
+    $bot = rshBot($buyer, 981028);
+    $responses = [];
+    foreach ($orders as $index => $order) {
+        $overrides = match ($index) {
+            0 => ['expireAt' => now()->addHours(3)->toIso8601String()],
+            2 => ['expireAt' => now()->addHour()->toIso8601String()],
+            3 => ['status' => 'DISABLED'],
+            4 => ['expireAt' => now()->addHours(2)->toIso8601String()],
+            default => [],
+        };
+        $responses['https://rw-health.test/api/users/'.($order + 2300)] = Http::response([
+            'response' => rshRemote($order, $overrides),
+        ]);
+    }
+    Http::fake($responses);
+
+    $bot->hearCallbackQueryData('sales:subs:list:0')->reply()
+        ->assertRaw(static function (NutgramRequest $request): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+
+            return ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0';
+        }, index: 1);
+    Http::assertNothingSent();
+
+    $bot->hearCallbackQueryData('sales:health:0')->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($orders): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+            $buttons = $keyboard['inline_keyboard'];
+            $html = rshRich($request);
+
+            return ($buttons[0][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[2]}:0"
+                && ($buttons[1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[4]}:0"
+                && ($buttons[2][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[3]}:0"
+                && ($buttons[3][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[7]}:0"
+                && ($buttons[4][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[6]}:0"
+                && ($buttons[5][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[5]}:0"
+                && ($buttons[6][0]['callback_data'] ?? null) === "sales:health:{$orders[2]}"
+                && str_contains($html, 'انقضا تا ۳ روز (فقط این صفحه): <b>2</b>')
+                && str_contains($html, 'در اولویت نمایش‌اند');
+        }, index: 1);
+    Http::assertSentCount(6);
+    Http::assertNotSent(static fn ($request): bool => in_array($request->url(), [
+        'https://rw-health.test/api/users/'.($orders[0] + 2300),
+        'https://rw-health.test/api/users/'.($orders[1] + 2300),
+        'https://rw-health.test/api/users/'.($foreignOrder + 2300),
+    ], true));
+
+    $cursor = $orders[2];
+    $bot->hearCallbackQueryData('sales:subs:list:'.$cursor)->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+
+            return ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:'.$cursor;
+        }, index: 1);
+    Http::assertSentCount(6);
+
+    // Force Telegram Rich delivery failure: fallback must reuse this same
+    // checked snapshot and cursor without another Provider request.
+    $bot->hearCallbackQueryData('sales:health:'.$cursor)
+        ->willReceive(true)
+        ->willReceive([], false)
+        ->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertCalled('editMessageText', 2)
+        ->assertRaw(static function (NutgramRequest $request) use ($orders, $cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+            $buttons = $keyboard['inline_keyboard'];
+            $text = (string) ($data['text'] ?? '');
+
+            return ! isset($data['rich_message'])
+                && ($data['parse_mode'] ?? null) === 'HTML'
+                && ($buttons[0][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[0]}:{$cursor}"
+                && ($buttons[1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[1]}:{$cursor}"
+                && ($buttons[2][0]['callback_data'] ?? null) === 'sales:health:0'
+                && ($buttons[3][0]['callback_data'] ?? null) === 'sales:health:'.$cursor
+                && ($buttons[4][0]['callback_data'] ?? null) === 'sales:subs:list:'.$cursor
+                && str_contains($text, 'انقضا تا ۳ روز (فقط این صفحه): 1')
+                && ! str_contains($text, 'private-health.test');
+        }, index: 2);
+    Http::assertSentCount(8);
+
+    $bot->hearCallbackQueryData('sales:health:'.$cursor)->reply()->assertCalled('editMessageText');
+    Http::assertSentCount(10);
+    $bot->hearCallbackQueryData('sales:subs:list:'.$cursor)->reply()->assertCalled('editMessageText');
+    Http::assertSentCount(10);
+    Http::assertSent(static fn ($request): bool => $request->method() === 'GET');
+    Http::assertNotSent(static fn ($request): bool => $request->method() !== 'GET');
 });

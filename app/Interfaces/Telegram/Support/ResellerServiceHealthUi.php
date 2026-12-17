@@ -48,9 +48,11 @@ final readonly class ResellerServiceHealthUi
             $page = $this->health->handle(
                 SubscriptionViewer::telegram($id),
                 $cursor === '0' ? null : (int) $cursor,
+                includePrevious: true,
             );
         } catch (Throwable) {
-            $this->render($bot, 'گزارش وضعیت سرویس‌ها فعلاً در دسترس نیست. دوباره تلاش کنید.', $this->back());
+            $this->render($bot, 'گزارش وضعیت سرویس‌ها فعلاً در دسترس نیست. دوباره تلاش کنید.',
+                $this->back($cursor)->addRow(InlineKeyboardButton::make('🔄 تلاش مجدد', callback_data: 'sales:health:'.$cursor)));
 
             return;
         }
@@ -83,7 +85,20 @@ final readonly class ResellerServiceHealthUi
             $html .= '<p>سرویسی در این صفحه پیدا نشد.</p>';
             $lines[] = 'سرویسی در این صفحه پیدا نشد.';
         }
-        foreach ($page['rows'] as $index => $item) {
+        // Prioritize only the already verified rows of this page. Keep the
+        // directory's cursor/order IDs and the underlying health counters intact.
+        $rows = $page['rows'];
+        usort($rows, static fn (array $left, array $right): int => [
+            $left['remainingSeconds'] ?? PHP_INT_MAX,
+            $left['action'] === '' ? 1 : 0,
+        ] <=> [
+            $right['remainingSeconds'] ?? PHP_INT_MAX,
+            $right['action'] === '' ? 1 : 0,
+        ]);
+        if ($rows !== []) {
+            $lines[] = 'موارد نزدیک انقضا و نیازمند پیگیری همین صفحه در اولویت نمایش‌اند.';
+        }
+        foreach ($rows as $index => $item) {
             $position = $index + 1;
             $remaining = $item['remainingSeconds'] === null
                 ? '' : '⏳ '.self::remainingLabel($item['remainingSeconds']).' تا انقضا';
@@ -92,26 +107,36 @@ final readonly class ResellerServiceHealthUi
                 $lines[] = '↳ '.TelegramUi::escape($item['action']);
             }
             if ($remaining !== '') {
-                $lines[] = $remaining;
+                $lines[] = '<b>'.$remaining.'</b>';
             }
             $lines[] = '';
             $html .= '<tr><td><b>'.$position.'. '.TelegramUi::escape($item['name']).'</b></td>'
                 .'<td>'.TelegramUi::escape($item['status'])
                 .($item['action'] === '' ? '' : '<br>↳ '.TelegramUi::escape($item['action']))
-                .($remaining === '' ? '' : '<br>'.$remaining)
+                .($remaining === '' ? '' : '<br><b>'.$remaining.'</b>')
                 .'</td></tr>';
             $buttons->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                callback_data: 'sales:subs:view:'.$item['orderId'].':0'));
+                callback_data: 'sales:subs:view:'.$item['orderId'].':'.$cursor));
         }
 
         if ($page['rows'] !== []) {
-            $html .= '</table><p>برای مشاهده وضعیت کامل یا بررسی تمدید، «جزئیات» هر سرویس را انتخاب کنید.</p>';
+            $html .= '</table><p>موارد نزدیک انقضا و نیازمند پیگیری همین صفحه در اولویت نمایش‌اند. برای مشاهده وضعیت کامل یا بررسی تمدید، «جزئیات» هر سرویس را انتخاب کنید.</p>';
         }
 
-        if ($page['nextBeforeOrderId'] !== null) {
-            $buttons->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
-                callback_data: 'sales:health:'.$page['nextBeforeOrderId']));
+        $navigation = [];
+        if ($page['previousBeforeOrderId'] !== null) {
+            $navigation[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: 'sales:health:'.$page['previousBeforeOrderId']);
         }
+        if ($page['nextBeforeOrderId'] !== null) {
+            $navigation[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: 'sales:health:'.$page['nextBeforeOrderId']);
+        }
+        if ($navigation !== []) {
+            $buttons->addRow(...$navigation);
+        }
+        if ($rows !== []) {
+            $buttons->addRow(InlineKeyboardButton::make('🔄 بررسی مجدد همین صفحه', callback_data: 'sales:health:'.$cursor));
+        }
+        $buttons->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:list:'.$cursor));
         $lines[] = '<blockquote>آمار و انقضای نزدیک فقط برای همین صفحه است (حداکثر ۶ سرویس). '
             .'اگر استعلامی ممکن نباشد، «نامشخص» نمایش داده می‌شود؛ وضعیت داخلی به‌معنای تأیید لحظه‌ای نیست. '
             .'«نیازمند پیگیری» می‌تواند شامل سرویس فعال با حجم یا اعتبار رو به پایان باشد.</blockquote>';
@@ -123,7 +148,7 @@ final readonly class ResellerServiceHealthUi
             $html .= '<details><summary>ℹ️ درباره وضعیت‌ها</summary><p>'
                 .'استعلام زنده و شمارنده انقضای نزدیک فقط همین صفحه را پوشش می‌دهد (حداکثر ۶ سرویس). '
                 .'اگر دریافت وضعیت ممکن نباشد، «نامشخص» نشان داده می‌شود. '
-                .'فعال‌بودن در سوابق داخلی، تأیید لحظه‌ای Provider نیست. '
+                .'فعال‌بودن در سوابق داخلی، تأیید وضعیت لحظه‌ای نیست. '
                 .'نیازمند پیگیری ممکن است شامل سرویس فعالی باشد که به پایان حجم یا زمان نزدیک است.'
                 .'</p></details>';
             $plainButtons = clone $buttons;
@@ -163,9 +188,10 @@ final readonly class ResellerServiceHealthUi
         return $minutes.' دقیقه';
     }
 
-    private function back(): InlineKeyboardMarkup
+    private function back(string $cursor = '0'): InlineKeyboardMarkup
     {
         return InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('◀️ بازگشت به سرویس‌ها', callback_data: 'sales:subs:list:'.$cursor))
             ->addRow(InlineKeyboardButton::make('📊 گزارش‌های من', callback_data: 'sales:report:30'))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
     }
