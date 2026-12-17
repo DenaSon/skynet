@@ -15,6 +15,7 @@ use App\Modules\Sales\Application\ManagePlanPricing;
 use App\Modules\Sales\Application\ManagePlans;
 use App\Modules\Sales\Application\ManageResellerServiceLabels;
 use App\Modules\Sales\Application\ManualBankPayments;
+use App\Modules\Sales\Application\OrderReader;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
 use App\Modules\Sales\Application\SettleWalletOrder;
@@ -1439,5 +1440,89 @@ it('gives a clear no-payment notice with purchase and recovery shortcuts', funct
     expect(Cache::has(TelegramBotContext::current()->cacheKey('telegram:receipt:recovery:973185')))->toBeFalse()
         ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0)
         ->and(DB::table('billing_topup_photos')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('filters by current owned receipt state and retains protected older payment orders without reopening checkout', function (): void {
+    $data = uxr02Plan();
+    $buyer = User::factory()->create();
+    $bot = uxr02Bot(973186, $buyer);
+    $orders = [];
+    foreach (['unpaid', 'submitted', 'approved', 'rejected_receipt', 'paid', 'fulfilled', 'rejected', 'refunded', 'stale'] as $state) {
+        $bot->hearCallbackQueryData('catalog:detail:'.$data['plan'].':1')->reply();
+        $orders[$state] = (int) DB::table('sales_orders')->where('buyer_user_id', $buyer->id)->max('id');
+    }
+    expect(array_unique($orders))->toHaveCount(9);
+    foreach (['paid', 'fulfilled', 'rejected', 'refunded'] as $state) {
+        DB::table('sales_orders')->where('id', $orders[$state])->update(['status' => $state]);
+    }
+    DB::table('sales_orders')->whereIn('id', [$orders['submitted'], $orders['approved'], $orders['stale']])
+        ->update(['created_at' => now()->subHours(49)]);
+    $claim = static function (int $order, string $status, string $suffix) use ($buyer): void {
+        DB::table('sales_bank_payment_claims')->insert([
+            'sales_order_id' => $order,
+            'buyer_user_id' => $buyer->id,
+            'photo_encrypted' => 'test-only',
+            'photo_fingerprint' => hash('sha256', 'ux09-'.$suffix),
+            'telegram_message_key' => 'tg:sales:973186:'.$suffix,
+            'source_bot_key' => 'sales',
+            'status' => $status,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    };
+    $claim($orders['submitted'], 'rejected', '901');
+    $claim($orders['submitted'], 'submitted', '902');
+    $claim($orders['approved'], 'approved', '903');
+    $claim($orders['rejected_receipt'], 'rejected', '904');
+    $reader = app(OrderReader::class);
+    $expected = [
+        'unpaid' => [$orders['rejected_receipt'], $orders['unpaid']],
+        'review' => [$orders['approved'], $orders['submitted']],
+        'paid' => [$orders['paid']],
+        'done' => [$orders['fulfilled']],
+        'other' => [$orders['refunded'], $orders['rejected']],
+    ];
+    foreach ($expected as $filter => $ids) {
+        $page = $reader->pagePlanHistory($buyer->id, filter: $filter);
+        expect(array_column($page->orders, 'id'))->toBe($ids);
+        $bot->hearCallbackQueryData('sales:checkout:history:'.$filter.':0')->reply()->assertRaw(
+            static function (Request $request) use ($ids): bool {
+                $body = uxr02Payload($request);
+                $buttons = collect($body['reply_markup']['inline_keyboard'])->flatten(1);
+                $callbacks = $buttons->pluck('callback_data')->filter(static fn ($value): bool => is_string($value)
+                    && str_starts_with($value, 'sales:checkout:view:'))->values()->all();
+
+                return $callbacks === array_map(static fn (int $id): string => 'sales:checkout:view:'.$id, $ids);
+            }, index: 1,
+        );
+    }
+
+    expect($reader->pagePlanHistory($buyer->id)->orders)->toHaveCount(8)
+        ->and($reader->findPlan($buyer->id, $orders['stale'])->id)->toBe($orders['stale']);
+    $bot->hearCallbackQueryData('sales:checkout:history:review:0')->reply()->assertRaw(
+        static function (Request $request): bool {
+            $body = uxr02Payload($request);
+            $rich = $body['rich_message'] ?? [];
+            if (is_string($rich)) {
+                $rich = json_decode($rich, true, flags: JSON_THROW_ON_ERROR);
+            }
+            $html = (string) ($rich['html'] ?? '');
+
+            return str_contains($html, 'رسید ثبت شد؛ در انتظار بررسی مدیر')
+                && str_contains($html, 'رسید تأیید شده؛ وضعیت سفارش نیازمند بررسی')
+                && ! str_contains($html, 'ادامه پرداخت');
+        }, index: 1,
+    );
+    // Reclassification is read fresh; no stale cached filter.
+    DB::table('sales_bank_payment_claims')->where('sales_order_id', $orders['submitted'])
+        ->where('status', 'submitted')->update(['status' => 'rejected']);
+    expect(array_column($reader->pagePlanHistory($buyer->id, filter: 'review')->orders, 'id'))
+        ->toBe([$orders['approved']])
+        ->and(array_column($reader->pagePlanHistory($buyer->id, filter: 'unpaid')->orders, 'id'))
+        ->toBe([$orders['rejected_receipt'], $orders['unpaid']])
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0)
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(4)
+        ->and(DB::table('billing_journals')->count())->toBe(0);
     Http::assertNothingSent();
 });
