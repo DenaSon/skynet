@@ -27,6 +27,72 @@ final class OrderReader
     {
         app(ResolveSalesBuyer::class)->isReseller($buyerId);
 
+        return $this->purchaseHistoryQuery($buyerId)->orderByDesc('sales_orders.id')->limit(10)->get()
+            ->map(fn (object $row): OrderDetails => $this->map($row))->all();
+    }
+
+    /**
+     * Sales Bot purchase history includes both new purchases and renewals.
+     * Filtering uses the same latest owned receipt as the displayed status.
+     */
+    public function pagePlanHistory(int $buyerId, int $limit = 10, ?int $beforeOrderId = null, string $filter = 'all'): OrderCursorPage
+    {
+        $this->assertActiveBuyer($buyerId);
+
+        if ($limit < 1 || $limit > 50 || ($beforeOrderId !== null && $beforeOrderId < 1)
+            || ! in_array($filter, ['all', 'unpaid', 'review', 'paid', 'done', 'other'], true)) {
+            throw ValidationException::withMessages(['page' => 'Invalid order history pagination.']);
+        }
+
+        $query = $this->purchaseHistoryQuery($buyerId);
+        if (in_array($filter, ['unpaid', 'review'], true)) {
+            $query->where('sales_orders.status', 'pending_payment');
+            $latestProtected = static function (Builder $claims): void {
+                $claims->selectRaw('1')->from('sales_bank_payment_claims as current_claim')
+                    ->whereColumn('current_claim.sales_order_id', 'sales_orders.id')
+                    ->whereColumn('current_claim.buyer_user_id', 'sales_orders.buyer_user_id')
+                    ->whereIn('current_claim.status', ['submitted', 'approved'])
+                    ->where('current_claim.id', '=', static function (Builder $latest): void {
+                        $latest->select('claims.id')->from('sales_bank_payment_claims as claims')
+                            ->whereColumn('claims.sales_order_id', 'sales_orders.id')
+                            ->whereColumn('claims.buyer_user_id', 'sales_orders.buyer_user_id')
+                            ->orderByDesc('claims.id')->limit(1);
+                    });
+            };
+            if ($filter === 'review') {
+                $query->whereExists($latestProtected);
+            } else {
+                $query->whereNotExists($latestProtected);
+            }
+        } elseif ($filter === 'paid') {
+            $query->where('sales_orders.status', 'paid');
+        } elseif ($filter === 'done') {
+            $query->where('sales_orders.status', 'fulfilled');
+        } elseif ($filter === 'other') {
+            $query->whereNotIn('sales_orders.status', ['pending_payment', 'paid', 'fulfilled']);
+        }
+
+        $previous = null;
+        if ($beforeOrderId !== null) {
+            // Same filtered, owner-scoped keyset as the forward page.
+            $boundary = (clone $query)->where('sales_orders.id', '>=', $beforeOrderId)
+                ->orderBy('sales_orders.id')->offset($limit)->limit(1)->value('sales_orders.id');
+            $previous = (int) ($boundary ?? 0);
+            $query->where('sales_orders.id', '<', $beforeOrderId);
+        }
+
+        $rows = $query->orderByDesc('sales_orders.id')->limit($limit + 1)->get();
+        $orders = $rows->take($limit)->map(fn (object $row): OrderDetails => $this->map($row))->all();
+
+        return new OrderCursorPage(
+            orders: array_values($orders),
+            nextBeforeOrderId: $rows->count() > $limit ? $orders[array_key_last($orders)]->id : null,
+            previousBeforeOrderId: $previous,
+        );
+    }
+
+    private function purchaseHistoryQuery(int $buyerId): Builder
+    {
         return $this->visibleInPurchaseLists(
             DB::table('sales_orders')->where('buyer_user_id', $buyerId)->whereNotNull('plan_id'),
             'sales_orders',
@@ -36,8 +102,7 @@ final class OrderReader
                 ->whereColumn('claims.sales_order_id', 'sales_orders.id')
                 ->whereColumn('claims.buyer_user_id', 'sales_orders.buyer_user_id')
                 ->orderByDesc('claims.id')->limit(1),
-        ])->orderByDesc('sales_orders.id')->limit(10)->get()
-            ->map(fn (object $row): OrderDetails => $this->map($row))->all();
+        ]);
     }
 
     /** @return list<OrderDetails> */
