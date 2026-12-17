@@ -1,3 +1,7 @@
+## UX-07 — Sales reseller list navigation (2026-12-18)
+
+The reseller service directory uses the existing local ListMyServices ownership boundary and a single optional bounded reverse-cursor read for older pages. A nullable previousBeforeOrderId defaults to null for existing callers; 0 means the newest page. No new cache, routes or Provider GETs. Rich and native views use the same local snapshot and preserve purchase, history, Home, search and service details. Recorded active status is not a live check. Ordinary member, Admin and Mini App behavior remains unchanged.
+
 ## UX-06 — recover unarmed Sales receipt images (2026-12-18)
 
 Customer feedback: sending a receipt directly or before the explicit photo step could be silently ignored. Keep the existing armed intake and reuse its canonical submission/outbox logic. Recovery stores only the original Telegram photo identifiers and owner-bound choice metadata in Sales-scoped cache for 15 minutes; no binary download or new persisted evidence until confirmation. Fresh role/owned payable destination checks and original photo message ID/fingerprint remain mandatory. One target gets a confirmation; multiple targets require selection then confirmation; zero targets gives explicit non-registration and purchase/history/credit/support/Home. Existing credit, bank review, activation and Provider behavior are unchanged. Explicit Sales receipt photo windows are 15 minutes; original Admin and unrelated draft timeouts remain unchanged. No migration or dependency; live acceptance is separate.
