@@ -76,7 +76,7 @@ final class OrderReader
         if ($beforeOrderId !== null) {
             // Same filtered, owner-scoped keyset as the forward page.
             $boundary = (clone $query)->where('sales_orders.id', '>=', $beforeOrderId)
-                ->orderBy('sales_orders.id')->offset($limit)->limit(1)->value('sales_orders.id');
+                ->select('sales_orders.id')->orderBy('sales_orders.id')->offset($limit)->limit(1)->value('sales_orders.id');
             $previous = (int) ($boundary ?? 0);
             $query->where('sales_orders.id', '<', $beforeOrderId);
         }
