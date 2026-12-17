@@ -152,7 +152,6 @@ final readonly class ManualPaymentUi
 
             if ($receiptRequested) {
                 Cache::put(TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$actor->userId), $order->id, now()->addMinutes(15));
-                Cache::put(TelegramBotContext::current()->cacheKey('telegram:payphoto:recent:'.$actor->userId), $order->id, now()->addHour());
 
                 $this->renderPayment($bot,
                     "<b>📷 ارسال رسید پرداخت #{$order->id}</b>\n\nلطفاً عکس رسید واریز را در همین گفت‌وگو بفرستید.\n<blockquote>۱۵ دقیقه فرصت دارید. ثبت رسید به‌معنای تأیید واریز نیست.</blockquote>",
