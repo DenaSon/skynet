@@ -368,7 +368,7 @@ final readonly class WalletTopupUi
         if ($instructions !== '') {
             $message .= "\n".TelegramUi::escape(mb_substr($instructions, 0, 350));
         }
-        $message .= "\n\nپس از واریز، دکمه <b>ارسال رسید شارژ</b> را بزنید."
+        $message .= "\n\nپس از واریز، دکمه <b>ارسال رسید شارژ</b> را بزنید یا عکس رسید را همین‌جا بفرستید."
             ."\n<blockquote>حداکثر مبلغ هر واریز ۱۰ میلیون تومان است؛ ارسال رسید به‌معنای تأیید پرداخت نیست.</blockquote>";
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(TelegramUi::copy($card, '📋 کپی شماره کارت'), TelegramUi::copy((string) $toman, '📋 کپی مبلغ'))
