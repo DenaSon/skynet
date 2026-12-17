@@ -1280,3 +1280,165 @@ it('keeps terminal orders and approved receipt inconsistencies out of checkout',
         ->and(app(ViewWallet::class)->handle($buyer->id)->balanceRials)->toBe(1_500_000);
     Http::assertNothingSent();
 })->with([false, true]);
+
+
+/** @return array<string, mixed> */
+function ux06Draft(int $telegramId): array
+{
+    $draft = Cache::get(TelegramBotContext::current()->cacheKey('telegram:receipt:recovery:'.$telegramId));
+    expect($draft)->toBeArray();
+
+    return $draft;
+}
+
+function ux06Photo(Nutgram $bot, int $messageId, string $suffix): void
+{
+    $bot->hearMessage(['message_id' => $messageId, 'photo' => [
+        ['file_id' => 'recovery-file-'.$suffix, 'file_unique_id' => 'recovery-unique-'.$suffix, 'width' => 400, 'height' => 400],
+    ]])->reply()->assertCalled('sendMessage');
+}
+
+it('recovers a direct purchase photo after fourteen minutes and submits the original image exactly once', function (): void {
+    $plan = uxr02Plan()['plan'];
+    $buyer = User::factory()->create();
+    $bot = uxr02Bot(973180, $buyer);
+    $bot->hearCallbackQueryData("catalog:detail:{$plan}:1")->reply();
+    $order = (int) DB::table('sales_orders')->sole()->id;
+
+    ux06Photo($bot, 801, 'one-order');
+    $draft = ux06Draft(973180);
+    expect($draft['selected']['id'])->toBe($order)
+        ->and($draft['selected']['kind'])->toBe('order')
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0);
+    $this->travel(14)->minutes();
+    $callback = 'sales:receipt:recover:confirm:'.$draft['token'].':0';
+    $bot->hearCallbackQueryData($callback)->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData($callback)->reply()->assertCalled('editMessageText');
+
+    $claim = DB::table('sales_bank_payment_claims')->sole();
+    expect((int) $claim->sales_order_id)->toBe($order)
+        ->and($claim->telegram_message_key)->toBe('tg:sales:973180:801')
+        ->and($claim->photo_fingerprint)->toBe(hash('sha256', 'recovery-unique-one-order'))
+        ->and($claim->status)->toBe('submitted');
+    ux06Photo($bot, 802, 'one-order');
+    expect(DB::table('sales_bank_payment_claims')->count())->toBe(1)
+        ->and(DB::table('sales_orders')->value('status'))->toBe('pending_payment')
+        ->and(DB::table('billing_journals')->count())->toBe(0)
+        ->and(DB::table('provisioning_operations')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('offers only owned eligible destinations and requires a separate confirmation for a selected topup', function (): void {
+    config()->set('billing.topups_enabled', true);
+    $plan = uxr02Plan()['plan'];
+    $buyer = User::factory()->create();
+    $other = User::factory()->create();
+    $bot = uxr02Bot(973181, $buyer);
+    $otherBot = uxr02Bot(973182, $other);
+    $bot->hearCallbackQueryData("catalog:detail:{$plan}:1")->reply();
+    $order = (int) DB::table('sales_orders')->where('buyer_user_id', $buyer->id)->value('id');
+    $topup = app(RequestTopup::class)->handle($buyer->id, 10_000_000, 'ux06:owned');
+    $foreign = app(RequestTopup::class)->handle($other->id, 20_000_000, 'ux06:foreign');
+
+    ux06Photo($bot, 803, 'multi');
+    $draft = ux06Draft(973181);
+    expect($draft['selected'])->toBeNull();
+
+    $bot->hearCallbackQueryData('sales:receipt:recover:topup:'.$draft['token'].':'.$foreign)->reply()->assertCalled('editMessageText');
+    $otherBot->hearCallbackQueryData('sales:receipt:recover:order:'.$draft['token'].':'.$order)->reply()->assertCalled('editMessageText');
+    expect(ux06Draft(973181)['selected'])->toBeNull();
+
+    $bot->hearCallbackQueryData('sales:receipt:recover:topup:'.$draft['token'].':'.$topup)->reply()->assertCalled('editMessageText');
+    $selected = ux06Draft(973181);
+    expect($selected['token'])->not->toBe($draft['token'])
+        ->and($selected['selected']['id'])->toBe($topup)
+        ->and(DB::table('billing_topup_photos')->count())->toBe(0)
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0);
+
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$draft['token'].':0')->reply()->assertCalled('editMessageText');
+    expect(DB::table('billing_topup_photos')->count())->toBe(0);
+
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$selected['token'].':0')->reply()->assertCalled('editMessageText');
+    $photo = DB::table('billing_topup_photos')->sole();
+    expect((int) $photo->topup_id)->toBe($topup)
+        ->and($photo->telegram_message_key)->toBe('tg:sales:topup:973181:803')
+        ->and(DB::table('billing_topups')->where('id', $topup)->value('status'))->toBe('submitted')
+        ->and(DB::table('billing_topups')->where('id', $foreign)->value('status'))->toBe('pending')
+        ->and(DB::table('sales_orders')->where('id', $order)->value('status'))->toBe('pending_payment')
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('expires recovery at fifteen minutes without extending it on selection and refuses stale confirmations', function (): void {
+    config()->set('billing.topups_enabled', true);
+    $plan = uxr02Plan()['plan'];
+    $buyer = User::factory()->create();
+    $bot = uxr02Bot(973183, $buyer);
+    $bot->hearCallbackQueryData("catalog:detail:{$plan}:1")->reply();
+    $order = (int) DB::table('sales_orders')->value('id');
+    app(RequestTopup::class)->handle($buyer->id, 10_000_000, 'ux06:expiry');
+
+    ux06Photo($bot, 804, 'expiry');
+    $draft = ux06Draft(973183);
+    $this->travel(14)->minutes();
+    $bot->hearCallbackQueryData('sales:receipt:recover:order:'.$draft['token'].':'.$order)->reply();
+    $selected = ux06Draft(973183);
+    expect($selected['expires_at'])->toBe($draft['expires_at']);
+    $this->travel(2)->minutes();
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$selected['token'].':0')->reply()->assertCalled('editMessageText');
+
+    ux06Photo($bot, 805, 'fresh');
+    $fresh = ux06Draft(973183);
+    $bot->hearCallbackQueryData('sales:receipt:recover:order:'.$fresh['token'].':'.$order)->reply();
+    $chosen = ux06Draft(973183);
+    $bot->hearText('/cancel')->reply();
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$chosen['token'].':0')->reply()->assertCalled('editMessageText');
+
+    expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
+        ->and(DB::table('billing_topup_photos')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('does not register an image against an order that becomes unavailable or changes buyer role', function (bool $changeRole): void {
+    $plan = uxr02Plan()['plan'];
+    $buyer = User::factory()->create();
+    $bot = uxr02Bot(973184, $buyer);
+    $bot->hearCallbackQueryData("catalog:detail:{$plan}:1")->reply();
+    $order = (int) DB::table('sales_orders')->value('id');
+    ux06Photo($bot, 806, 'changed');
+    $draft = ux06Draft(973184);
+    if ($changeRole) {
+        Role::findOrCreate('reseller', 'web');
+        $buyer->syncRoles(['reseller']);
+    } else {
+        DB::table('sales_orders')->where('id', $order)->update(['status' => 'rejected']);
+    }
+    $bot->hearCallbackQueryData('sales:receipt:recover:confirm:'.$draft['token'].':0')->reply()->assertCalled('editMessageText');
+    expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0);
+    Http::assertNothingSent();
+})->with([false, true]);
+
+it('gives a clear no-payment notice with purchase and recovery shortcuts', function (): void {
+    $buyer = User::factory()->create();
+    $bot = uxr02Bot(973185, $buyer);
+    $bot->hearMessage(['message_id' => 807, 'photo' => [
+        ['file_id' => 'no-order-file', 'file_unique_id' => 'no-order-unique', 'width' => 400, 'height' => 400],
+    ]])->reply()->assertCalled('sendMessage')->assertRaw(static function (Request $request): bool {
+        $body = uxr02Payload($request);
+        $keyboard = json_encode($body['reply_markup'], JSON_THROW_ON_ERROR);
+
+        return str_contains((string) $body['text'], 'رسید شما ثبت نشد')
+            && str_contains($keyboard, 'sales:buy')
+            && str_contains($keyboard, 'sales:checkout:orders')
+            && str_contains($keyboard, 'sales:wallet')
+            && str_contains($keyboard, 'sales:support')
+            && str_contains($keyboard, 'sales:home');
+    });
+    expect(Cache::has(TelegramBotContext::current()->cacheKey('telegram:receipt:recovery:973185')))->toBeFalse()
+        ->and(DB::table('sales_bank_payment_claims')->count())->toBe(0)
+        ->and(DB::table('billing_topup_photos')->count())->toBe(0);
+    Http::assertNothingSent();
+});
