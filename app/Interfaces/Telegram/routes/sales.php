@@ -10,6 +10,7 @@ use App\Interfaces\Telegram\Support\SalesCheckoutUi;
 use App\Interfaces\Telegram\Support\SalesHomeUi;
 use App\Interfaces\Telegram\Support\SalesLiveEntry;
 use App\Interfaces\Telegram\Support\SalesPanelRequestUi;
+use App\Interfaces\Telegram\Support\SalesReceiptRecoveryUi;
 use App\Interfaces\Telegram\Support\SalesSubscriptionsUi;
 use App\Interfaces\Telegram\Support\SalesSupportUi;
 use App\Interfaces\Telegram\Support\SalesTrialUi;
@@ -19,6 +20,7 @@ use SergiX44\Nutgram\Nutgram;
 /** @var Nutgram $bot */
 $bot->middleware(function (Nutgram $bot, $next): void {
     app(SalesTrialUi::class)->retireOnNavigation($bot);
+    app(SalesReceiptRecoveryUi::class)->retireOnNavigation($bot);
     $next($bot);
 });
 // Sales-only identity, customer navigation and existing checkout handlers.
@@ -448,6 +450,10 @@ $bot->onCallbackQueryData('sales:payment:start:{id}', function (Nutgram $bot, st
 $bot->onCallbackQueryData('sales:payment:receipt:{id}', function (Nutgram $bot, string $id): void {
     app(ManualPaymentUi::class)->requestReceipt($bot, $id);
 });
+
+$bot->onCallbackQueryData('sales:receipt:recover:{action}:{token}:{value}', function (Nutgram $bot, string $action, string $token, string $value): void {
+    app(SalesReceiptRecoveryUi::class)->callback($bot, $action, $token, $value);
+})->where('action', 'page|order|topup|confirm|cancel')->where('token', '[a-f0-9]{16}')->where('value', '[0-9]{1,15}');
 
 $bot->onPhoto(function (Nutgram $bot): void {
     if (app(WalletTopupUi::class)->photo($bot)) {
