@@ -416,7 +416,7 @@ it('keeps receipt input private, scoped to Sales, expiring and cancelable withou
     $otherBot->hearCallbackQueryData('sales:checkout:view:'.$order)->reply()->assertCalled('editMessageText');
     $otherBot->hearMessage(['message_id' => 99, 'photo' => [
         ['file_id' => 'unauthorized-photo', 'file_unique_id' => 'unauthorized-id', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0);
 
     $key = TelegramBotContext::current()->cacheKey('telegram:payphoto:'.$buyer->id);
@@ -430,7 +430,7 @@ it('keeps receipt input private, scoped to Sales, expiring and cancelable withou
         ->and(Cache::get('telegram:payphoto:'.$buyer->id))->toBe(999);
     $bot->hearCallbackQueryData('sales:checkout:view:'.$order)->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:payment:receipt:'.$order)->reply()->assertCalled('editMessageText');
-    $this->travel(11)->minutes();
+    $this->travel(16)->minutes();
     $bot->hearMessage(['message_id' => 100, 'photo' => [
         ['file_id' => 'expired-photo', 'file_unique_id' => 'expired-id', 'width' => 400, 'height' => 400],
     ]])->reply()->assertCalled('sendMessage');
@@ -448,7 +448,7 @@ it('takes a photo directly without requiring a reply and never turns repeat rece
     expect(Cache::has($key))->toBeFalse();
     $bot->hearMessage(['message_id' => 59, 'photo' => [
         ['file_id' => 'before-button-photo', 'file_unique_id' => 'before-button-unique', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0);
     $bot->hearCallbackQueryData('sales:payment:receipt:'.$order)->reply()->assertCalled('editMessageText');
     expect(Cache::has($key))->toBeTrue();
@@ -646,7 +646,7 @@ it('keeps the existing switch from purchase receipt intake to wallet top-up work
     Http::assertNothingSent();
 });
 
-it('recognizes numeric-string recent orders after the active receipt window expires', function (): void {
+it('recovers numeric-string recent orders after the active receipt window expires', function (): void {
     $plan = uxr02Plan()['plan'];
     $buyer = User::factory()->create();
     $bot = uxr02Bot(973109, $buyer);
@@ -661,9 +661,9 @@ it('recognizes numeric-string recent orders after the active receipt window expi
 
     $bot->hearMessage(['message_id' => 106, 'photo' => [
         ['file_id' => 'stale-member-photo-106', 'file_unique_id' => 'stale-member-unique-106', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertReplyText(
-        'زمان دریافت رسید تمام شده است. از «سوابق خرید» ادامه پرداخت را باز کنید.'
-    );
+    ]])->reply()->assertCalled('sendMessage')->assertRaw(static function (Request $request): bool {
+        return str_contains((string) (uxr02Payload($request)['text'] ?? ''), 'تصویر هنوز ثبت نشده است');
+    });
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0);
     Http::assertNothingSent();
 });
@@ -678,7 +678,7 @@ it('rejects malformed cached order identifiers without submitting an unauthorize
     Cache::put($key, $invalid, now()->addMinutes(10));
     $bot->hearMessage(['message_id' => 107, 'photo' => [
         ['file_id' => 'invalid-member-photo-107', 'file_unique_id' => 'invalid-member-unique-107', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
 
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
         ->and(DB::table('telegram_notification_deliveries')->count())->toBe(0)
@@ -1045,7 +1045,7 @@ it('returns from receipt input to the payment screen without leaving a live phot
     expect(Cache::has($key))->toBeFalse();
     $bot->hearMessage(['message_id' => 610, 'photo' => [
         ['file_id' => 'after-back-photo-id', 'file_unique_id' => 'after-back-photo-unique', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0);
 
