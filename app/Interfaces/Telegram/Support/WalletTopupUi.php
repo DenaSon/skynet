@@ -148,7 +148,7 @@ final readonly class WalletTopupUi
         $toman = intdiv((int) $pending->amount_rials, 10);
         Cache::put($this->key($userId), [
             'step' => 'payment', 'topup_id' => (int) $pending->id, 'amount_toman' => $toman,
-        ] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
+        ] + $this->orderContext($sourceOrderId), now()->addMinutes(15));
         $this->showPayment($bot, (int) $pending->id, $toman, $sourceOrderId);
     }
 
@@ -247,7 +247,7 @@ final readonly class WalletTopupUi
         }
         Cache::put($this->key($userId), [
             'step' => 'photo', 'topup_id' => (int) $topupId, 'amount_toman' => (int) $state['amount_toman'],
-        ] + $this->orderContext($this->sourceOrderId($state)), now()->addMinutes(10));
+        ] + $this->orderContext($this->sourceOrderId($state)), now()->addMinutes(15));
         $keyboard = InlineKeyboardMarkup::make();
         $card = app(ManualPaymentUi::class)->cardNumber();
         if ($card !== null) {
@@ -259,7 +259,7 @@ final readonly class WalletTopupUi
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
         $this->addOrderBack($keyboard, $this->sourceOrderId($state));
         $this->render($bot,
-            "<b>📷 ارسال رسید شارژ #{$topupId}</b>\n\nمبلغ: <b>".TelegramUi::tomanPersian((int) $pending->amount_rials)." تومان</b>\n\nلطفاً یک عکس معمولی از رسید واریز را همین‌جا بفرستید.\n<blockquote>رسید برای بررسی مدیر ارسال می‌شود؛ تا زمان تأیید، اعتبار تغییری نمی‌کند.</blockquote>",
+            "<b>📷 ارسال رسید شارژ #{$topupId}</b>\n\nمبلغ: <b>".TelegramUi::tomanPersian((int) $pending->amount_rials)." تومان</b>\n\nلطفاً یک عکس معمولی از رسید واریز را همین‌جا بفرستید.\n<blockquote>۱۵ دقیقه فرصت دارید. رسید برای بررسی مدیر ارسال می‌شود؛ تا زمان تأیید، اعتبار تغییری نمی‌کند.</blockquote>",
             $keyboard,
         );
     }
@@ -349,7 +349,7 @@ final readonly class WalletTopupUi
         $sourceOrderId = is_array($state) ? $this->sourceOrderId($state) : null;
         Cache::put($this->key($userId), [
             'step' => 'payment', 'topup_id' => $id, 'amount_toman' => $toman,
-        ] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
+        ] + $this->orderContext($sourceOrderId), now()->addMinutes(15));
         $this->showPayment($bot, $id, $toman, $sourceOrderId);
     }
 
@@ -368,7 +368,7 @@ final readonly class WalletTopupUi
         if ($instructions !== '') {
             $message .= "\n".TelegramUi::escape(mb_substr($instructions, 0, 350));
         }
-        $message .= "\n\nپس از واریز، دکمه <b>ارسال رسید شارژ</b> را بزنید."
+        $message .= "\n\nپس از واریز، دکمه <b>ارسال رسید شارژ</b> را بزنید یا عکس رسید را همین‌جا بفرستید."
             ."\n<blockquote>حداکثر مبلغ هر واریز ۱۰ میلیون تومان است؛ ارسال رسید به‌معنای تأیید پرداخت نیست.</blockquote>";
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(TelegramUi::copy($card, '📋 کپی شماره کارت'), TelegramUi::copy((string) $toman, '📋 کپی مبلغ'))
@@ -391,7 +391,7 @@ final readonly class WalletTopupUi
             return false;
         }
         if (($state['step'] ?? null) === 'payment') {
-            $this->notice($bot, 'برای ارسال عکس ابتدا دکمه «📷 ارسال رسید شارژ» را بزنید.');
+            app(SalesReceiptRecoveryUi::class)->offer($bot);
 
             return true;
         }
@@ -408,29 +408,35 @@ final readonly class WalletTopupUi
             return true;
         }
 
+        $this->submitPhoto($bot, $userId, $state['topup_id'], $photo->file_id, $photo->file_unique_id, $messageId, $this->sourceOrderId($state));
+
+        return true;
+    }
+
+    /** Reuse the canonical top-up evidence and outbox transaction. */
+    public function submitPhoto(Nutgram $bot, int $userId, int $topupId, string $fileId, string $fileUniqueId, int $messageId, ?int $sourceOrderId = null): void
+    {
         try {
-            DB::transaction(function () use ($userId, $state, $bot, $photo, $messageId): void {
+            DB::transaction(function () use ($userId, $topupId, $bot, $fileId, $fileUniqueId, $messageId): void {
                 $this->photos->handle(
-                    $userId, $state['topup_id'], (int) $this->private->id($bot),
-                    $photo->file_id, $photo->file_unique_id, $messageId,
+                    $userId, $topupId, (int) $this->private->id($bot),
+                    $fileId, $fileUniqueId, $messageId,
                 );
-                $this->notifications->submitted($state['topup_id']);
+                $this->notifications->submitted($topupId);
             });
         } catch (AuthorizationException|ValidationException|UniqueConstraintViolationException) {
-            if ($this->pendingTopup($userId, $state['topup_id']) === null) {
+            if ($this->pendingTopup($userId, $topupId) === null) {
                 Cache::forget($this->key($userId));
                 $this->notice($bot, 'رسید این شارژ قبلاً ثبت شده یا درخواست بسته شده است. وضعیت را در اعتبار من بررسی کنید.');
             } else {
                 $this->notice($bot, 'این تصویر قبلاً استفاده شده یا معتبر نیست. عکس رسید دیگری بفرستید.');
             }
 
-            return true;
+            return;
         }
 
         Cache::forget($this->key($userId));
-        $this->notice($bot, "<b>🕘 رسید شارژ #{$state['topup_id']} ثبت شد</b>\n\nوضعیت: <b>در انتظار بررسی</b>\nاعتبار پس از تأیید واریز توسط مدیر اضافه می‌شود. تا آن زمان موجودی تغییری نمی‌کند.", $this->sourceOrderId($state));
-
-        return true;
+        $this->notice($bot, "<b>🕘 رسید شارژ #{$topupId} ثبت شد</b>\n\nوضعیت: <b>در انتظار بررسی</b>\nاعتبار پس از تأیید واریز توسط مدیر اضافه می‌شود. تا آن زمان موجودی تغییری نمی‌کند.", $sourceOrderId);
     }
 
     public function invalidInput(Nutgram $bot): bool

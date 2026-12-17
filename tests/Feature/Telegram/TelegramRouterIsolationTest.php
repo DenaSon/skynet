@@ -578,6 +578,7 @@ it('keeps Sales identity, navigation and buyer routes isolated from Admin callba
         'callback:sales:checkout:view:{id}',
         'callback:sales:payment:start:{id}',
         'callback:sales:payment:receipt:{id}',
+        'callback:sales:receipt:recover:{action}:{token}:{value}',
         'photo:*',
         'command:subscriptions',
         'callback:sales:subs:list:{cursor}',

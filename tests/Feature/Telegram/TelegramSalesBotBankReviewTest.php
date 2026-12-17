@@ -149,7 +149,7 @@ it('does not expose receipt submission or accept forged pending payment while th
         ->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:payment:receipt:'.$data['order'])->reply()
         ->assertCalled('editMessageText');
-    sb04Photo($bot, 55, false);
+    sb04Photo($bot, 55);
 
     expect(DB::table('sales_bank_payment_claims')->count())->toBe(0)
         ->and(DB::table('sales_orders')->where('id', $data['order'])->value('status'))->toBe('pending_payment')
@@ -193,7 +193,7 @@ it('limits Sales receipts to owner managed-plan orders and private chats, even w
     $otherBot = sb04Bot(974098);
     $otherBot->hearCallbackQueryData('sales:payment:start:'.$data['order'])->reply()->assertCalled('editMessageText');
     $otherBot->hearCallbackQueryData('sales:payment:receipt:'.$data['order'])->reply()->assertCalled('editMessageText');
-    sb04Photo($otherBot, 56, false);
+    sb04Photo($otherBot, 56);
     expect(fn () => app(ManualBankPayments::class)->latestReceiptStatus(
         SubscriptionViewer::telegram(974098), $data['order'],
     ))->toThrow(ValidationException::class);

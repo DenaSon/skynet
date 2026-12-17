@@ -1,3 +1,7 @@
+## UX-06 — direct photo receipt recovery (2026-12-18)
+
+In the private Sales Bot, when a photo arrives outside an armed receipt step, explicitly explain that it has not yet been registered. Show the owned payable order or top-up for confirmation, or a bounded paginated choice of eligible payments followed by a separate confirmation; never guess a destination. With no eligible payment, show purchase, purchase history, credit, support and Home. Keep explicit receipt steps native, and use concise native verification/media prompts for recovery, not a new long structured dashboard. The original photo metadata expires 15 minutes after upload; selection never extends it. New photos, navigation and cancellation retire old confirmations. Duplicate owned evidence displays its current review status; foreign evidence discloses no details. Preserve existing explicit receipt and review paths and reseller wallet-only purchase policy. No AI, OCR, schema, payment settlement, wallet credit, or Provider mutation.
+
 ## NW-05 — address review
 
 Show each original DNS IPv4, destination and proxy mode in both private confirmation views.
