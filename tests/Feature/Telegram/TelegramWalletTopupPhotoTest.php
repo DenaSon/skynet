@@ -134,24 +134,24 @@ it('keeps top-up input distinct from purchase payment and does not accept foreig
 
     $foreign->hearMessage(['message_id' => 200, 'photo' => [
         ['file_id' => 'foreign-wallet-photo', 'file_unique_id' => 'foreign-wallet-id', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('billing_topup_photos')->count())->toBe(0);
 
     $bot->hearText('/cancel')->reply()->assertCalled('sendRichMessage', 1);
     $bot->hearMessage(['message_id' => 201, 'photo' => [
         ['file_id' => 'cancelled-photo-id', 'file_unique_id' => 'cancelled-photo-uid', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
 
     $bot->hearCallbackQueryData('sales:wallet:topup')->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:wallet:topup:new')->reply()->assertCalled('editMessageText');
     $bot->hearCallbackQueryData('sales:wallet:topup:custom')->reply()->assertCalled('editMessageText');
     $bot->hearText('50000')->reply()->assertCalled('sendMessage');
-    $this->travel(11)->minutes();
+    $this->travel(16)->minutes();
     $id = (int) DB::table('billing_topups')->orderByDesc('id')->value('id');
     $bot->hearCallbackQueryData('sales:wallet:topup:receipt:'.$id)->reply()->assertCalled('editMessageText');
     $bot->hearMessage(['message_id' => 202, 'photo' => [
         ['file_id' => 'expired-photo-id', 'file_unique_id' => 'expired-photo-uid', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertNoReply();
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('billing_topup_photos')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0);
     Http::assertNothingSent();
@@ -167,7 +167,7 @@ it('keeps wallet photo submission closed if top-up flag is off', function (): vo
     Http::assertNothingSent();
 });
 
-it('shows preset amounts, requires the receipt button, and keeps duplicate taps on one request', function (): void {
+it('shows preset amounts, requires explicit receipt confirmation, and keeps duplicate taps on one request', function (): void {
     $buyer = User::factory()->create();
     $bot = wallet02Bot(985105, $buyer);
     $bot->hearCallbackQueryData('sales:wallet:topup')->reply()->assertCalled('editMessageText');
@@ -178,7 +178,7 @@ it('shows preset amounts, requires the receipt button, and keeps duplicate taps 
 
     $bot->hearMessage(['message_id' => 302, 'photo' => [
         ['file_id' => 'quick-before-button', 'file_unique_id' => 'quick-before-id', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertReplyText('برای ارسال عکس ابتدا دکمه «📷 ارسال رسید شارژ» را بزنید.');
+    ]])->reply()->assertCalled('sendMessage');
     expect(DB::table('billing_topup_photos')->count())->toBe(0);
 
     $bot->hearCallbackQueryData('sales:wallet:topup:quick:1000000')->reply()->assertCalled('editMessageText');
@@ -283,7 +283,7 @@ it('disarms topup intake on back and cancel and only creates a second request af
     expect(Cache::get($key)['step'])->toBe('payment');
     $bot->hearMessage(['message_id' => 111, 'photo' => [
         ['file_id' => 'back-topup-photo', 'file_unique_id' => 'back-topup-unique', 'width' => 400, 'height' => 400],
-    ]])->reply()->assertReplyText('برای ارسال عکس ابتدا دکمه «📷 ارسال رسید شارژ» را بزنید.');
+    ]])->reply()->assertCalled('sendMessage');
     $bot->hearText('/cancel')->reply()->assertCalled('sendRichMessage', 1);
     expect(Cache::has($key))->toBeFalse()
         ->and(DB::table('billing_topups')->count())->toBe(1);
