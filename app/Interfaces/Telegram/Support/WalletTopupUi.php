@@ -49,7 +49,7 @@ final readonly class WalletTopupUi
         $context = $sourceOrderId === null ? [] : ['source_order_id' => $sourceOrderId, 'suggested_toman' => $suggestedToman];
         $pending = $this->pendingTopup($userId);
         if ($pending !== null) {
-            Cache::put($this->key($userId), ['step' => 'resume'] + $context, now()->addMinutes(15));
+            Cache::put($this->key($userId), ['step' => 'resume'] + $context, now()->addMinutes(10));
             $keyboard = InlineKeyboardMarkup::make()
                 ->addRow(InlineKeyboardButton::make('▶️ ادامه پرداخت', callback_data: 'sales:wallet:topup:resume:'.$pending->id, style: ButtonStyle::SUCCESS))
                 ->addRow(InlineKeyboardButton::make('➕ درخواست شارژ جدید', callback_data: 'sales:wallet:topup:new', style: ButtonStyle::PRIMARY))
@@ -100,7 +100,7 @@ final readonly class WalletTopupUi
         $suggestedToman = $suggestedToman !== null && $suggestedToman >= 10000 && $suggestedToman <= 10000000 ? $suggestedToman : null;
         Cache::put($this->key($userId), ['step' => 'choice'] + ($sourceOrderId === null ? [] : [
             'source_order_id' => $sourceOrderId, 'suggested_toman' => $suggestedToman,
-        ]), now()->addMinutes(15));
+        ]), now()->addMinutes(10));
         $keyboard = InlineKeyboardMarkup::make();
         if ($suggestedToman !== null) {
             $keyboard->addRow(InlineKeyboardButton::make(
@@ -178,7 +178,7 @@ final readonly class WalletTopupUi
             return;
         }
         $sourceOrderId = $this->sourceOrderId($state);
-        Cache::put($this->key($userId), ['step' => 'amount'] + $this->orderContext($sourceOrderId), now()->addMinutes(15));
+        Cache::put($this->key($userId), ['step' => 'amount'] + $this->orderContext($sourceOrderId), now()->addMinutes(10));
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('◀️ انتخاب مبلغ', callback_data: $sourceOrderId === null ? 'sales:wallet:topup' : 'sales:wallet:topup:shortfall:'.$sourceOrderId))
             ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:wallet:topup:cancel'));
@@ -437,7 +437,6 @@ final readonly class WalletTopupUi
 
         Cache::forget($this->key($userId));
         $this->notice($bot, "<b>🕘 رسید شارژ #{$topupId} ثبت شد</b>\n\nوضعیت: <b>در انتظار بررسی</b>\nاعتبار پس از تأیید واریز توسط مدیر اضافه می‌شود. تا آن زمان موجودی تغییری نمی‌کند.", $sourceOrderId);
-
     }
 
     public function invalidInput(Nutgram $bot): bool
