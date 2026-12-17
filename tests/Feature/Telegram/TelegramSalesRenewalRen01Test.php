@@ -494,3 +494,21 @@ it('never advertises an unavailable top-up action on an insufficient renewal', f
     expect(DB::table('sales_order_settlements')->count())->toBe(0);
     Http::assertNothingSent();
 });
+
+it('retains older pending renewals in the paginated unpaid purchase history', function (): void {
+    $data = ren01PendingResellerRenewal(true);
+    DB::table('sales_orders')->where('id', $data['renewal'])->update(['created_at' => now()->subHours(49)]);
+
+    $data['bot']->hearCallbackQueryData('sales:checkout:history:unpaid:0')->reply()
+        ->assertRaw(static function (NutgramRequest $request) use ($data): bool {
+            $payload = ren01Payload($request);
+            $buttons = collect($payload['reply_markup']['inline_keyboard'])->flatten(1)->keyBy('callback_data');
+
+            return $buttons->has('sales:checkout:view:'.$data['renewal'])
+                && str_contains(json_encode($payload['reply_markup'], JSON_THROW_ON_ERROR), 'sales:checkout:history:review:0');
+        }, index: 1);
+
+    expect(DB::table('sales_orders')->where('id', $data['renewal'])->value('status'))->toBe('pending_payment')
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+    Http::assertNothingSent();
+});
