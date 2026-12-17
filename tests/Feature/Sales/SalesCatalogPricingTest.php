@@ -63,8 +63,8 @@ it('quotes one through one hundred GB and rejects invalid volume or duration', f
     }
 });
 
-it('accepts one through five hundred GB for explicitly expanded products, preserving quotes and pending snapshots', function (): void {
-    app(ConfigureProduct::class)->handle('vpn-access', 'VPN Access', 1, 500);
+it('accepts one through one thousand GB for explicitly expanded products, preserving quotes and pending snapshots', function (): void {
+    app(ConfigureProduct::class)->handle('vpn-access', 'VPN Access', 1, 1000);
     app(ConfigureRate::class)->handle('vpn-access', 30, 100_000, 20_000);
     Role::findOrCreate('reseller', 'web');
 
@@ -72,25 +72,27 @@ it('accepts one through five hundred GB for explicitly expanded products, preser
     $reseller = User::factory()->create();
     $reseller->assignRole('reseller');
 
-    $public = app(CalculateQuote::class)->handle($direct->id, 'vpn-access', 30, 500);
-    $partner = app(CalculateQuote::class)->handle($reseller->id, 'vpn-access', 30, 500);
+    expect(app(CalculateQuote::class)->handle($reseller->id, 'vpn-access', 30, 1)->trafficGb)->toBe(1);
 
-    expect($public->trafficGb)->toBe(500)
-        ->and($public->publicPriceRials)->toBe(10_100_000)
+    $public = app(CalculateQuote::class)->handle($direct->id, 'vpn-access', 30, 1000);
+    $partner = app(CalculateQuote::class)->handle($reseller->id, 'vpn-access', 30, 1000);
+
+    expect($public->trafficGb)->toBe(1000)
+        ->and($public->publicPriceRials)->toBe(20_100_000)
         ->and($partner->discountPercent)->toBe(35)
-        ->and($partner->totalPriceRials)->toBe(6_565_000);
+        ->and($partner->totalPriceRials)->toBe(13_065_000);
 
     $order = app(CreatePendingOrder::class)->handle($reseller->id, $partner, bin2hex(random_bytes(16)));
-    expect($order->trafficGb)->toBe(500)
-        ->and($order->totalPriceRials)->toBe(6_565_000)
+    expect($order->trafficGb)->toBe(1000)
+        ->and($order->totalPriceRials)->toBe(13_065_000)
         ->and($order->status)->toBe('pending_payment')
         ->and(DB::table('billing_journals')->count())->toBe(0);
 
-    foreach ([0, 501, 1000] as $gb) {
+    foreach ([0, 1001, 2049] as $gb) {
         expect(fn () => app(CalculateQuote::class)->handle($reseller->id, 'vpn-access', 30, $gb))
             ->toThrow(ValidationException::class);
     }
-    expect(fn () => app(ConfigureProduct::class)->handle('too-large', 'Bad', 1, 501))
+    expect(fn () => app(ConfigureProduct::class)->handle('too-large', 'Bad', 1, 1001))
         ->toThrow(ValidationException::class);
 
     // Existing 100-GB products retain their own configured limit.
@@ -182,7 +184,7 @@ it('rejects invalid products, unsupported durations, unknown products and unsafe
     expect(fn () => app(ConfigureProduct::class)->handle('test', ''))->toThrow(ValidationException::class);
     expect(fn () => app(ConfigureProduct::class)->handle('test', 'Bad'."\n".'Name'))->toThrow(ValidationException::class);
     expect(fn () => app(ConfigureProduct::class)->handle('test', 'Test', 0, 100))->toThrow(ValidationException::class);
-    expect(fn () => app(ConfigureProduct::class)->handle('test', 'Test', 10, 501))->toThrow(ValidationException::class);
+    expect(fn () => app(ConfigureProduct::class)->handle('test', 'Test', 10, 1001))->toThrow(ValidationException::class);
 
     expect(fn () => app(ConfigureRate::class)->handle('missing', 30, 20_000, 10_000))
         ->toThrow(ValidationException::class);
