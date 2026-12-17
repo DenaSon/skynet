@@ -213,6 +213,10 @@ final readonly class SalesCheckoutUi
             return;
         }
 
+        // Opening order history retires current photo capture, not financial records.
+        $this->retirePhotoDrafts($buyer);
+        $this->clearWalletDraft($buyer);
+
         $filters = [
             'all' => 'همه سفارش‌ها',
             'unpaid' => 'در انتظار پرداخت',
@@ -228,9 +232,6 @@ final readonly class SalesCheckoutUi
             return;
         }
 
-        // Opening order history retires current photo capture, not financial records.
-        $this->retirePhotoDrafts($buyer);
-        $this->clearWalletDraft($buyer);
         try {
             $page = $this->orders->pagePlanHistory($buyer, 10, $cursor === '0' ? null : (int) $cursor, $filter);
             $orders = $page->orders;
