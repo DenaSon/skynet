@@ -15,9 +15,9 @@ final readonly class ListMyServices
         private SubscriptionOwnershipQuery $subscriptions,
     ) {}
 
-    public function handle(SubscriptionViewer $viewer, int $limit = 6, ?int $beforeOrderId = null): SubscriptionCursorPage
+    public function handle(SubscriptionViewer $viewer, int $limit = 6, ?int $beforeOrderId = null, bool $includePrevious = false): SubscriptionCursorPage
     {
-        return $this->subscriptions->servicePage($this->authorize->userId($viewer), $limit, $beforeOrderId);
+        return $this->subscriptions->servicePage($this->authorize->userId($viewer), $limit, $beforeOrderId, $includePrevious);
     }
 
     /** @return array{total:int, activeRecorded:int, needsReview:int} */
