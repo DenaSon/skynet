@@ -44,12 +44,12 @@ function live3bReseller(int $tgId): User
     return $user;
 }
 
-function live3bPlan(bool $ready = true, string $mode = 'preset'): int
+function live3bPlan(bool $ready = true, string $mode = 'preset', int $maxGb = 100): int
 {
     $root = User::factory()->create();
     $root->assignRole('super-admin');
     TelegramAccount::query()->create(['user_id' => $root->id, 'telegram_user_id' => 944401]);
-    app(ConfigureProduct::class)->handle('live-three-b', 'سرویس نمایندگی');
+    app(ConfigureProduct::class)->handle('live-three-b', 'سرویس نمایندگی', 1, $maxGb);
 
     $manager = app(ManagePlans::class);
     $plan = $manager->create($root->id, new PlanDefinition(
@@ -62,7 +62,7 @@ function live3bPlan(bool $ready = true, string $mode = 'preset'): int
         trafficGb: $mode === 'preset' ? 30 : null,
         durationDays: $mode === 'preset' ? 30 : null,
         minGb: 1,
-        maxGb: 100,
+        maxGb: $maxGb,
         minDays: 7,
         maxDays: 180,
     ));
@@ -104,6 +104,37 @@ function live3bNoMoneyOrProvider(): void
     }
     Http::assertNothingSent();
 }
+
+it('registers a new 1000 GB reseller order without changing a previous order or settling money', function (): void {
+    $owner = live3bReseller(944499);
+    $plan = live3bPlan(mode: 'builder', maxGb: 1000);
+    $quotes = app(CalculatePlanQuote::class);
+    $register = app(RegisterPendingResellerOrder::class);
+    $previous = $register->handle($owner->id, $quotes->handle($owner->id, $plan, 45, 500), bin2hex(random_bytes(16)), 'مشتری قبلی');
+    $snapshot = (array) DB::table('sales_orders')->where('id', $previous->id)->first();
+
+    expect($quotes->handle($owner->id, $plan, 45, 1)->trafficGb)->toBe(1)
+        ->and(fn () => $quotes->handle($owner->id, $plan, 45, 1001))->toThrow(ValidationException::class);
+
+    $this->actingAs($owner)->withSession(['denagate_live.user_id' => $owner->id]);
+    Livewire::test(Dashboard::class)
+        ->call('showSection', 'shop')
+        ->call('selectPlan', $plan)
+        ->call('chooseBuilderVolume', 1000)
+        ->call('chooseBuilderDays', 45)
+        ->set('customerUsername', 'مشتری جدید')
+        ->call('confirmOrder')
+        ->assertSee('سفارش شما ثبت شد');
+
+    $new = DB::table('sales_orders')->where('buyer_user_id', $owner->id)->where('id', '!=', $previous->id)->first();
+    expect((int) $new->traffic_gb)->toBe(1000)
+        ->and((int) $new->total_price_rials)->toBe(1_361_750)
+        ->and($new->status)->toBe('pending_payment')
+        ->and((array) DB::table('sales_orders')->where('id', $previous->id)->first())->toBe($snapshot)
+        ->and(DB::table('sales_orders')->count())->toBe(2);
+
+    live3bNoMoneyOrProvider();
+});
 
 it('shows plans before nine owned named orders per page and restores the same page after opening an order', function (): void {
     $owner = live3bReseller(944451);
