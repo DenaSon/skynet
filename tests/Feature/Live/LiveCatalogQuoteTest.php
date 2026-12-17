@@ -337,11 +337,11 @@ it('renders two local Alpine slider stages with valid shortcuts and safe quote t
     live3aAssertNoCommerceWrites();
 });
 
-it('validates every slider boundary server-side and keeps pricing untouched at 500 GB', function (): void {
+it('validates every slider boundary server-side and keeps pricing untouched at 1000 GB', function (): void {
     $root = live3aRoot();
-    app(ConfigureProduct::class)->handle('live-three', 'سرویس نمایندگی', 1, 500);
+    app(ConfigureProduct::class)->handle('live-three', 'سرویس نمایندگی', 1, 1000);
     $reseller = live3aReseller(933319);
-    $planId = live3aPlan($root, 'slider-500', 'builder', 'reseller', 35, 500);
+    $planId = live3aPlan($root, 'slider-1000', 'builder', 'reseller', 35, 1000);
 
     $this->actingAs($reseller)->withSession(['denagate_live.user_id' => $reseller->id]);
 
@@ -349,22 +349,22 @@ it('validates every slider boundary server-side and keeps pricing untouched at 5
         ->call('showSection', 'shop')
         ->call('selectPlan', $planId)
         ->assertSee('۲۵۰ گیگ')
-        ->assertSee('۵۰۰ گیگ')
-        ->call('chooseBuilderVolume', 501)
+        ->assertSee('۱۰۰۰ گیگ')
+        ->call('chooseBuilderVolume', 1001)
         ->assertSet('builderStep', 'volume')
         ->assertSee('حجم انتخابی خارج از محدوده')
         ->call('chooseBuilderVolume', 0)
         ->assertSet('builderStep', 'volume')
-        ->call('chooseBuilderVolume', 500)
+        ->call('chooseBuilderVolume', 1000)
         ->assertSet('builderStep', 'days')
-        ->assertSet('gbInput', '500')
+        ->assertSet('gbInput', '1000')
         ->call('chooseBuilderDays', 181)
         ->assertSet('builderStep', 'days')
         ->assertSee('مدت انتخابی خارج از محدوده')
         ->assertSet('quoteRequested', false)
         ->call('chooseBuilderDays', 45)
         ->assertSet('builderStep', 'review')
-        ->assertSee('۷۱٬۱۷۵');
+        ->assertSee('۱۳۶٬۱۷۵');
 
     // Changing the published plan after quote does not authorize old-price purchase.
     DB::table('sales_plan_prices')->where('plan_id', $planId)->update(['status' => 'draft']);
