@@ -196,7 +196,7 @@ final readonly class ManualPaymentUi
                 ."\n\nمبلغ دقیق: <b>".TelegramUi::tomanPersian($order->totalPriceRials).' تومان</b>'
                 ."\nشماره کارت: ".TelegramUi::code($card)
                 .($instructions === '' ? '' : "\n".TelegramUi::escape($instructions))
-                ."\n\n<blockquote>پس از واریز، «ارسال رسید پرداخت» را انتخاب کنید. نتیجه بررسی را در همین بات دریافت می‌کنید.</blockquote>";
+                ."\n\n<blockquote>پس از واریز، «ارسال رسید پرداخت» را انتخاب کنید یا عکس رسید را همین‌جا بفرستید. نتیجه بررسی را در همین بات دریافت می‌کنید.</blockquote>";
             $this->renderPayment($bot, $details, $keyboard);
 
             return;
