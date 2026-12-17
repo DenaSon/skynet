@@ -716,6 +716,35 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
     Http::assertNothingSent();
 });
 
+it('falls back to the same owned reseller service rows and actions when Rich transport fails', function (): void {
+    $buyer = rslUser();
+    $order = rslOrder($buyer);
+    app(ManageResellerServiceLabels::class)->save($buyer->id, $order, 'علی & <دوست>');
+    $bot = rslBot($buyer, 977947);
+
+    $bot->hearCallbackQueryData('sales:subs:list:0')
+        ->willReceive(true)
+        ->willReceive([], false)
+        ->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertCalled('editMessageText', 2)
+        ->assertRaw(static function (Request $request) use ($order): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+            $text = (string) ($data['text'] ?? '');
+
+            return ($data['parse_mode'] ?? null) === 'HTML'
+                && ! isset($data['rich_message'])
+                && str_contains($text, 'علی &amp; &lt;دوست&gt;')
+                && str_contains($text, 'پلن نمایندگی · 10 گیگ · 30 روز')
+                && str_contains($text, 'فعال ثبت‌شده')
+                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
+                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
+                && str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:checkout:orders');
+        }, index: 2);
+    Http::assertNothingSent();
+});
+
 it('renders ordinary member services as Rich while retaining every native detail action', function (): void {
     $member = rslUser(false);
     $order = rslOrder($member);
