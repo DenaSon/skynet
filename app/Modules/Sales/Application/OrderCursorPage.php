@@ -12,5 +12,6 @@ final readonly class OrderCursorPage
     public function __construct(
         public array $orders,
         public ?int $nextBeforeOrderId,
+        public ?int $previousBeforeOrderId = null,
     ) {}
 }
