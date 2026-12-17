@@ -39,7 +39,7 @@ final readonly class SubscriptionOwnershipQuery
      * Service directory includes only linked subscriptions, not Sales orders
      * awaiting payment or a remote CREATE. All pages and totals are owner-bound.
      */
-    public function servicePage(int $buyerId, int $limit = 6, ?int $beforeOrderId = null): SubscriptionCursorPage
+    public function servicePage(int $buyerId, int $limit = 6, ?int $beforeOrderId = null, bool $includePrevious = false): SubscriptionCursorPage
     {
         if ($limit < 1 || $limit > 50 || ($beforeOrderId !== null && $beforeOrderId < 1)) {
             throw ValidationException::withMessages(['page' => 'Invalid service pagination.']);
@@ -60,7 +60,19 @@ final readonly class SubscriptionOwnershipQuery
 
         $last = $ids === [] ? null : $ids[count($ids) - 1];
 
-        return new SubscriptionCursorPage($items, $hasNext ? $last : null);
+        // The nearest preceding window includes the current boundary itself.
+        // Its (limit + 1)th ascending ID is the preceding page's exclusive
+        // cursor; zero returns to the newest page. No provider lookup or
+        // client-provided owner information is involved.
+        $previous = null;
+        if ($includePrevious && $beforeOrderId !== null) {
+            $boundary = $this->serviceQuery($buyerId)
+                ->where('orders.id', '>=', $beforeOrderId)
+                ->orderBy('orders.id')->offset($limit)->limit(1)->value('orders.id');
+            $previous = (int) ($boundary ?? 0);
+        }
+
+        return new SubscriptionCursorPage($items, $hasNext ? $last : null, $previous);
     }
 
     /**

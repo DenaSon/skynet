@@ -1,3 +1,7 @@
+## UX-07 — reseller service directory (2026-12-18; operator-approved)
+
+Compact Rich RTL directory and HTML fallback, six owned services per page, previous/next cursor navigation and direct customer search. Preserve existing status semantics, actions and callbacks; no new Provider requests, writes, dependency, migration or finance changes. Verify three-page traversal with interleaved foreign rows, empty/stale cursor, escaping, repeated labels, Rich transport fallback and unchanged member behavior. CI and live device acceptance remain separate. UX-08 (service health entry and presentation) and UX-09 (purchase history) remain separate phases.
+
 ## UX-06 — receipt intake recovery (2026-12-18; operator-approved)
 
 Scope is private Sales photo intake only. Recover unarmed images for eligible owned orders/top-ups with a 15-minute one-use explicit confirmation, separate selection when multiple targets exist, and clear no-payment/purchase navigation. Retain normal explicit receipt submission, existing transaction/outbox, duplicate evidence checks and review gates. Recheck role, ownership, readiness, amount and state at confirmation. Verify early/direct photos, no candidate, multiple and foreign candidates, replacement, expiry, cancellation, stale/duplicate callbacks, disabled gates, isolation and zero settlement/Provider writes. Source CI and live Telegram acceptance remain separate; no automatic receipt approval or activation. UX-07–09 remain separate phases.

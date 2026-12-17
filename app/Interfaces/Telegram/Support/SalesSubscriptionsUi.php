@@ -12,6 +12,7 @@ use App\Modules\Provisioning\Application\GetSubscriptionLink;
 use App\Modules\Provisioning\Application\GetSubscriptionUsage;
 use App\Modules\Provisioning\Application\ListMyServices;
 use App\Modules\Provisioning\Application\ManageResellerSubscriptionRevoke;
+use App\Modules\Provisioning\Application\SubscriptionCursorPage;
 use App\Modules\Provisioning\Jobs\RevokeResellerSubscriptionJob;
 use App\Modules\Sales\Application\CreatePendingRenewalOrder;
 use App\Modules\Sales\Application\ManageResellerServiceLabels;
@@ -73,9 +74,12 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
+        $actor = $this->actors->handle((int) $this->privateUser->id($bot));
+        $resellerId = $actor !== null && in_array('reseller', $actor->roles, true) ? $actor->userId : null;
+
         try {
             $counts = $this->list->counts($viewer);
-            $page = $this->list->handle($viewer, self::PER_PAGE, $before === 0 ? null : $before);
+            $page = $this->list->handle($viewer, self::PER_PAGE, $before === 0 ? null : $before, includePrevious: $resellerId !== null);
         } catch (AuthorizationException) {
             $this->notice($bot, 'برای استفاده، حساب فعال خود را متصل کنید.', $this->homeButtons(), false);
 
@@ -86,37 +90,24 @@ final readonly class SalesSubscriptionsUi
             return;
         }
 
-        // Resolve the actor once for both the existing reseller-owner label
-        // check and the ordinary-member-only Rich presentation.
-        $actor = $this->actors->handle((int) $this->privateUser->id($bot));
-        $resellerId = $actor !== null && in_array('reseller', $actor->roles, true) ? $actor->userId : null;
-        $labels = $resellerId === null ? [] : $this->customerLabels->forOrders(
-            $resellerId, array_map(static fn ($item): int => $item->orderId, $page->items),
-        );
+        if ($resellerId !== null) {
+            $this->browseReseller($bot, $resellerId, $cursor, $counts, $page);
 
-        $lines = $resellerId !== null
-            ? [
-                '<b>👥 سرویس‌های مشتریان</b>',
-                '',
-                '📦 سرویس‌های ثبت‌شده: <b>'.$counts['total'].'</b>',
-                '🗂 فعال در سوابق داخلی: <b>'.$counts['activeRecorded'].'</b>',
-            ]
-            : [
-                '<b>📋 سرویس‌های من</b>',
-                '',
-                'سرویس‌های ثبت‌شده: <b>'.$counts['total'].'</b>',
-                'فعال در سوابق: <b>'.$counts['activeRecorded'].'</b>',
-            ];
+            return;
+        }
+
+        $lines = [
+            '<b>📋 سرویس‌های من</b>',
+            '',
+            'سرویس‌های ثبت‌شده: <b>'.$counts['total'].'</b>',
+            'فعال در سوابق: <b>'.$counts['activeRecorded'].'</b>',
+        ];
         if ($counts['needsReview'] > 0) {
             $lines[] = 'در انتظار بررسی: '.$counts['needsReview'];
         }
         $lines[] = '';
         $keyboard = InlineKeyboardMarkup::make();
-        // The reseller's customer list is unchanged. Read-only member Rich
-        // summaries use the same bounded local page, never a Provider GET.
-        $memberRich = $resellerId === null
-            && $actor?->roles === ['member']
-            && $page->items !== []
+        $memberRich = $actor?->roles === ['member'] && $page->items !== []
             ? '<h4>📋 سرویس‌های من</h4>'
                 .'<p>سرویس‌های ثبت‌شده: <b>'.$counts['total'].'</b>'
                 .'<br>فعال در سوابق داخلی: <b>'.$counts['activeRecorded'].'</b>'
@@ -130,45 +121,23 @@ final readonly class SalesSubscriptionsUi
             $lines[] = 'سفارش‌های در انتظار پرداخت در «سوابق خرید» هستند.';
         } else {
             foreach ($page->items as $index => $item) {
-                // Page position is only a visible navigation aid, never the order identifier.
                 $position = $index + 1;
                 $planName = $this->clean($item->productName);
-                $customerLabel = $labels[$item->orderId] ?? null;
-                $title = $customerLabel === null ? $planName : $this->clean($customerLabel);
                 $summary = $item->trafficGb === null ? 'حجم نامحدود' : $item->trafficGb.' گیگ';
-                if ($resellerId !== null) {
-                    $displayName = $customerLabel === null ? 'مشتری بدون نام' : $this->clean($customerLabel);
-                    $lines[] = '<blockquote><b>'.$position.'. 👤 '.TelegramUi::escape($displayName).'</b>'
-                        ."\n📦 پلن: ".TelegramUi::escape($planName).' · '.$summary.' · '.$item->durationDays.' روز'
-                        ."\n📋 وضعیت ثبت‌شده: ".$this->status($item->status).'</blockquote>';
-                } else {
-                    $lines[] = '🔹 <b>'.$position.'. '.($customerLabel === null ? '' : '👤 ').TelegramUi::escape($title).'</b>';
-                    if ($customerLabel !== null) {
-                        $lines[] = 'پلن: '.TelegramUi::escape($planName);
-                    }
-                    $lines[] = $summary.' · '.$item->durationDays.' روز · '.$this->status($item->status);
-                    if ($memberRich !== null) {
-                        $memberRich .= '<p>📦 <b>'.$position.'. '.TelegramUi::escape($planName).'</b>'
-                            .'<br>'.$summary.' · '.$item->durationDays.' روز'
-                            .'<br>وضعیت ثبت‌شده: '.$this->status($item->status).'</p>';
-                    }
+                $lines[] = '🔹 <b>'.$position.'. '.TelegramUi::escape($planName).'</b>';
+                $lines[] = $summary.' · '.$item->durationDays.' روز · '.$this->status($item->status);
+                if ($memberRich !== null) {
+                    $memberRich .= '<p>📦 <b>'.$position.'. '.TelegramUi::escape($planName).'</b>'
+                        .'<br>'.$summary.' · '.$item->durationDays.' روز'
+                        .'<br>وضعیت ثبت‌شده: '.$this->status($item->status).'</p>';
                 }
                 $lines[] = '';
-                // One entry per service: the detail view retains link, renewal
-                // and customer-edit actions, with fresh owner/provider checks.
-                $buttonTitle = $resellerId !== null
-                    ? '👤 '.($customerLabel === null
-                        ? 'مشتری بدون نام'
-                        : mb_strimwidth($this->clean($customerLabel), 0, 36, '…', 'UTF-8'))
-                    : '📦 '.mb_strimwidth($planName, 0, 36, '…', 'UTF-8');
                 $keyboard->addRow(InlineKeyboardButton::make(
-                    $buttonTitle.' · '.$position,
+                    '📦 '.mb_strimwidth($planName, 0, 36, '…', 'UTF-8').' · '.$position,
                     callback_data: 'sales:subs:view:'.$item->orderId.':'.$cursor,
                 ));
             }
-            $lines[] = $resellerId !== null
-                ? '<blockquote>ℹ️ وضعیت‌های این فهرست از سوابق داخلی‌اند. وضعیت لحظه‌ای، حجم باقی‌مانده و انقضا در جزئیات هر سرویس بررسی می‌شوند.</blockquote>'
-                : '<blockquote>وضعیت لحظه‌ای و تاریخ انقضا در جزئیات هر سرویس بررسی می‌شود.</blockquote>';
+            $lines[] = '<blockquote>وضعیت لحظه‌ای و تاریخ انقضا در جزئیات هر سرویس بررسی می‌شود.</blockquote>';
             if ($memberRich !== null) {
                 $memberRich .= '<p>ℹ️ این فهرست فقط سوابق داخلی را نشان می‌دهد. '
                     .'برای بررسی وضعیت لحظه‌ای، حجم باقی‌مانده، تاریخ انقضا و اتصال، '
@@ -178,10 +147,6 @@ final readonly class SalesSubscriptionsUi
                 $keyboard->addRow(InlineKeyboardButton::make('موارد بیشتر ◀️',
                     callback_data: 'sales:subs:list:'.$page->nextBeforeOrderId));
             }
-        }
-
-        if ($resellerId !== null) {
-            $keyboard->addRow(InlineKeyboardButton::make('🔎 جستجوی مشتری', callback_data: 'sales:subs:search:start'));
         }
 
         $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
@@ -201,6 +166,71 @@ final readonly class SalesSubscriptionsUi
         }
 
         $this->render($bot, $plain, $keyboard, false);
+    }
+
+    /** @param array{total:int, activeRecorded:int, needsReview:int} $counts */
+    private function browseReseller(Nutgram $bot, int $resellerId, string $cursor, array $counts, SubscriptionCursorPage $page): void
+    {
+        $labels = $this->customerLabels->forOrders(
+            $resellerId, array_map(static fn ($item): int => $item->orderId, $page->items),
+        );
+        $overview = '📦 کل سرویس‌ها: <b>'.$counts['total'].'</b>'
+            .' · فعال در سوابق: <b>'.$counts['activeRecorded'].'</b>'
+            .($counts['needsReview'] > 0 ? ' · در انتظار بررسی: <b>'.$counts['needsReview'].'</b>' : '');
+        $lines = ['<b>👥 سرویس‌های مشتریان</b>', '', $overview, ''];
+        $html = '<h4>👥 سرویس‌های مشتریان</h4><p>'.$overview.'</p>';
+        $keyboard = InlineKeyboardMarkup::make()
+            ->addRow(InlineKeyboardButton::make('🔎 جستجوی مشتری', callback_data: 'sales:subs:search:start', style: ButtonStyle::PRIMARY));
+        $detailButtons = [];
+        if ($page->items === []) {
+            $empty = $cursor === '0' ? 'هنوز سرویسی برای این حساب ثبت نشده است.' : 'مورد دیگری در این صفحه وجود ندارد.';
+            $lines[] = $empty;
+            $lines[] = 'سفارش‌های در انتظار پرداخت در «سوابق خرید» هستند.';
+            $html .= '<p>'.$empty.'<br>سفارش‌های در انتظار پرداخت در «سوابق خرید» هستند.</p>';
+        } else {
+            $html .= '<table bordered striped compact><tr><th>مشتری</th><th>سرویس و وضعیت</th></tr>';
+            foreach ($page->items as $index => $item) {
+                $position = $index + 1;
+                $name = TelegramUi::escape($this->clean($labels[$item->orderId] ?? 'مشتری بدون نام'));
+                $plan = TelegramUi::escape($this->clean($item->productName));
+                $spec = ($item->trafficGb === null ? 'حجم نامحدود' : $item->trafficGb.' گیگ').' · '.$item->durationDays.' روز';
+                $status = $this->status($item->status);
+                $lines[] = '<b>'.$position.'. '.$name.'</b>'."\n".$plan.' · '.$spec."\n".$status;
+                $lines[] = '';
+                $html .= '<tr><td><b>'.$position.'. '.$name.'</b></td><td>'.$plan.'<br>'.$spec.'<br>'.$status.'</td></tr>';
+                $detailButtons[] = InlineKeyboardButton::make('جزئیات '.$position, callback_data: 'sales:subs:view:'.$item->orderId.':'.$cursor);
+            }
+            $html .= '</table>';
+            foreach (array_chunk($detailButtons, 2) as $row) {
+                $keyboard->addRow(...$row);
+            }
+            $hint = 'وضعیت‌های این فهرست از سوابق داخلی‌اند. وضعیت لحظه‌ای، حجم باقی‌مانده و انقضا در جزئیات هر سرویس بررسی می‌شوند.';
+            $lines[] = '<blockquote>'.$hint.'</blockquote>';
+            $html .= '<p>'.$hint.'</p>';
+        }
+
+        $navigation = [];
+        if ($page->previousBeforeOrderId !== null) {
+            $navigation[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: 'sales:subs:list:'.$page->previousBeforeOrderId);
+        }
+        if ($page->nextBeforeOrderId !== null) {
+            $navigation[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: 'sales:subs:list:'.$page->nextBeforeOrderId);
+        }
+        if ($navigation !== []) {
+            $keyboard->addRow(...$navigation);
+        }
+
+        $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_BUY, callback_data: 'sales:buy', style: ButtonStyle::SUCCESS))
+            ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders'),
+                InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+
+        $plainKeyboard = clone $keyboard;
+        try {
+            TelegramUi::editRichText($bot, new InputRichMessage(html: $html, is_rtl: true), $keyboard);
+        } catch (TelegramException $exception) {
+            report($exception);
+            $this->render($bot, trim(implode("\n", $lines)), $plainKeyboard, false);
+        }
     }
 
     public function detail(Nutgram $bot, string $id, string $cursor = '0', bool $rich = true, ?string $searchCursor = null): void

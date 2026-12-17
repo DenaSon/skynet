@@ -12,5 +12,6 @@ final readonly class SubscriptionCursorPage
     public function __construct(
         public array $items,
         public ?int $nextBeforeOrderId,
+        public ?int $previousBeforeOrderId = null,
     ) {}
 }
