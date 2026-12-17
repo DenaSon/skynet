@@ -437,6 +437,10 @@ $bot->onCallbackQueryData('sales:checkout:orders', function (Nutgram $bot): void
     app(SalesCheckoutUi::class)->listOrders($bot);
 });
 
+$bot->onCallbackQueryData('sales:checkout:history:{filter}:{cursor}', function (Nutgram $bot, string $filter, string $cursor): void {
+    app(SalesCheckoutUi::class)->listOrders($bot, filter: $filter, cursor: $cursor);
+});
+
 $bot->onCallbackQueryData('sales:checkout:view:{id}', function (Nutgram $bot, string $id): void {
     app(SalesCheckoutUi::class)->viewOrder($bot, $id);
 });
