@@ -1,3 +1,7 @@
+## UX-06 — recover unarmed Sales receipt images (2026-12-18)
+
+Customer feedback: sending a receipt directly or before the explicit photo step could be silently ignored. Keep the existing armed intake and reuse its canonical submission/outbox logic. Recovery stores only the original Telegram photo identifiers and owner-bound choice metadata in Sales-scoped cache for 15 minutes; no binary download or new persisted evidence until confirmation. Fresh role/owned payable destination checks and original photo message ID/fingerprint remain mandatory. One target gets a confirmation; multiple targets require selection then confirmation; zero targets gives explicit non-registration and purchase/history/credit/support/Home. Existing credit, bank review, activation and Provider behavior are unchanged. Explicit Sales receipt photo windows are 15 minutes; original Admin and unrelated draft timeouts remain unchanged. No migration or dependency; live acceptance is separate.
+
 ## NW-05 — verified mixed source addresses (2026-12-13)
 
 For a VPS replacement, exclusively assigned Hosts may use different active Arianet IPv4 addresses on the same live server. Confirm exact primary, allocation IDs and endpoint identities again under the existing server mutex. Never infer ownership from historical receipts or change allocations. Single-IP and FIP activation paths need no new cloud calls.
