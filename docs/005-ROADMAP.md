@@ -1,3 +1,7 @@
+## Infrastructure dependency maintenance (2026-12-19; operator-approved)
+
+Second phase after core security maintenance: update Spatie Permission 8.6.5, Health 1.42.3, Settings 3.10.3 and Tinker 3.2.0 only. Preserve all authorization and persisted settings, health registrations, package configuration and database schema. No Nutgram or other package upgrades. Acceptance: Composer validation/platform check/locked audit, Tinker smoke, complete PHP 8.4 and PHP 8.5 suites, PHPStan/Pint, MySQL/Redis migration and regressions, frontend checks. Merge only after core security PR acceptance and fresh CI against current master; deployment and actual acceptance separate.
+
 ## Core dependency security maintenance (2026-12-19; operator-approved)
 
 Scope: Laravel 13.48.0, Livewire 4.4.13, firebase/php-jwt 7.3.1, Pint 1.32.2 (explicit security approval), and security-fixed indirect dependencies required for this core update only. Keep Nutgram 4 and its Laravel integration, other direct packages, business logic, migrations and workflows unchanged. Acceptance: locked audit with no advisories, Composer validation and PHP platform compatibility, full PHP 8.4 and 8.5 suites, PHPStan, Pint, MySQL/Redis smoke and frontend production build. Validate CRM OIDC/session/RBAC and Mini App after deploy, refresh previously open Livewire pages, and keep the previous lock deployable. Later dependency phases separately approved.
