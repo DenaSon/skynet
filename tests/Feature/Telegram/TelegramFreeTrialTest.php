@@ -326,6 +326,23 @@ it('never receives contacts from a group or Admin Bot context', function (): voi
     expect(Cache::has('telegram:sales:trial:'.$member->id))->toBeFalse();
 });
 
+it('keeps an existing active trial reachable during a temporary provider read outage', function (): void {
+    $member = $this->trialMember();
+    $this->activateFreeTrial($member);
+    $actor = app(ResolveTelegramActor::class)->handle(9210001);
+    $this->trialProviderStatus = 503;
+    expect(app(SalesTrialUi::class)->visible($actor, 9210001))->toBeTrue();
+    $bot = trialUiBot();
+    $bot->hearCallbackQueryData('sales:trial')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(trialUiPayload($request)['text'] ?? '', 'فعلاً در دسترس نیست')
+            && str_contains(json_encode(trialUiPayload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:trial'),
+        index: 1,
+    );
+    $this->trialProviderStatus = 200;
+    $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES;
+    expect(app(SalesTrialUi::class)->visible($actor, 9210001))->toBeFalse();
+});
+
 it('shows live minutes and MiB and uses the existing QR renderer after activation', function (): void {
     $member = $this->trialMember();
     $this->activateFreeTrial($member);

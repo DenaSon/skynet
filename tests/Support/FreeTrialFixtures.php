@@ -28,6 +28,8 @@ trait FreeTrialFixtures
 
     public int $trialTelegramStatus = 200;
 
+    public ?int $trialTelegramPhotoStatus = null;
+
     public int $trialTelegramAttempts = 0;
 
     public int $trialProviderAttempts = 0;
@@ -75,7 +77,11 @@ trait FreeTrialFixtures
 
             $this->trialTelegramAttempts++;
 
-            return Http::response(['ok' => $this->trialTelegramStatus === 200, 'result' => ['message_id' => 42]], $this->trialTelegramStatus);
+            $status = str_ends_with($request->url(), '/sendPhoto')
+                ? ($this->trialTelegramPhotoStatus ?? $this->trialTelegramStatus)
+                : $this->trialTelegramStatus;
+
+            return Http::response(['ok' => $status === 200, 'result' => ['message_id' => 42]], $status);
         });
     }
 
