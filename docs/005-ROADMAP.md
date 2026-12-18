@@ -1,3 +1,7 @@
+## Development tool maintenance — PR 4 (2026-12-19; operator-approved)
+
+Update Larastan 3.15.0 / PHPStan 2.3.5, Pail 1.3.0, PAO 1.1.6 / agent-detector 2.0.5 and Pint 1.33.0 only. Keep all production packages, Pest, Collision, AI, Nutgram, app code and CI unchanged. Latest Larastan/PHPStan and shared-runtime-dependent Pest/Collision upgrades are deferred pending separate review. Acceptance: locked audit, Composer validation/platform, full tests and MySQL/Redis CI, PHPStan and Pint; PHP 8.5 runs on its existing scheduled/manual workflow unless explicitly waived by operator. No production acceptance claim before deployment verification.
+
 ## Infrastructure dependency maintenance (2026-12-19; operator-approved)
 
 Second phase after core security maintenance: update Spatie Permission 8.6.5, Health 1.42.3, Settings 3.10.3 and Tinker 3.2.0 only. Preserve all authorization and persisted settings, health registrations, package configuration and database schema. No Nutgram or other package upgrades. Acceptance: Composer validation/platform check/locked audit, Tinker smoke, complete PHP 8.4 and PHP 8.5 suites, PHPStan/Pint, MySQL/Redis migration and regressions, frontend checks. Merge only after core security PR acceptance and fresh CI against current master; deployment and actual acceptance separate.
