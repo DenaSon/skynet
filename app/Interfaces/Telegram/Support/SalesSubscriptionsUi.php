@@ -40,7 +40,7 @@ use Throwable;
  */
 final readonly class SalesSubscriptionsUi
 {
-    private const PER_PAGE = 6;
+    private const PER_PAGE = 9;
 
     public function __construct(
         private PrivateTelegramUser $privateUser,
@@ -192,14 +192,16 @@ final readonly class SalesSubscriptionsUi
             $html .= '<table bordered striped compact><tr><th>مشتری</th><th>سرویس و وضعیت</th></tr>';
             foreach ($page->items as $index => $item) {
                 $position = $index + 1;
-                $name = TelegramUi::escape($this->clean($labels[$item->orderId] ?? 'مشتری بدون نام'));
+                $customerName = $this->clean($labels[$item->orderId] ?? 'مشتری بدون نام');
+                $name = TelegramUi::escape($customerName);
                 $plan = TelegramUi::escape($this->clean($item->productName));
                 $spec = ($item->trafficGb === null ? 'حجم نامحدود' : $item->trafficGb.' گیگ').' · '.$item->durationDays.' روز';
                 $status = $this->status($item->status);
                 $lines[] = '<b>'.$position.'. '.$name.'</b>'."\n".$plan.' · '.$spec."\n".$status;
                 $lines[] = '';
                 $html .= '<tr><td><b>'.$position.'. '.$name.'</b></td><td>'.$plan.'<br>'.$spec.'<br>'.$status.'</td></tr>';
-                $detailButtons[] = InlineKeyboardButton::make('جزئیات '.$position, callback_data: 'sales:subs:view:'.$item->orderId.':'.$cursor);
+                $detailButtons[] = InlineKeyboardButton::make($this->customerButtonText($position, $customerName),
+                    callback_data: 'sales:subs:view:'.$item->orderId.':'.$cursor);
             }
             $html .= '</table>';
             foreach (array_chunk($detailButtons, 2) as $row) {
@@ -1179,26 +1181,34 @@ final readonly class SalesSubscriptionsUi
         if ($items === []) {
             $lines[] = 'سرویسی با این نام در سرویس‌های شما پیدا نشد.';
         } else {
+            $detailButtons = [];
+            $plainDetailButtons = [];
             foreach ($items as $index => $item) {
                 $position = $index + 1;
                 $summary = $item['summary'];
-                $display = $item['name'] ?? 'مشتری بدون نام';
-                $lines[] = '🔹 <b>'.$position.'. 👤 '.TelegramUi::escape($this->clean($display)).'</b>';
+                $display = $this->clean($item['name'] ?? 'مشتری بدون نام');
+                $lines[] = '🔹 <b>'.$position.'. 👤 '.TelegramUi::escape($display).'</b>';
                 $lines[] = TelegramUi::escape($this->clean($summary->productName))
                     .' · '.($summary->trafficGb === null ? 'نامحدود' : $summary->trafficGb.' گیگ')
                     .' · '.$this->status($summary->status);
                 $lines[] = '';
-                $html .= '<p>👤 <b>'.$position.'. '.TelegramUi::escape($this->clean($display)).'</b>'
+                $html .= '<p>👤 <b>'.$position.'. '.TelegramUi::escape($display).'</b>'
                     .'<br>'.TelegramUi::escape($this->clean($summary->productName))
                     .' · '.($summary->trafficGb === null ? 'نامحدود' : $summary->trafficGb.' گیگ')
                     .'<br>وضعیت ثبت‌شده: '.TelegramUi::escape($this->status($summary->status)).'</p>';
                 $callback = 'sales:subs:search:detail:'.$item['orderId'].':'.$cursor.':';
-                $keyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                    callback_data: $callback.($rich ? 'rich' : 'simple')));
-                $plainKeyboard->addRow(InlineKeyboardButton::make('📋 جزئیات '.$position,
-                    callback_data: $callback.'simple'));
+                $buttonText = $this->customerButtonText($position, $display);
+                $detailButtons[] = InlineKeyboardButton::make($buttonText,
+                    callback_data: $callback.($rich ? 'rich' : 'simple'));
+                $plainDetailButtons[] = InlineKeyboardButton::make($buttonText,
+                    callback_data: $callback.'simple');
             }
-
+            foreach (array_chunk($detailButtons, 2) as $row) {
+                $keyboard->addRow(...$row);
+            }
+            foreach (array_chunk($plainDetailButtons, 2) as $row) {
+                $plainKeyboard->addRow(...$row);
+            }
         }
 
         foreach ([$keyboard, $plainKeyboard] as $buttons) {
@@ -1213,7 +1223,7 @@ final readonly class SalesSubscriptionsUi
 
         $text = trim(implode("\n", $lines));
         if ($rich && $items !== []) {
-            $html .= '<p>برای بررسی وضعیت لحظه‌ای یا ویرایش نام، «جزئیات» همان سرویس را انتخاب کنید.</p>';
+            $html .= '<p>برای بررسی وضعیت لحظه‌ای یا ویرایش نام، مشتری موردنظر را انتخاب کنید.</p>';
             try {
                 TelegramUi::editRichText($bot, new InputRichMessage(html: $html, is_rtl: true), $keyboard);
             } catch (TelegramException $exception) {
@@ -1630,6 +1640,11 @@ final readonly class SalesSubscriptionsUi
         }
 
         return preg_match('/\A[1-9][0-9]{0,14}\z/D', $value) === 1 ? (int) $value : null;
+    }
+
+    private function customerButtonText(int $position, string $name): string
+    {
+        return $position.'. '.mb_strimwidth($name !== '' ? $name : 'مشتری بدون نام', 0, 24, '…', 'UTF-8');
     }
 
     private function clean(string $value): string
