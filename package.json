@@ -1,5 +1,6 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
+    "name": "denagate",
     "private": true,
     "type": "module",
     "scripts": {
@@ -7,18 +8,18 @@
         "dev": "vite"
     },
     "dependencies": {
-        "chart.js": "4.6.2",
+        "chart.js": "4.6.3",
         "flatpickr": "4.6.13"
     },
     "devDependencies": {
-        "@tailwindcss/vite": "^4.0.0",
-        "concurrently": "^10.0.3",
+        "@tailwindcss/vite": "^4.3.5",
+        "concurrently": "^10.1.0",
         "daisyui": "5.8.3",
-        "laravel-vite-plugin": "^3.1",
-        "tailwindcss": "^4.0.0",
-        "vite": "^8.0.0"
+        "laravel-vite-plugin": "^3.2.1",
+        "tailwindcss": "^4.3.5",
+        "vite": "^8.4.4"
     },
     "optionalDependencies": {
-        "@laravel/multiplex": "^0.4.1"
+        "@laravel/multiplex": "^0.4.5"
     }
 }
