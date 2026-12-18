@@ -1,3 +1,7 @@
+## Sales service directory follow-up — nine-row local pages and named buttons (2026-12-18; operator-approved)
+
+Apply the [Telegram UX contract](017-TELEGRAM-UX-IDENTITY.md#sales-service-directory--named-buttons-and-nine-row-pages-2026-12-18-operator-approved) to Sales Bot service lists and customer search only. Keep the existing six-service live health budget and independent pagination unchanged. No database or Provider change; source CI and live device acceptance remain separate.
+
 ## UX-09 — purchase history navigation (2026-12-18; operator-approved)
 
 Final phase of the UX-06–09 improvement sequence: replace the Sales Bot's ten-order total cap with bounded ten-row owner-scoped keyset pages and receipt-aware status filters. Retain the current plan purchase/renewal visibility policy, existing detail/payment authorization and all actions. Verify more than twenty owned orders, interleaved foreign rows, first/middle/last and filtered reverse navigation, latest receipt transitions, older protected receipt and renewal visibility, abandoned-order exclusions, native fallback and no financial or Provider writes. Existing Mini App and Admin lists remain unchanged. Source CI, merge, deployment and device acceptance are distinct gates.

@@ -182,7 +182,7 @@ it('lets a reseller name their service in Sales Bot and displays escaped labels 
                 && ! str_contains($html, 'علی & <دوست>')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
                 && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
-                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === 'جزئیات 1'
+                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === '1. علی & <دوست>'
                 && count($keyboard['inline_keyboard'][1]) === 1
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:')
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
@@ -260,8 +260,8 @@ it('keeps plan titles in the list and a customer-first heading for unnamed resel
                 && substr_count($html, 'پلن نمایندگی<br>') === 2
                 && ! str_contains($html, "سرویس #{$older}")
                 && ! str_contains($html, "سرویس #{$newer}")
-                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === 'جزئیات 1'
-                && ($keyboard['inline_keyboard'][1][1]['text'] ?? null) === 'جزئیات 2'
+                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === '1. مشتری بدون نام'
+                && ($keyboard['inline_keyboard'][1][1]['text'] ?? null) === '2. مشتری بدون نام'
                 && count($keyboard['inline_keyboard'][1]) === 2
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:link:')
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$newer}:0"
@@ -283,22 +283,32 @@ it('keeps plan titles in the list and a customer-first heading for unnamed resel
 
 it('keeps repeated and long customer names identifiable by page position without exposing link buttons', function (): void {
     $buyer = rslUser();
+    $long = rslOrder($buyer);
+    $longName = str_repeat('نام طولانی مشتری ', 3).'پایان';
     $first = rslOrder($buyer);
     $second = rslOrder($buyer);
     $labels = app(ManageResellerServiceLabels::class);
+    $labels->save($buyer->id, $long, $longName);
     $labels->save($buyer->id, $first, 'محمد اسدی');
     $labels->save($buyer->id, $second, 'محمد اسدی');
     $bot = rslBot($buyer, 977914);
 
     $bot->hearCallbackQueryData('sales:subs:list:0')->reply()
-        ->assertRaw(static function (Request $request) use ($first, $second): bool {
+        ->assertRaw(static function (Request $request) use ($first, $second, $long, $longName): bool {
             $data = FakeNutgram::getActualData($request);
             $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
 
-            return str_contains(rslRichHtml($request), '1. محمد اسدی')
+            $longButton = $keyboard['inline_keyboard'][2][0]['text'] ?? '';
+
+            return str_contains(rslRichHtml($request), $longName)
+                && str_starts_with($longButton, '3. نام طولانی مشتری')
+                && str_ends_with($longButton, '…')
+                && mb_strwidth($longButton) <= 27
+                && ($keyboard['inline_keyboard'][2][0]['callback_data'] ?? null) === "sales:subs:view:{$long}:0"
+                && str_contains(rslRichHtml($request), '1. محمد اسدی')
                 && str_contains(rslRichHtml($request), '2. محمد اسدی')
-                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === 'جزئیات 1'
-                && ($keyboard['inline_keyboard'][1][1]['text'] ?? null) === 'جزئیات 2'
+                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === '1. محمد اسدی'
+                && ($keyboard['inline_keyboard'][1][1]['text'] ?? null) === '2. محمد اسدی'
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$second}:0"
                 && ($keyboard['inline_keyboard'][1][1]['callback_data'] ?? null) === "sales:subs:view:{$first}:0"
                 && count($keyboard['inline_keyboard'][1]) === 2;
@@ -394,6 +404,7 @@ it('searches only private reseller customer names and routes results to original
                 && ! str_contains(rslRichHtml($request), 'سارا')
                 && ! str_contains(rslRichHtml($request), 'علی & <دوست>')
                 && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:search:simple:0')
+                && ($markup['inline_keyboard'][0][0]['text'] ?? null) === '1. علی & <دوست>'
                 && ($markup['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:search:detail:{$named}:0:rich"
                 && ! str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:search:detail:{$unmatched}:0:rich");
         });
@@ -403,13 +414,32 @@ it('searches only private reseller customer names and routes results to original
         ->assertRaw(static function (Request $request) use ($named): bool {
             $data = FakeNutgram::getActualData($request);
 
-            return ! isset($data['rich_message'])
+            $markup = is_string($data['reply_markup'])
+                ? json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR)
+                : $data['reply_markup'];
+
+            return ($markup['inline_keyboard'][0][0]['text'] ?? null) === '1. علی & <دوست>'
+                && ! isset($data['rich_message'])
                 && str_contains((string) ($data['text'] ?? ''), 'نتایج جستجو')
                 && str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), "sales:subs:search:detail:{$named}:0:simple");
         }, index: 1);
     $bot->hearCallbackQueryData('sales:subs:search:page:0')->reply()
         ->assertCalled('answerCallbackQuery', 1)
         ->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('sales:subs:search:page:0')
+        ->willReceive(true)
+        ->willReceive([], false)
+        ->reply()
+        ->assertCalled('answerCallbackQuery', 1)
+        ->assertCalled('editMessageText', 2)
+        ->assertRaw(static function (Request $request) use ($named): bool {
+            $data = FakeNutgram::getActualData($request);
+            $markup = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+
+            return ! isset($data['rich_message'])
+                && ($markup['inline_keyboard'][0][0]['text'] ?? null) === '1. علی & <دوست>'
+                && ($markup['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:search:detail:{$named}:0:simple";
+        }, index: 2);
     $bot->hearCallbackQueryData('sales:subs:search:cancel')->reply()
         ->assertCalled('editMessageText');
     expect(Cache::has($key))->toBeFalse();
@@ -421,7 +451,7 @@ it('searches only private reseller customer names and routes results to original
 it('pages matching names and protects missing state, group chats and revoked reseller input', function (): void {
     $buyer = rslUser();
     $labels = app(ManageResellerServiceLabels::class);
-    for ($i = 1; $i <= 8; $i++) {
+    for ($i = 1; $i <= 11; $i++) {
         $labels->save($buyer->id, rslOrder($buyer), 'مشتری آزمایشی '.$i);
     }
     $bot = rslBot($buyer, 977906);
@@ -437,9 +467,19 @@ it('pages matching names and protects missing state, group chats and revoked res
         ->assertRaw(static function (Request $request): bool {
             $data = FakeNutgram::getActualData($request);
 
-            return str_contains(json_encode($data['reply_markup'], JSON_THROW_ON_ERROR), 'sales:subs:search:page:');
+            $markup = is_string($data['reply_markup'])
+                ? json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR)
+                : $data['reply_markup'];
+            $buttons = $markup['inline_keyboard'];
+            $encoded = json_encode($markup, JSON_THROW_ON_ERROR);
+
+            return substr_count($encoded, 'sales:subs:search:detail:') === 9
+                && ($buttons[0][0]['text'] ?? null) === '1. مشتری آزمایشی 11'
+                && ($buttons[4][0]['text'] ?? null) === '9. مشتری آزمایشی 3'
+                && count($buttons[4]) === 1
+                && str_contains($encoded, 'sales:subs:search:page:');
         });
-    $cursor = $labels->search($buyer->id, 'مشتری', 6)['nextBeforeOrderId'];
+    $cursor = $labels->search($buyer->id, 'مشتری', 9)['nextBeforeOrderId'];
     expect($cursor)->not->toBeNull();
     $bot->hearCallbackQueryData('sales:subs:search:page:'.$cursor)->reply()
         ->assertRaw(static function (Request $request): bool {
@@ -447,10 +487,10 @@ it('pages matching names and protects missing state, group chats and revoked res
 
             return str_contains(rslRichHtml($request), 'نتایج جستجو')
                 && str_contains(rslRichHtml($request), 'مشتری آزمایشی 2')
-                && ! str_contains(rslRichHtml($request), 'مشتری آزمایشی 8');
+                && ! str_contains(rslRichHtml($request), 'مشتری آزمایشی 11');
         }, index: 1);
 
-    $secondPage = $labels->search($buyer->id, 'مشتری', 6, $cursor);
+    $secondPage = $labels->search($buyer->id, 'مشتری', 9, $cursor);
     $order = $secondPage['items'][0]['orderId'];
     foreach (['rich', 'simple'] as $mode) {
         $bot->hearCallbackQueryData("sales:subs:search:detail:{$order}:{$cursor}:{$mode}")->reply()
@@ -635,17 +675,17 @@ it('makes the Sales report visible only to resellers and provides 7/30 day navig
     Http::assertNothingSent();
 });
 
-it('keeps reseller list bounded to six owned entries with stable detail callbacks and no provider calls', function (): void {
+it('keeps reseller list bounded to nine owned entries with stable detail callbacks and no provider calls', function (): void {
     $buyer = rslUser();
     $foreign = rslUser();
     $orders = [];
-    for ($i = 0; $i < 13; $i++) {
+    for ($i = 0; $i < 19; $i++) {
         $orders[] = rslOrder($buyer);
         rslOrder($foreign);
     }
     $foreignOrder = rslOrder($foreign);
     $labels = app(ManageResellerServiceLabels::class);
-    $labels->save($buyer->id, $orders[12], 'مشتری <اول> &');
+    $labels->save($buyer->id, $orders[18], 'مشتری <اول> &');
     $labels->save($foreign->id, $foreignOrder, 'مشتری خارجی');
     $bot = rslBot($buyer, 977945);
 
@@ -663,14 +703,18 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
                 && str_contains($html, '<table bordered striped compact>')
                 && str_contains($html, '1. مشتری &lt;اول&gt; &amp;')
                 && ! str_contains($html, 'مشتری <اول> &')
-                && substr_count($html, 'فعال ثبت‌شده') === 6
-                && substr_count($html, 'پلن نمایندگی<br>') === 6
-                && str_contains($html, 'کل سرویس‌ها: <b>13</b>')
+                && substr_count($html, 'فعال ثبت‌شده') === 9
+                && substr_count($html, 'پلن نمایندگی<br>') === 9
+                && str_contains($html, 'کل سرویس‌ها: <b>19</b>')
                 && str_contains($html, 'وضعیت‌های این فهرست از سوابق داخلی‌اند')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
                 && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
-                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[12]}:0"
-                && str_contains($callbacks, "sales:subs:list:{$orders[7]}")
+                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === '1. مشتری <اول> &'
+                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[18]}:0"
+                && ($keyboard['inline_keyboard'][5][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[10]}:0"
+                && count($keyboard['inline_keyboard'][5]) === 1
+                && substr_count($callbacks, 'sales:subs:view:') === 9
+                && str_contains($callbacks, "sales:subs:list:{$orders[10]}")
                 && ! str_contains($callbacks, 'sales:subs:list:0')
                 && str_contains($callbacks, 'sales:buy')
                 && ! str_contains($callbacks, 'menu:plan-catalog')
@@ -680,14 +724,14 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
                 && ! str_contains($html, 'مشتری خارجی');
         }, index: 1);
 
-    $bot->hearCallbackQueryData('sales:subs:list:'.$orders[7])->reply()
+    $bot->hearCallbackQueryData('sales:subs:list:'.$orders[10])->reply()
         ->assertRaw(static function (Request $request) use ($orders): bool {
             $data = FakeNutgram::getActualData($request);
             $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
             $callbacks = json_encode($keyboard, JSON_THROW_ON_ERROR);
 
-            return substr_count(rslRichHtml($request), 'فعال ثبت‌شده') === 6
-                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[6]}:{$orders[7]}"
+            return substr_count(rslRichHtml($request), 'فعال ثبت‌شده') === 9
+                && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[9]}:{$orders[10]}"
                 && str_contains($callbacks, 'sales:subs:list:0')
                 && str_contains($callbacks, "sales:subs:list:{$orders[1]}");
         }, index: 1);
@@ -700,11 +744,11 @@ it('keeps reseller list bounded to six owned entries with stable detail callback
 
             return substr_count(rslRichHtml($request), 'فعال ثبت‌شده') === 1
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[0]}:{$orders[1]}"
-                && str_contains($callbacks, "sales:subs:list:{$orders[7]}");
+                && str_contains($callbacks, "sales:subs:list:{$orders[10]}");
         }, index: 1);
 
-    $bot->hearCallbackQueryData('sales:subs:list:'.$orders[7])->reply()
-        ->assertRaw(static fn (Request $request): bool => substr_count(rslRichHtml($request), 'فعال ثبت‌شده') === 6, index: 1);
+    $bot->hearCallbackQueryData('sales:subs:list:'.$orders[10])->reply()
+        ->assertRaw(static fn (Request $request): bool => substr_count(rslRichHtml($request), 'فعال ثبت‌شده') === 9, index: 1);
     $bot->hearCallbackQueryData('sales:subs:list:0')->reply()
         ->assertRaw(static fn (Request $request): bool => str_contains(rslRichHtml($request), 'مشتری &lt;اول&gt; &amp;'), index: 1);
 
@@ -742,6 +786,7 @@ it('falls back to the same owned reseller service rows and actions when Rich tra
                 && str_contains($text, 'فعال ثبت‌شده')
                 && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === 'sales:subs:search:start'
                 && ($keyboard['inline_keyboard'][0][1]['callback_data'] ?? null) === 'sales:health:0'
+                && ($keyboard['inline_keyboard'][1][0]['text'] ?? null) === '1. علی & <دوست>'
                 && ($keyboard['inline_keyboard'][1][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
                 && str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:checkout:orders');
         }, index: 2);
@@ -750,11 +795,14 @@ it('falls back to the same owned reseller service rows and actions when Rich tra
 
 it('renders ordinary member services as Rich while retaining every native detail action', function (): void {
     $member = rslUser(false);
-    $order = rslOrder($member);
+    $orders = [];
+    for ($i = 0; $i < 10; $i++) {
+        $orders[] = rslOrder($member);
+    }
     $bot = rslBot($member, 977946);
 
     $bot->hearCallbackQueryData('sales:subs:list:0')->reply()
-        ->assertRaw(static function (Request $request) use ($order): bool {
+        ->assertRaw(static function (Request $request) use ($orders): bool {
             $data = FakeNutgram::getActualData($request);
             $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
             $html = rslRichHtml($request);
@@ -763,9 +811,21 @@ it('renders ordinary member services as Rich while retaining every native detail
                 && str_contains($html, '<b>1. پلن نمایندگی</b>')
                 && str_contains($html, 'وضعیت ثبت‌شده:')
                 && ! str_contains($html, '👥 سرویس‌های مشتریان')
-                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$order}:0"
+                && substr_count($html, 'وضعیت ثبت‌شده:') === 9
+                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[9]}:0"
+                && ($keyboard['inline_keyboard'][8][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[1]}:0"
+                && ($keyboard['inline_keyboard'][9][0]['callback_data'] ?? null) === "sales:subs:list:{$orders[1]}"
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:search:start')
                 && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:health:');
+        }, index: 1);
+    $bot->hearCallbackQueryData('sales:subs:list:'.$orders[1])->reply()
+        ->assertRaw(static function (Request $request) use ($orders): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+
+            return substr_count(rslRichHtml($request), 'وضعیت ثبت‌شده:') === 1
+                && ($keyboard['inline_keyboard'][0][0]['callback_data'] ?? null) === "sales:subs:view:{$orders[0]}:{$orders[1]}"
+                && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), 'sales:subs:list:');
         }, index: 1);
     Http::assertNothingSent();
 });
