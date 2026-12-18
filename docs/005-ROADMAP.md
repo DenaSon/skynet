@@ -1,3 +1,7 @@
+## Sales trial activation recovery — phase 2 (2026-12-19; operator-approved)
+
+Apply the [phase 2 contract](030-TRIAL-PLAN.md#sales-trial-recovery--phase-2-2026-12-19-operator-approved): recover only verified local completion gaps, retain uncertain CREATE quarantine, preserve status access during read outages and deliver the owned link/QR automatically through the existing notification outbox. Existing bounded delivery retry and manual retrieval remain. No new schema, dependency, Provider write or financial changes; CI and real Telegram acceptance are separate.
+
 ## Sales trial activation recovery — phase 1 (2026-12-19; operator-approved)
 
 Recover the existing owner-bound native Contact and masked confirmation without restarting intake or extending the current five-minute stage TTL; ordinary navigation retires Contact but not verified confirmation, explicit cancellation retires both. Reuse the existing per-user lock and durable SQL reservation, safe duplicate status, scheduler dispatch recovery and privacy-safe delivery diagnostics. No provider write changes, new package, schema or quota changes. Source regression/CI and real Telegram acceptance are distinct. Phase 2 (activation/link delivery and status reliability) is separate.

@@ -11,6 +11,7 @@ use App\Modules\Trial\Jobs\ProvisionFreeTrialJob;
 use App\Settings\OperationalSettings;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -138,27 +139,138 @@ it('reconciles a committed provider CREATE using GET and never a second POST', f
     expect(DB::table('provisioning_operations')->count())->toBe(1);
 });
 
-it('queues one activation intent and sends only after a fresh owned provider check', function (): void {
+it('recovers a verified local completion gap without a second provider call or activation intent', function (): void {
     $member = $this->trialMember();
     $id = $this->activateFreeTrial($member);
-    DB::table('telegram_bot_contacts')->insert([
-        'user_id' => $member->id, 'bot_key' => 'sales', 'chat_id' => 9210001,
-        'delivery_status' => 'reachable', 'last_seen_at' => now(),
-        'created_at' => now(), 'updated_at' => now(),
+    $before = DB::table('trial_claims')->find($id);
+    DB::table('telegram_notification_deliveries')->where('trial_claim_id', $id)->delete();
+    DB::table('trial_claims')->where('id', $id)->update([
+        'state' => 'provisioning', 'provisioning_subscription_id' => null,
+        'activated_at' => null, 'updated_at' => now()->subMinutes(4),
     ]);
-    $delivery = DB::table('telegram_notification_deliveries')->where('trial_claim_id', $id)->first();
+    Queue::fake();
+    $settings = app(OperationalSettings::class);
+    $settings->trial_enabled = false;
+    $settings->save();
+    $this->artisan('sales:trials:dispatch')->assertSuccessful();
+    $this->artisan('sales:trials:dispatch')->assertSuccessful();
+    $row = DB::table('trial_claims')->find($id);
+    expect($row->state)->toBe('active')
+        ->and($row->expires_at)->toBe($before->expires_at)
+        ->and($row->provisioning_subscription_id)->toBe($before->provisioning_subscription_id)
+        ->and(DB::table('telegram_notification_deliveries')->where('event_type', 'TrialActivated')->count())->toBe(1)
+        ->and((int) DB::table('trial_admission_days')->sum('activation_count'))->toBe(1);
+    Queue::assertNotPushed(ProvisionFreeTrialJob::class);
+    Http::assertSentCount(1);
+});
+
+it('queues one activation intent with owned QR, complete link and copy action', function (): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $url = 'https://sub.example.test/private-trial?a=1&b=2';
+    $this->trialRemote['subscriptionUrl'] = $url;
+    $delivery = DB::table('telegram_notification_deliveries')->where('trial_claim_id', $id)->where('event_type', 'TrialActivated')->first();
     $worker = new DispatchTelegramNotification((int) $delivery->id);
     $worker->handle(app(TelegramNotificationSender::class));
     $worker->handle(app(TelegramNotificationSender::class));
     expect(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('sent');
     Http::assertSentCount(3); // CREATE, ownership GET, one Telegram send.
-    Http::assertSent(static fn ($request): bool => str_contains($request->url(), '/sendMessage')
-        && str_contains((string) ($request['text'] ?? ''), '📚 آموزش اتصال و خرید')
-        && str_contains(
-            json_encode(json_decode((string) ($request['reply_markup'] ?? '{}'), true, 512, JSON_THROW_ON_ERROR), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
-            '💬 پشتیبانی',
-        ));
+    Http::assertSent(static function (Request $request) use ($url): bool {
+        if (! str_ends_with($request->url(), '/sendPhoto')) {
+            return false;
+        }
+        $fields = $request->data();
+        foreach ($fields as $part) {
+            if (is_array($part) && isset($part['name']) && is_scalar($part['contents'] ?? null)) {
+                $fields[$part['name']] = (string) $part['contents'];
+            }
+        }
+        $keyboard = json_decode($fields['reply_markup'] ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+
+        return (string) ($fields['chat_id'] ?? '') === '9210001'
+            && ($fields['parse_mode'] ?? null) === 'HTML'
+            && str_contains($fields['caption'] ?? '', 'a=1&amp;b=2')
+            && ($keyboard['inline_keyboard'][0][0]['copy_text']['text'] ?? null) === $url
+            && str_contains($fields['reply_markup'] ?? '', 'sales:help:apps')
+            && str_contains($fields['reply_markup'] ?? '', 'sales:trial:link')
+            && ! isset($fields['protect_content'])
+            && str_contains((string) $request->body(), "\x89PNG\r\n\x1a\n");
+    });
+    Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), '/sendMessage'));
+    expect(json_encode(DB::table('telegram_notification_deliveries')->find($delivery->id)))->not->toContain($url);
 });
+
+it('uses existing notification backoff for a temporary provider read failure before automatic delivery', function (): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $delivery = DB::table('telegram_notification_deliveries')->where('event_key', 'free-trial:'.$id.':activated')->first();
+    $worker = new DispatchTelegramNotification((int) $delivery->id);
+    $this->trialProviderStatus = 503;
+    $worker->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('pending')
+        ->and($this->trialTelegramAttempts)->toBe(0);
+    $this->trialProviderStatus = 200;
+    $this->travel(10)->seconds();
+    $worker->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($delivery->id)->state)->toBe('sent')
+        ->and($this->trialTelegramAttempts)->toBe(1);
+    Http::assertSentCount(4);
+});
+
+it('falls back to one complete text link on long URL or explicit photo rejection', function (bool $long): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $url = 'https://sub.example.test/'.str_repeat('x', $long ? 1100 : 25);
+    $this->trialRemote['subscriptionUrl'] = $url;
+    $this->trialTelegramPhotoStatus = $long ? null : 400;
+    $deliveryId = (int) DB::table('telegram_notification_deliveries')->where('event_key', 'free-trial:'.$id.':activated')->value('id');
+    (new DispatchTelegramNotification($deliveryId))->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($deliveryId)->state)->toBe('sent')
+        ->and($this->trialTelegramAttempts)->toBe($long ? 1 : 2);
+    Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/sendMessage')
+        && str_contains((string) $request['text'], '<code>'.$url.'</code>')
+        && str_contains((string) $request['reply_markup'], 'sales:trial:link')
+        && ! isset($request['protect_content'])
+        && json_decode((string) $request['link_preview_options'], true, flags: JSON_THROW_ON_ERROR)['is_disabled'] === true
+        && str_contains((string) $request['reply_markup'], 'copy_text') === ! $long);
+})->with([true, false]);
+
+it('does not issue an immediate second Telegram send after an uncertain photo result', function (): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    $this->trialTelegramPhotoStatus = 500;
+    $deliveryId = (int) DB::table('telegram_notification_deliveries')->where('event_key', 'free-trial:'.$id.':activated')->value('id');
+    (new DispatchTelegramNotification($deliveryId))->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($deliveryId)->state)->toBe('pending')
+        ->and($this->trialTelegramAttempts)->toBe(1);
+    Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), '/sendMessage'));
+});
+
+it('never delivers trial credentials for invalid ownership or unusable remote state', function (string $condition): void {
+    $member = $this->trialMember();
+    $id = $this->activateFreeTrial($member);
+    $this->recordTrialSalesContact($member);
+    if ($condition === 'relinked') {
+        DB::table('telegram_accounts')->where('user_id', $member->id)->update(['telegram_user_id' => 9210002]);
+        DB::table('telegram_bot_contacts')->where('user_id', $member->id)->update(['chat_id' => 9210002]);
+    } elseif ($condition === 'expired') {
+        $this->travel(2)->hours();
+    } elseif ($condition === 'exhausted') {
+        $this->trialRemote['userTraffic']['usedTrafficBytes'] = ProvisionFreeTrial::BYTES;
+    } elseif ($condition === 'foreign') {
+        $this->trialRemote['description'] = 'unrelated reference';
+    } elseif ($condition === 'disabled') {
+        $this->trialRemote['status'] = 'DISABLED';
+    }
+    $deliveryId = (int) DB::table('telegram_notification_deliveries')->where('event_key', 'free-trial:'.$id.':activated')->value('id');
+    (new DispatchTelegramNotification($deliveryId))->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->find($deliveryId)->state)->not->toBe('sent')
+        ->and($this->trialTelegramAttempts)->toBe(0);
+})->with(['relinked', 'expired', 'exhausted', 'foreign', 'disabled']);
 
 it('rechecks paid purchase history between reservation and activation', function (): void {
     $member = $this->trialMember();

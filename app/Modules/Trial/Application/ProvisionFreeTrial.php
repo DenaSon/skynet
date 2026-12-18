@@ -82,6 +82,34 @@ final readonly class ProvisionFreeTrial
         }
     }
 
+    /**
+     * Repair only the local completion gap after the provider lifecycle has
+     * durably recorded a verified CREATE. No provider call or new admission.
+     */
+    public function recoverVerifiedCompletions(): void
+    {
+        DB::table('trial_claims')->where('state', 'needs_review')
+            ->where('expires_at', '>', now()->utc())->select('id', 'user_id')
+            ->chunkById(50, function ($trials): void {
+                $keys = $trials->map(static fn ($trial): string => self::key((int) $trial->id))->all();
+                $completed = DB::table('provisioning_operations')->whereIn('idempotency_key', $keys)
+                    ->where('kind', 'create')->where('state', 'completed')->pluck('idempotency_key')->all();
+                foreach ($trials as $trial) {
+                    $id = (int) $trial->id;
+                    if (! in_array(self::key($id), $completed, true)) {
+                        continue;
+                    }
+                    try {
+                        $this->complete($id);
+                    } catch (Throwable $exception) {
+                        CriticalOperationLog::failure('trial_activation', 'local_completion', [
+                            'trial_id' => $id, 'user_id' => (int) $trial->user_id,
+                        ], $exception);
+                    }
+                }
+            });
+    }
+
     /** Explicit privileged GET-only reconciliation. Never dispatch CREATE again. */
     public function reconcile(int $trialId, int $operatorId): void
     {
@@ -104,6 +132,12 @@ final readonly class ProvisionFreeTrial
     {
         DB::transaction(function () use ($trialId): void {
             $row = DB::table('trial_claims')->where('id', $trialId)->lockForUpdate()->first();
+            // A scheduler recovery and a concurrent privileged reconciliation
+            // may both observe the same completed lifecycle. Only the first
+            // local transition may create the activation intent.
+            if ($row !== null && in_array($row->state, ['active', 'ended'], true)) {
+                return;
+            }
             $sub = DB::table('provisioning_subscriptions')->where('reference', self::reference($trialId))->first();
             $op = DB::table('provisioning_operations')->where('idempotency_key', self::key($trialId))->first();
             if ($row === null || ! in_array($row->state, ['provisioning', 'needs_review'], true)

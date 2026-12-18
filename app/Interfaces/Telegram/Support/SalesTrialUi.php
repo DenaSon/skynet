@@ -12,6 +12,7 @@ use App\Modules\Trial\Application\ReserveFreeTrial;
 use App\Modules\Trial\Application\TrialAvailability;
 use App\Modules\Trial\Jobs\ProvisionFreeTrialJob;
 use App\Settings\OperationalSettings;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -61,7 +62,15 @@ final readonly class SalesTrialUi
                 return OperationalSettings::trialIsEnabled() && $this->eligible($actor->userId, $telegramId);
             }
             if ($trial['state'] === 'active') {
-                return ! $this->trials->status($actor->userId, $telegramId)->ended();
+                try {
+                    return ! $this->trials->status($actor->userId, $telegramId)->ended();
+                } catch (AuthorizationException) {
+                    return false;
+                } catch (Throwable) {
+                    // A failed live read never proves expiry. Keep status
+                    // reachable; connection still requires fresh verification.
+                    return true;
+                }
             }
 
             return in_array($trial['state'], ['reserved', 'provisioning', 'needs_review'], true);
@@ -85,6 +94,7 @@ final readonly class SalesTrialUi
             return;
         }
         app(SalesHomeUi::class)->clearInput($actor->userId, $bot, preserveTrial: true);
+        $acknowledged = false;
         try {
             $trial = $this->trials->find($actor->userId, (int) $this->privateUser->id($bot));
             if ($trial === null) {
@@ -131,6 +141,7 @@ final readonly class SalesTrialUi
                 return;
             }
             TelegramUi::answerCallback($bot);
+            $acknowledged = true;
             $live = $this->trials->status($actor->userId, (int) $this->privateUser->id($bot));
             $minutes = (int) ceil($live->remainingSeconds / 60);
             $label = $live->ended() ? 'تست به پایان رسیده است' : match ($live->providerStatus) {
@@ -160,9 +171,9 @@ final readonly class SalesTrialUi
                 $this->renderOverview($bot, $text, $html, $keyboard, $rich, false);
             }
         } catch (ValidationException $error) {
-            $this->render($bot, implode("\n", $error->validator->errors()->all()), $this->buttons());
+            $this->render($bot, implode("\n", $error->validator->errors()->all()), $this->buttons(), ! $acknowledged);
         } catch (Throwable) {
-            $this->render($bot, 'اطلاعات تست فعلاً در دسترس نیست. لطفاً دوباره بررسی کنید.', $this->buttons());
+            $this->render($bot, 'اطلاعات تست فعلاً در دسترس نیست. لطفاً دوباره بررسی کنید.', $this->buttons(), ! $acknowledged);
         }
     }
 
@@ -396,7 +407,7 @@ final readonly class SalesTrialUi
                 // The durable reservation is recovered by the existing Scheduler path.
                 Log::warning('trial.intake.dispatch_failed', ['trial_id' => $id]);
             }
-            $this->render($bot, '⏳ درخواست تست ثبت شد. پس از فعال‌سازی، لینک اتصال در همین بخش نمایش داده می‌شود.', $this->buttons(), false);
+            $this->render($bot, '⏳ درخواست تست ثبت شد. پس از فعال‌سازی، لینک اتصال برای شما ارسال می‌شود. وضعیت تست را از همین بخش پیگیری کنید.', $this->buttons(), false);
         } catch (ValidationException $error) {
             $this->render($bot, implode("\n", $error->validator->errors()->all()), $this->buttons(), false);
         } catch (Throwable) {

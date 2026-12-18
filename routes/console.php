@@ -14,6 +14,7 @@ use App\Modules\Provisioning\Jobs\FulfillPaidPlanOrderJob;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\ConfigureRate;
 use App\Modules\Sales\Application\ReferralRewardOutbox;
+use App\Modules\Trial\Application\ProvisionFreeTrial;
 use App\Modules\Trial\Application\ReadFreeTrial;
 use App\Modules\Trial\Application\TrialAvailability;
 use App\Modules\Trial\Jobs\ProvisionFreeTrialJob;
@@ -417,20 +418,21 @@ Artisan::command('sales:rate:set {slug} {days} {base_toman} {per_gb_toman} {--in
     return 0;
 })->purpose('Create/update a Sales duration rate from integer-toman inputs');
 
-// Recover only untouched trial reservations. Claimed/uncertain writes are never replayed.
+// Recover untouched reservations and locally verified completions. Never replay claimed/uncertain writes.
 Schedule::command('sales:trials:dispatch')->everyMinute()->withoutOverlapping();
 Artisan::command('sales:trials:dispatch', function (): int {
+    DB::table('trial_claims')->where('state', 'provisioning')->where('updated_at', '<', now()->subMinutes(3))
+        ->update(['state' => 'needs_review', 'updated_at' => now()]);
+    app(ProvisionFreeTrial::class)->recoverVerifiedCompletions();
     if (! TrialAvailability::ready()) {
         return 0;
     }
-    DB::table('trial_claims')->where('state', 'provisioning')->where('updated_at', '<', now()->subMinutes(3))
-        ->update(['state' => 'needs_review', 'updated_at' => now()]);
     foreach (DB::table('trial_claims')->where('state', 'reserved')->orderBy('id')->limit(20)->pluck('id') as $id) {
         ProvisionFreeTrialJob::dispatch((int) $id);
     }
 
     return 0;
-})->purpose('Recover untouched free-trial reservations through the provider queue');
+})->purpose('Recover untouched reservations and verified local trial completions');
 
 Schedule::command('sales:trials:monitor')->everyMinute()->withoutOverlapping();
 Artisan::command('sales:trials:monitor', function (): int {

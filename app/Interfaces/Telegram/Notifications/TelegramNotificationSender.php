@@ -219,12 +219,43 @@ final readonly class TelegramNotificationSender
                 || $delivery->event_key !== 'free-trial:'.$trialId.':activated') {
                 throw new NotificationUnavailable('invalid_recipient');
             }
-            $status = app(ReadFreeTrial::class)->status($userId, $chat);
-            if ($status->id !== $trialId || $status->ended() || $status->providerStatus !== 'ACTIVE') {
+            $trials = app(ReadFreeTrial::class);
+            $trial = $trials->find($userId, $chat);
+            if ($trial === null || $trial['id'] !== $trialId || $trial['state'] !== 'active') {
                 throw new NotificationUnavailable('trial_not_active');
             }
-            $this->text($bot, $chat, "<b>✅ تست رایگان شما فعال شد</b>\n\nحجم: <b>۲۵۰ مگابایت</b> · اعتبار: <b>۲ ساعت</b>\nاز بخش تست رایگان، لینک اتصال را دریافت کنید. برای نصب برنامه، از بخش «💬 پشتیبانی» گزینه «📚 آموزش اتصال و خرید» را انتخاب کنید.",
-                $this->trialMenu($userId, $chat), 'HTML');
+            // One fresh owner/tuple-verified GET; a read outage uses the existing
+            // delivery backoff. Never announce success with an unverified URL.
+            $url = $trials->connection($userId, $chat);
+            if ($this->recipients->forActiveUser($userId) !== $chat
+                || ! DB::table('telegram_bot_contacts')->where('user_id', $userId)->where('bot_key', 'sales')
+                    ->where('chat_id', $chat)->where('delivery_status', 'reachable')->exists()) {
+                throw new NotificationUnavailable('invalid_recipient');
+            }
+            $message = "<b>✅ تست رایگان شما فعال شد</b>\n\nحجم اولیه: <b>۲۵۰ مگابایت</b> · اعتبار اولیه: <b>۲ ساعت</b>"
+                ."\n\n🔗 <b>لینک اتصال اختصاصی</b>\n".TelegramUi::code($url)
+                ."\n\nبرای نصب برنامه، از راهنمای اتصال استفاده کنید.";
+            $rows = [];
+            if (mb_strlen($url) <= 256) {
+                $rows[] = [[
+                    'text' => '📋 کپی لینک اتصال',
+                    'copy_text' => ['text' => $url],
+                    'style' => ButtonStyle::SUCCESS->value,
+                ]];
+            }
+            $rows[] = [['text' => '📚 راهنمای اتصال', 'callback_data' => 'sales:help:apps']];
+            $rows[] = [['text' => '🔐 لینک و کد اتصال', 'callback_data' => 'sales:trial:link']];
+            $rows[] = [['text' => '🔄 وضعیت تست', 'callback_data' => 'sales:trial']];
+            $keyboard = json_encode(['inline_keyboard' => $rows], JSON_THROW_ON_ERROR);
+
+            // The Contact flow already restores the persistent Sales keyboard.
+            // Deliver one shareable connection card; local QR failure or a
+            // definitively rejected photo can fall back to the full text.
+            if (mb_strlen($message) <= 800
+                && $this->activationQrPhoto($chat, $url, $message, $keyboard, allowRejectedFallback: true)) {
+                return null;
+            }
+            $this->text($bot, $chat, $message, $keyboard, 'HTML', protectContent: false, disableLinkPreview: true);
 
             return null;
         }
@@ -860,11 +891,14 @@ final readonly class TelegramNotificationSender
         $this->check($response, 'admin');
     }
 
-    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false, bool $pilot = false, bool $campaign = false): void
+    private function text(string $bot, int $chat, string $text, ?string $keyboard = null, ?string $parseMode = null, bool $notification = true, bool $protectContent = true, bool $filtering = false, bool $pilot = false, bool $campaign = false, bool $disableLinkPreview = false): void
     {
         $fields = ['chat_id' => $chat, 'text' => $text];
         if ($protectContent) {
             $fields['protect_content'] = 'true';
+        }
+        if ($disableLinkPreview) {
+            $fields['link_preview_options'] = json_encode(['is_disabled' => true], JSON_THROW_ON_ERROR);
         }
         if ($notification && ($threadId = $this->adminNotificationThreadId($bot, $chat)) !== null) {
             $fields['message_thread_id'] = $threadId;
@@ -918,10 +952,11 @@ final readonly class TelegramNotificationSender
     /**
      * A single shareable Telegram photo carries the QR, escaped full URL and
      * copy button. Rendering happens locally; credentials are never persisted.
-     * Only local rendering failure may use the text fallback. A network error
+     * Local rendering failure (or explicitly opted-in definitive rejection) may
+     * use the text fallback. A network error
      * after sendPhoto starts must propagate to the existing delivery state.
      */
-    private function activationQrPhoto(int $chat, string $url, string $caption, string $keyboard): bool
+    private function activationQrPhoto(int $chat, string $url, string $caption, string $keyboard, bool $allowRejectedFallback = false): bool
     {
         try {
             $png = app(SubscriptionQrPng::class)->render($url);
@@ -937,6 +972,9 @@ final readonly class TelegramNotificationSender
                 'parse_mode' => 'HTML',
                 'reply_markup' => $keyboard,
             ]);
+        if ($allowRejectedFallback && in_array($result->status(), [400, 413], true) && $result->json('ok') === false) {
+            return false;
+        }
         $this->check($result, 'sales', $chat);
 
         return true;
