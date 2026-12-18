@@ -206,7 +206,7 @@ final readonly class SalesCheckoutUi
         $this->showOrder($bot, $order);
     }
 
-    public function listOrders(Nutgram $bot, bool $rich = true): void
+    public function listOrders(Nutgram $bot, bool $rich = true, string $filter = 'all', string $cursor = '0'): void
     {
         $buyer = $this->buyer($bot);
         if ($buyer === null) {
@@ -216,8 +216,25 @@ final readonly class SalesCheckoutUi
         // Opening order history retires current photo capture, not financial records.
         $this->retirePhotoDrafts($buyer);
         $this->clearWalletDraft($buyer);
+
+        $filters = [
+            'all' => 'همه سفارش‌ها',
+            'unpaid' => 'در انتظار پرداخت',
+            'review' => 'بررسی رسید',
+            'paid' => 'در انتظار فعال‌سازی',
+            'done' => 'تکمیل‌شده',
+            'other' => 'سایر وضعیت‌ها',
+        ];
+        if (! isset($filters[$filter]) || ($cursor !== '0' && ! $this->positive($cursor))) {
+            $this->render($bot, 'صفحه انتخاب‌شده معتبر نیست.', InlineKeyboardMarkup::make()
+                ->addRow(InlineKeyboardButton::make('🧾 سوابق خرید', callback_data: 'sales:checkout:orders')));
+
+            return;
+        }
+
         try {
-            $orders = $this->orders->recentPlans($buyer);
+            $page = $this->orders->pagePlanHistory($buyer, 10, $cursor === '0' ? null : (int) $cursor, $filter);
+            $orders = $page->orders;
         } catch (AuthorizationException) {
             $this->notice($bot, 'دسترسی مجاز نیست.');
 
@@ -225,8 +242,18 @@ final readonly class SalesCheckoutUi
         }
 
         $keyboard = InlineKeyboardMarkup::make();
-        $lines = ['🧾 سوابق خرید', ''];
-        $richHtml = '<h4>🧾 سوابق خرید</h4><p>وضعیت آخرین سفارش‌ها</p>';
+        $lines = ['🧾 سوابق خرید', 'نمایش: '.$filters[$filter], ''];
+        $richHtml = '<h4>🧾 سوابق خرید</h4><p>نمایش: <b>'.$filters[$filter].'</b></p>';
+        foreach (array_chunk(array_keys($filters), 2) as $pair) {
+            $row = [];
+            foreach ($pair as $key) {
+                $row[] = InlineKeyboardButton::make(
+                    ($key === $filter ? '✓ ' : '').$filters[$key],
+                    callback_data: 'sales:checkout:history:'.$key.':0',
+                );
+            }
+            $keyboard->addRow(...$row);
+        }
         foreach ($orders as $order) {
             [$status, $action] = match (true) {
                 $order->status === 'fulfilled' => ['✅ سرویس فعال یا تمدید شده', 'مشاهده جزئیات سرویس'],
@@ -250,7 +277,21 @@ final readonly class SalesCheckoutUi
         }
 
         if ($orders === []) {
-            $lines[] = 'هنوز سفارشی ثبت نکرده‌اید.';
+            $empty = $cursor !== '0' ? 'سفارش دیگری در این صفحه پیدا نشد.'
+                : ($filter === 'all' ? 'هنوز سفارشی ثبت نکرده‌اید.' : 'سفارشی با این وضعیت پیدا نشد.');
+            $lines[] = $empty;
+            $richHtml .= '<p>'.$empty.'</p>';
+        }
+
+        $navigation = [];
+        if ($page->previousBeforeOrderId !== null) {
+            $navigation[] = InlineKeyboardButton::make('◀️ قبلی', callback_data: 'sales:checkout:history:'.$filter.':'.$page->previousBeforeOrderId);
+        }
+        if ($page->nextBeforeOrderId !== null) {
+            $navigation[] = InlineKeyboardButton::make('بعدی ▶️', callback_data: 'sales:checkout:history:'.$filter.':'.$page->nextBeforeOrderId);
+        }
+        if ($navigation !== []) {
+            $keyboard->addRow(...$navigation);
         }
 
         $keyboard->addRow(InlineKeyboardButton::make('📋 پلن‌ها', callback_data: 'menu:plan-catalog'))

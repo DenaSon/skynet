@@ -335,3 +335,98 @@ it('filters stale unpaid orders in Rich and native order lists before the ten-ro
         ->and(DB::table('sales_orders')->count())->toBe(13);
     Http::assertNothingSent();
 });
+
+it('pages the entire visible owned purchase history in both directions with the selected filter', function (): void {
+    $root = sb03Root();
+    $plan = sb03Plan($root, 'history-pages');
+    sb03Binding($plan);
+    config()->set('services.remnawave.squad_bindings_live_verified', true);
+    $buyer = User::factory()->create();
+    $foreign = User::factory()->create();
+    $create = app(CreatePendingPlanOrder::class);
+    $quote = app(CalculatePlanQuote::class)->handle($buyer->id, $plan, 30, 30);
+    $otherQuote = app(CalculatePlanQuote::class)->handle($foreign->id, $plan, 30, 30);
+    $ids = [];
+    for ($i = 0; $i < 23; $i++) {
+        $ids[] = $create->handle($buyer->id, $quote, bin2hex(random_bytes(16)))->id;
+        $create->handle($foreign->id, $otherQuote, bin2hex(random_bytes(16)));
+    }
+    $foreignId = $create->handle($foreign->id, $otherQuote, bin2hex(random_bytes(16)))->id;
+    DB::table('sales_orders')->whereIn('id', $ids)->update(['status' => 'fulfilled']);
+    $stale = $create->handle($buyer->id, $quote, bin2hex(random_bytes(16)))->id;
+    DB::table('sales_orders')->where('id', $stale)->update(['created_at' => now()->subHours(49)]);
+    $expected = array_reverse($ids);
+    $reader = app(OrderReader::class);
+
+    foreach (['all', 'done'] as $filter) {
+        $first = $reader->pagePlanHistory($buyer->id, filter: $filter);
+        $second = $reader->pagePlanHistory($buyer->id, beforeOrderId: $first->nextBeforeOrderId, filter: $filter);
+        $third = $reader->pagePlanHistory($buyer->id, beforeOrderId: $second->nextBeforeOrderId, filter: $filter);
+        expect(array_column($first->orders, 'id'))->toBe(array_slice($expected, 0, 10))
+            ->and(array_column($second->orders, 'id'))->toBe(array_slice($expected, 10, 10))
+            ->and(array_column($third->orders, 'id'))->toBe(array_slice($expected, 20))
+            ->and($first->previousBeforeOrderId)->toBeNull()
+            ->and($second->previousBeforeOrderId)->toBe(0)
+            ->and($third->previousBeforeOrderId)->toBe($first->nextBeforeOrderId)
+            ->and($third->nextBeforeOrderId)->toBeNull();
+    }
+
+    $bot = sb03Bot(979081, $buyer);
+    $cursor = $expected[9];
+    $bot->hearCallbackQueryData('sales:checkout:history:done:0')->reply()->assertRaw(
+        static function (Request $request) use ($expected, $cursor, $foreignId, $stale): bool {
+            $data = FakeNutgram::getActualData($request);
+            $keyboard = json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR);
+            $buttons = collect($keyboard['inline_keyboard'])->flatten(1)->keyBy('callback_data');
+            $rich = is_string($data['rich_message'] ?? null)
+                ? json_decode($data['rich_message'], true, 512, JSON_THROW_ON_ERROR)
+                : ($data['rich_message'] ?? []);
+
+            return ($rich['is_rtl'] ?? false) === true
+                && str_contains((string) ($rich['html'] ?? ''), 'نمایش: <b>تکمیل‌شده</b>')
+                && $buttons->has('sales:checkout:view:'.$expected[0])
+                && $buttons->has('sales:checkout:view:'.$expected[9])
+                && ! $buttons->has('sales:checkout:view:'.$expected[10])
+                && ! $buttons->has('sales:checkout:view:'.$foreignId)
+                && ! $buttons->has('sales:checkout:view:'.$stale)
+                && $buttons->has('sales:checkout:history:done:'.$cursor)
+                && $buttons->filter(static fn (array $button): bool => str_starts_with($button['callback_data'] ?? '', 'sales:checkout:view:'))->count() === 10;
+        }, index: 1,
+    );
+    $bot->hearCallbackQueryData('sales:checkout:history:done:'.$cursor)->reply()->assertRaw(
+        static function (Request $request) use ($expected): bool {
+            $data = FakeNutgram::getActualData($request);
+            $buttons = collect(json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR)['inline_keyboard'])
+                ->flatten(1)->keyBy('callback_data');
+
+            return $buttons->has('sales:checkout:view:'.$expected[10])
+                && $buttons->has('sales:checkout:view:'.$expected[19])
+                && $buttons->has('sales:checkout:history:done:'.$expected[19])
+                && ($buttons->get('sales:checkout:history:done:0')['text'] ?? null) === '◀️ قبلی';
+        }, index: 1,
+    );
+    $bot->hearCallbackQueryData('sales:checkout:history:done:'.$expected[19])
+        ->willReceive(true)
+        ->willReceive([], false)
+        ->reply()->assertCalled('editMessageText', 2)
+        ->assertRaw(static function (Request $request) use ($expected, $cursor): bool {
+            $data = FakeNutgram::getActualData($request);
+            $buttons = collect(json_decode($data['reply_markup'], true, 512, JSON_THROW_ON_ERROR)['inline_keyboard'])
+                ->flatten(1)->keyBy('callback_data');
+
+            return ! isset($data['rich_message'])
+                && str_contains((string) ($data['text'] ?? ''), 'نمایش: تکمیل‌شده')
+                && $buttons->has('sales:checkout:view:'.$expected[22])
+                && $buttons->has('sales:checkout:history:done:'.$cursor)
+                && $buttons->filter(static fn (array $button): bool => str_starts_with($button['callback_data'] ?? '', 'sales:checkout:view:'))->count() === 3;
+        }, index: 2);
+    $bot->hearCallbackQueryData('sales:checkout:history:unpaid:0')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['text'] ?? ''), 'سفارشی با این وضعیت پیدا نشد.'),
+        index: 1,
+    );
+    $bot->hearCallbackQueryData('sales:checkout:history:unknown:0')->reply()->assertCalled('editMessageText');
+    expect(fn () => $reader->pagePlanHistory($buyer->id, filter: 'unknown'))->toThrow(ValidationException::class);
+    expect(DB::table('sales_orders')->count())->toBe(48)
+        ->and(DB::table('sales_order_settlements')->count())->toBe(0);
+    Http::assertNothingSent();
+});
