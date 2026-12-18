@@ -33,7 +33,7 @@ final readonly class ResellerBuilderUi
         private MenuRenderer $menus,
     ) {}
 
-    public function browse(Nutgram $bot, int $page = 1): void
+    public function browse(Nutgram $bot, int $page = 1, bool $skipSingle = true): void
     {
         $actor = $this->actor($bot);
         if ($actor === null) {
@@ -47,6 +47,17 @@ final readonly class ResellerBuilderUi
             $builders = $this->builders->handle($actor->userId);
         } catch (AuthorizationException) {
             $this->menus->denyAccess($bot);
+
+            return;
+        }
+
+        if ($skipSingle && TelegramBotContext::current()->key === TelegramBotContext::SALES && count($builders) === 1) {
+            $builder = $builders[0];
+            if ($builder->kind === 'time') {
+                $this->days($bot, (string) $builder->id, '0', '1');
+            } else {
+                $this->detail($bot, (string) $builder->id, '1');
+            }
 
             return;
         }
@@ -147,7 +158,7 @@ final readonly class ResellerBuilderUi
 
         $volume = $this->volume($plan, $gb);
         if ($volume === false) {
-            $this->notice($bot, 'حجم انتخابی مجاز نیست. دوباره از مشخصات پلن انتخاب کنید.', $pg);
+            $this->notice($bot, 'حجم انتخابی مجاز نیست. '.$this->bounds($plan), $pg);
 
             return;
         }
@@ -207,8 +218,8 @@ final readonly class ResellerBuilderUi
 
         $volume = $this->volume($plan, $gb);
         $duration = $this->positive($days);
-        if ($volume === false || $duration === null) {
-            $this->notice($bot, 'حجم یا مدت معتبر نیست. انتخاب را دوباره انجام دهید.', $pg);
+        if ($volume === false || $duration === null || $duration < $plan->minDays || $duration > $plan->maxDays) {
+            $this->notice($bot, 'حجم یا مدت معتبر نیست. '.$this->bounds($plan), $pg);
 
             return;
         }
@@ -297,10 +308,28 @@ final readonly class ResellerBuilderUi
         $legacy = strlen($normalized) <= 40
             && preg_match('/\\A(-|[1-9][0-9]{0,3})\\s*\\|\\s*([1-9][0-9]{0,2})\\z/D', $normalized, $matches) === 1;
 
+        $plan = null;
+        $editing = in_array($selection['step'], ['edit_volume', 'edit_days'], true);
         try {
             $plan = $this->builders->find($actor->userId, $selection['plan_id']);
 
-            if ($legacy) {
+            if ($editing) {
+                $originalVolume = $this->volume($plan, (string) ($selection['volume_gb'] ?? 0));
+                $originalDuration = $selection['duration_days'];
+                if ($originalVolume === false || $originalDuration === null
+                    || $originalDuration < $plan->minDays || $originalDuration > $plan->maxDays
+                    || ($selection['step'] === 'edit_volume' && $originalVolume === null)) {
+                    $this->pending->forget($actor->userId);
+                    $this->notice($bot, 'شرایط پلن تغییر کرده است. دوباره انتخاب کنید.', $selection['page']);
+
+                    return true;
+                }
+                $volume = $selection['step'] === 'edit_volume' ? $this->volume($plan, $normalized) : $originalVolume;
+                $duration = $selection['step'] === 'edit_days' ? $this->positive($normalized) : $originalDuration;
+                if ($volume === false || $duration === null || $duration < $plan->minDays || $duration > $plan->maxDays) {
+                    throw ValidationException::withMessages(['builder' => 'Invalid edited dimension.']);
+                }
+            } elseif ($legacy) {
                 // Keep already-sent "GB | days" messages and pre-deploy drafts working.
                 $volume = $this->volume($plan, $matches[1]);
                 $duration = $this->positive($matches[2]);
@@ -329,6 +358,36 @@ final readonly class ResellerBuilderUi
 
             $price = $this->quotes->handle($actor->userId, $plan->id, $duration, $volume);
         } catch (ValidationException|AuthorizationException) {
+            if (TelegramBotContext::current()->key === TelegramBotContext::SALES) {
+                if ($plan === null) {
+                    $this->pending->forget($actor->userId);
+                    $this->notice($bot, 'پلن‌ساز یا تعرفه دیگر در دسترس شما نیست.', $selection['page']);
+
+                    return true;
+                }
+                if ($editing && $selection['duration_days'] !== null) {
+                    $this->editPrompt($bot, $plan, $selection['step'] === 'edit_volume' ? 'volume' : 'days',
+                        $selection['volume_gb'], $selection['duration_days'], $selection['page'],
+                        'مقدار یا قیمت این انتخاب معتبر نیست. دوباره تلاش کنید.');
+
+                    return true;
+                }
+                $hint = match ($selection['step']) {
+                    'volume' => "حجم مجاز: {$plan->minGb} تا {$plan->maxGb} گیگابایت. فقط یک عدد بفرستید.",
+                    'days' => "مدت مجاز: {$plan->minDays} تا {$plan->maxDays} روز. فقط یک عدد بفرستید.",
+                    default => $this->bounds($plan),
+                };
+                $back = $selection['step'] === 'days'
+                    ? 'builder:days:'.$plan->id.':'.($selection['volume_gb'] ?? 0).':'.$selection['page']
+                    : 'builder:detail:'.$plan->id.':'.$selection['page'];
+                $this->render($bot, "انتخاب یا قیمت معتبر نیست.\n\n".$hint."\n\nمقدار را اصلاح و دوباره ارسال کنید.",
+                    InlineKeyboardMarkup::make()
+                        ->addRow(InlineKeyboardButton::make('◀️ بازگشت به گزینه‌ها', callback_data: $back))
+                        ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'builder:cancel')));
+
+                return true;
+            }
+
             $hint = match ($selection['step']) {
                 'volume' => 'حجم معتبر نیست؛ فقط یک عدد در محدوده مجاز پلن بفرستید.',
                 'days' => 'مدت معتبر نیست؛ فقط تعداد روز مجاز را بفرستید.',
@@ -345,6 +404,59 @@ final readonly class ResellerBuilderUi
         return true;
     }
 
+    /** Edit one dimension of a freshly authorized quote without creating an order. */
+    public function editDimension(Nutgram $bot, string $field, string $id, string $gb, string $days, string $page): void
+    {
+        $actor = $this->actor($bot);
+        if ($actor === null || TelegramBotContext::current()->key !== TelegramBotContext::SALES) {
+            return;
+        }
+
+        $pg = $this->page($page);
+        $plan = $this->plan($bot, $actor->userId, $id, $pg);
+        if ($plan === null) {
+            return;
+        }
+
+        $volume = $this->volume($plan, $gb);
+        $duration = $this->positive($days);
+        if ($volume === false || $duration === null || $duration < $plan->minDays || $duration > $plan->maxDays
+            || ! in_array($field, ['volume', 'days'], true) || ($field === 'volume' && $volume === null)) {
+            $this->notice($bot, 'انتخاب معتبر نیست. '.$this->bounds($plan), $pg);
+
+            return;
+        }
+
+        $this->pendingShop->forget($actor->userId);
+        $this->pending->remember($actor->userId, $plan->id, $pg, 'edit_'.$field, $volume, $duration);
+        $this->editPrompt($bot, $plan, $field, $volume, $duration, $pg);
+    }
+
+    private function editPrompt(Nutgram $bot, PlanSummary $plan, string $field, ?int $volume, int $duration, int $page, string $error = ''): void
+    {
+        $gb = $volume ?? 0;
+        $keyboard = InlineKeyboardMarkup::make();
+        $isVolume = $field === 'volume';
+        $values = $isVolume
+            ? $this->choices([$plan->minGb, 10, 20, 30, 50, 75, 100, 150, 250, $plan->maxGb], (int) $plan->minGb, (int) $plan->maxGb)
+            : $this->choices([$plan->minDays, 7, 15, 30, 60, 90, 180, $plan->maxDays], $plan->minDays, $plan->maxDays);
+        foreach (array_chunk($values, 2) as $row) {
+            $keyboard->addRow(...array_map(static fn (int $value): InlineKeyboardButton => InlineKeyboardButton::make(
+                $value.($isVolume ? ' گیگ' : ' روز'),
+                callback_data: 'builder:quote:'.$plan->id.':'.($isVolume ? $value : $gb).':'.($isVolume ? $duration : $value).':'.$page,
+            ), $row));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ بازگشت به پیش‌فاکتور', callback_data: "builder:quote:{$plan->id}:{$gb}:{$duration}:{$page}"))
+            ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'builder:cancel'));
+
+        $label = $isVolume ? 'حجم' : 'مدت';
+        $range = $isVolume ? "{$plan->minGb} تا {$plan->maxGb} گیگابایت" : "{$plan->minDays} تا {$plan->maxDays} روز";
+        $fixed = $isVolume ? "مدت ثابت: {$duration} روز" : 'حجم ثابت: '.($volume === null ? 'نامحدود' : $volume.' گیگابایت');
+        $this->render($bot, "🧩 تغییر {$label}\n\n{$fixed}\n{$label} مجاز: {$range}\n\n"
+            .($error === '' ? '' : $error."\n\n")
+            .'از گزینه‌ها انتخاب کنید یا فقط یک عدد بفرستید.', $keyboard);
+    }
+
     public function cancel(Nutgram $bot): void
     {
         $actor = $this->actor($bot);
@@ -353,7 +465,7 @@ final readonly class ResellerBuilderUi
         }
 
         $this->pending->forget($actor->userId);
-        $this->browse($bot);
+        $this->browse($bot, skipSingle: false);
     }
 
     private function showQuote(Nutgram $bot, PlanSummary $plan, PlanPriceQuote $quote, int $page, bool $rich = true): void
@@ -384,11 +496,21 @@ final readonly class ResellerBuilderUi
                 callback_data: "sales:checkout:preview:{$quote->planId}:{$quote->durationDays}:".($quote->trafficGb ?? 0),
             ));
         }
-        $keyboard->addRow(InlineKeyboardButton::make(
-            $plan->kind === 'time' ? '✏️ تغییر مدت' : '✏️ تغییر حجم یا مدت',
-            callback_data: "builder:custom:{$plan->id}:{$page}",
-        ))
-            ->addRow(InlineKeyboardButton::make('◀️ پلن‌سازها', callback_data: 'builder:list:'.$page))
+        if ($sales) {
+            $dimensions = [];
+            $suffix = $plan->id.':'.($quote->trafficGb ?? 0).':'.$quote->durationDays.':'.$page;
+            if ($plan->kind !== 'time') {
+                $dimensions[] = InlineKeyboardButton::make('✏️ تغییر حجم', callback_data: 'builder:edit:volume:'.$suffix);
+            }
+            $dimensions[] = InlineKeyboardButton::make('✏️ تغییر مدت', callback_data: 'builder:edit:days:'.$suffix);
+            $keyboard->addRow(...$dimensions);
+        } else {
+            $keyboard->addRow(InlineKeyboardButton::make(
+                $plan->kind === 'time' ? '✏️ تغییر مدت' : '✏️ تغییر حجم یا مدت',
+                callback_data: "builder:custom:{$plan->id}:{$page}",
+            ));
+        }
+        $keyboard->addRow(InlineKeyboardButton::make('◀️ پلن‌سازها', callback_data: 'builder:list:'.$page))
             ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'menu:home'));
 
         // Sales-only Rich quote: never mutate a draft, place an order, or

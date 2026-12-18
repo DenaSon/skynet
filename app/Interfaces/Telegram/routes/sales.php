@@ -268,7 +268,7 @@ $bot->onCallbackQueryData('menu:builder', function (Nutgram $bot): void {
 });
 
 $bot->onCallbackQueryData('builder:list:{page}', function (Nutgram $bot, string $page): void {
-    app(ResellerBuilderUi::class)->browse($bot, ctype_digit($page) ? min(10000, (int) $page) : 1);
+    app(ResellerBuilderUi::class)->browse($bot, ctype_digit($page) ? min(10000, (int) $page) : 1, skipSingle: false);
 });
 
 $bot->onCallbackQueryData('builder:detail:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
@@ -295,6 +295,10 @@ $bot->onCallbackQueryData('builder:quote:{id}:{gb}:{days}:{page}', function (Nut
 $bot->onCallbackQueryData('builder:custom:{id}:{page}', function (Nutgram $bot, string $id, string $page): void {
     app(ResellerBuilderUi::class)->custom($bot, $id, $page);
 });
+
+$bot->onCallbackQueryData('builder:edit:{field}:{id}:{gb}:{days}:{page}', function (Nutgram $bot, string $field, string $id, string $gb, string $days, string $page): void {
+    app(ResellerBuilderUi::class)->editDimension($bot, $field, $id, $gb, $days, $page);
+})->where('field', 'volume|days')->where('id', '[^:]+')->where('gb', '[^:]+')->where('days', '[^:]+')->where('page', '[^:]+');
 
 $bot->onCallbackQueryData('builder:cancel', function (Nutgram $bot): void {
     app(ResellerBuilderUi::class)->cancel($bot);

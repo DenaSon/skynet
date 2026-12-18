@@ -143,7 +143,8 @@ it('renders real reseller prices and a guarded green checkout CTA in Rich withou
                 && str_contains($html, '<tg-button type="callback_data" style="success" data="'.$checkout.'">🛒 ادامه خرید</tg-button>')
                 && str_contains($buttons, $checkout)
                 && ! str_contains($buttons, "builder:quote:simple:{$id}:30:45:1")
-                && str_contains($buttons, 'builder:custom:'.$id.':1');
+                && str_contains($buttons, 'builder:edit:volume:'.$id.':30:45:1')
+                && str_contains($buttons, 'builder:edit:days:'.$id.':30:45:1');
         }, index: 1,
     );
 
@@ -674,4 +675,104 @@ it('renders concise bold wizard instructions using Telegram HTML without redunda
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)
         ->and(DB::table('provisioning_operations')->count())->toBe(0);
+});
+
+it('skips only the initial Sales builder list when exactly one published builder is visible', function (): void {
+    $root = b16Root();
+    $id = b16Builder($root);
+    $reseller = b16Reseller();
+    $bot = b16SalesBot(966230, $reseller);
+
+    $bot->hearCallbackQueryData('menu:builder')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['text'] ?? ''), 'مرحله ۱ از ۲'), index: 1,
+    );
+    $bot->hearCallbackQueryData('builder:list:1')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['reply_markup'] ?? ''), "builder:detail:{$id}:1"), index: 1,
+    );
+    $second = b16Builder($root, 'second-builder');
+    $bot->hearCallbackQueryData('menu:builder')->reply()->assertRaw(
+        static function (Request $request) use ($id, $second): bool {
+            $buttons = (string) (FakeNutgram::getActualData($request)['reply_markup'] ?? '');
+
+            return str_contains($buttons, "builder:detail:{$id}:1") && str_contains($buttons, "builder:detail:{$second}:1");
+        }, index: 1,
+    );
+    expect(app(PendingBuilderSelection::class)->peek($reseller->id))->toBeNull();
+});
+
+it('edits one quoted dimension at a time and preserves retry and checkout boundaries', function (): void {
+    Http::preventStrayRequests();
+    Http::fake();
+    $id = b16Builder(b16Root());
+    $reseller = b16Reseller();
+    $bot = b16SalesBot(966231, $reseller);
+    $pending = app(PendingBuilderSelection::class);
+
+    $bot->hearCallbackQueryData("builder:edit:volume:{$id}:30:45:1")->reply()->assertRaw(
+        static function (Request $request) use ($id): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return str_contains((string) $data['text'], 'مدت ثابت: 45 روز')
+                && str_contains((string) $data['reply_markup'], "builder:quote:{$id}:50:45:1");
+        }, index: 1,
+    );
+    expect($pending->peek($reseller->id)['step'])->toBe('edit_volume');
+    foreach (['۵۰۱', '35 | 60'] as $invalid) {
+        $bot->hearText($invalid)->reply()->assertRaw(
+            static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['text'] ?? ''), 'حجم مجاز: 1 تا 100 گیگابایت'),
+        );
+        expect($pending->peek($reseller->id)['duration_days'])->toBe(45);
+    }
+    $bot->hearText('۵۰')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(b16Rich($request), "sales:checkout:preview:{$id}:45:50"),
+    );
+    expect($pending->peek($reseller->id))->toBeNull();
+
+    $bot->hearCallbackQueryData("builder:edit:days:{$id}:50:45:1")->reply()->assertCalled('editMessageText');
+    $bot->hearText('۹۱')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['text'] ?? ''), 'مدت مجاز: 15 تا 90 روز'),
+    );
+    expect($pending->peek($reseller->id)['volume_gb'])->toBe(50);
+    $bot->hearText('۶۰')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(b16Rich($request), "sales:checkout:preview:{$id}:60:50"),
+    );
+    $bot->hearCallbackQueryData("builder:edit:days:{$id}:50:60:1")->reply();
+    $bot->hearCallbackQueryData("builder:quote:{$id}:50:60:1")->reply();
+    expect($pending->peek($reseller->id))->toBeNull();
+    $bot->hearCallbackQueryData("builder:edit:days:{$id}:50:60:1")->reply();
+    $this->travel(11)->minutes();
+    expect($pending->peek($reseller->id))->toBeNull();
+    $this->travelBack();
+    $reseller->syncRoles(['member']);
+    $bot->hearCallbackQueryData("builder:edit:volume:{$id}:50:60:1")->reply()
+        ->assertReply('answerCallbackQuery', ['text' => 'دسترسی مجاز نیست.']);
+    expect($pending->peek($reseller->id))->toBeNull()
+        ->and(DB::table('sales_orders')->count())->toBe(0)
+        ->and(DB::table('billing_postings')->count())->toBe(0)
+        ->and(DB::table('provisioning_operations')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('opens a single unlimited builder at duration and never offers volume editing', function (): void {
+    $id = b16Builder(b16Root(), 'time-edit', 'time');
+    $reseller = b16Reseller();
+    $bot = b16SalesBot(966232, $reseller);
+
+    $bot->hearCallbackQueryData('menu:builder')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains((string) (FakeNutgram::getActualData($request)['text'] ?? ''), 'حجم: نامحدود'), index: 1,
+    );
+    $bot->hearCallbackQueryData("builder:quote:{$id}:0:30:1")->reply()->assertRaw(
+        static function (Request $request) use ($id): bool {
+            $buttons = (string) (FakeNutgram::getActualData($request)['reply_markup'] ?? '');
+
+            return str_contains($buttons, "builder:edit:days:{$id}:0:30:1") && ! str_contains($buttons, 'builder:edit:volume:');
+        }, index: 1,
+    );
+    $bot->hearCallbackQueryData("builder:edit:volume:{$id}:0:30:1")->reply()->assertCalled('editMessageText');
+    expect(app(PendingBuilderSelection::class)->peek($reseller->id))->toBeNull();
+    $bot->hearCallbackQueryData("builder:edit:days:{$id}:0:30:1")->reply();
+    $bot->hearText('۴۵')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(b16Rich($request), "sales:checkout:preview:{$id}:45:0"),
+    );
+    expect(DB::table('sales_orders')->count())->toBe(0);
 });
