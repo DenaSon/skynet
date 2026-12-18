@@ -21,7 +21,7 @@ composer install
 cp .env.example .env
 php artisan key:generate
 php artisan migrate
-npm install
+npm ci --ignore-scripts
 npm run build
 php artisan test
 ```

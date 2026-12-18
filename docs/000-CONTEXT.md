@@ -1,3 +1,7 @@
+## Frontend dependency maintenance — PR 5 (2026-12-19; operator-approved)
+
+Introduce a registry-generated npm lockfile; update Chart.js to 4.6.3, raise Tailwind and its Vite integration to 4.3.5, Vite to 8.4.4, Laravel Vite plugin to 3.2.1, Concurrently to 10.1.0 and optional Multiplex to 0.4.5 (registry resolution). Keep DaisyUI 5.8.3, Flatpickr 4.6.13, Mary 2.9.11 and Composer package versions unchanged. Align CI and local setup with npm ci, lock-keyed npm download caching and existing disabled install scripts. No app, CSS, database, provider, or feature code changes. Actual deployment build command is managed outside this repository and must respect this lock; real CRM and Mini App device acceptance remains separate.
+
 ## Development tool maintenance (2026-12-19; operator-approved)
 
 Candidate PR 4: Larastan 3.13.0 → 3.15.0, PHPStan 2.3.1 → 2.3.5, Laravel Pail 1.2.7 → 1.3.0, PAO 1.1.5 → 1.1.6, its agent detector 2.0.4 → 2.0.5 and Pint 1.32.2 → 1.33.0. Production package entries must remain byte-for-byte equivalent as parsed JSON; no application code, test, CI, database, AI or Nutgram changes. Larastan 3.16/PHPStan 2.4 flags two existing defensive UI checks in Node inspection and bank receipt confirmation; keep the checks intact and defer the newest analyzer for separately reviewed code changes. Pest 5.4 and Collision 8.9.6 require shared production Symfony/Termwind upgrades and are deferred. Require clean Composer audit/platform validation, PHPStan, Pint and full CI; revert this dependency-only PR for rollback.
@@ -138,7 +142,7 @@ The operator approved separating routine feedback from full compatibility valida
 - **CI-PERF-03 merged (#757, `c81df4c`):** Audited exact-path scope distinguishes presentation-only (no MySQL), direct CRM/network MySQL test changes (selected group(s) plus all core smoke), and sensitive/shared/unknown paths (all groups). No broad app or test-directory exemptions. Immutable merge-result diff includes both rename sides; uncertain input requires full smoke. CI-changing PRs and scheduled/manual runs exercise every group. See `.github/scripts/mysql_scope.py` and [CI standards](004-STANDARDS.md); eight scope-classifier regressions and full CI passed (run 47521318738); selective UI-only runtime remains unmeasured.
 - **CI-PERF-04 candidate:** Register explicit exit-code assertions for all 14 previously risky NW-02 fixture executions without modifying installer behavior or suppressing warnings. Expected 2618 passing tests, 0 risky, 1 intentional skip and 20605 assertions; acceptance requires actual CI.
 - **Docs-only PRs:** If every changed path is under `docs/` or is `README.md` / `AGENTS.md`, run `git diff --check` only. Mixed or unknown paths run normal Fast CI.
-- **JavaScript:** Node 22, cache npm downloads (not `node_modules`) keyed by `package.json`, and use `npm install --prefer-offline`. There is currently no npm lockfile; caching does not claim deterministic transitive dependency resolution. No lockfile is hand-authored.
+- **JavaScript:** Node 22, cache npm downloads (not `node_modules`) keyed by `package-lock.json`, and use `npm ci --prefer-offline --ignore-scripts`. The registry-generated lock pins the resolved transitive versions.
 - `master` remains auto-deploying. Database-sensitive checks must pass on the PR before merge; a post-merge MySQL run cannot protect an already-triggered Production deploy.
 
 Normative policy: [docs/004-STANDARDS.md — CI execution and release validation](004-STANDARDS.md#ci-execution-and-release-validation-policy-normative-2026-11-18). The implementation is merged, including Pint preflight and exact-head correction (#697–698) and audited MySQL/Redis path classification (#700). Master pushes run Fast CI; full smoke remains mandatory on sensitive PRs and scheduled/manual runs. See the current standards for the exact gates. No Production deploy behavior or application feature is changed.
@@ -1117,7 +1121,7 @@ vendor/bin/phpstan analyse --no-progress --memory-limit=1G
 vendor/bin/pint --test
 ```
 
-For Windows PowerShell, use `Copy-Item .env.example .env`. Optional frontend: `npm install && npm run build`. Credentials and operator policy are set in **untracked** deployment configuration only. Never commit private Composer mirrors. Current repo is **public**, so review every change and full history for secrets.
+For Windows PowerShell, use `Copy-Item .env.example .env`. Optional frontend: `npm ci --ignore-scripts && npm run build`. Credentials and operator policy are set in **untracked** deployment configuration only. Never commit private Composer mirrors. Current repo is **public**, so review every change and full history for secrets.
 
 ## 7. Authoritative pointers and update protocol
 

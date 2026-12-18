@@ -1,3 +1,7 @@
+## Frontend dependency maintenance — PR 5 (2026-12-19; operator-approved)
+
+Update the approved front-end packages and commit a real npm-generated lock; use npm ci in CI and local setup, retain ignored install scripts, do not change application/CSS or Composer dependency versions. Acceptance: portable registry URLs and integrity, zero npm advisories at audit time, successful clean install and asset build, existing JavaScript and PHP/CI checks. Verify CRM/Mini App appearance and runtime after deployment; revert this PR to roll back the lock, manifest and CI install command.
+
 ## Development tool maintenance — PR 4 (2026-12-19; operator-approved)
 
 Update Larastan 3.15.0 / PHPStan 2.3.5, Pail 1.3.0, PAO 1.1.6 / agent-detector 2.0.5 and Pint 1.33.0 only. Keep all production packages, Pest, Collision, AI, Nutgram, app code and CI unchanged. Latest Larastan/PHPStan and shared-runtime-dependent Pest/Collision upgrades are deferred pending separate review. Acceptance: locked audit, Composer validation/platform, full tests and MySQL/Redis CI, PHPStan and Pint; PHP 8.5 runs on its existing scheduled/manual workflow unless explicitly waived by operator. No production acceptance claim before deployment verification.

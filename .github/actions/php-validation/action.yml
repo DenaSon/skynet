@@ -102,14 +102,14 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.npm
-        key: ${{ runner.os }}-npm-node22-${{ hashFiles('package.json') }}
+        key: ${{ runner.os }}-npm-node22-${{ hashFiles('package-lock.json') }}
         restore-keys: |
           ${{ runner.os }}-npm-node22-
 
     - name: Verify Livewire and CRM production assets
       if: ${{ inputs.run-frontend == 'true' }}
       run: |
-        npm install --prefer-offline --ignore-scripts --no-fund --no-audit --package-lock=false
+        npm ci --prefer-offline --ignore-scripts --no-fund --no-audit
         npm run build
         node --test tests/JavaScript/live-recovery.test.mjs tests/JavaScript/live-entry.test.mjs tests/JavaScript/crm-charts.test.mjs
         node - <<'NODE'
