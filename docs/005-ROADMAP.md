@@ -1,3 +1,7 @@
+## Core dependency security maintenance (2026-12-19; operator-approved)
+
+Scope: Laravel 13.48.0, Livewire 4.4.13, firebase/php-jwt 7.3.1, Pint 1.32.2 (explicit security approval), and security-fixed indirect dependencies required for this core update only. Keep Nutgram 4 and its Laravel integration, other direct packages, business logic, migrations and workflows unchanged. Acceptance: locked audit with no advisories, Composer validation and PHP platform compatibility, full PHP 8.4 and 8.5 suites, PHPStan, Pint, MySQL/Redis smoke and frontend production build. Validate CRM OIDC/session/RBAC and Mini App after deploy, refresh previously open Livewire pages, and keep the previous lock deployable. Later dependency phases separately approved.
+
 ## Sales service directory follow-up — nine-row local pages and named buttons (2026-12-18; operator-approved)
 
 Apply the [Telegram UX contract](017-TELEGRAM-UX-IDENTITY.md#sales-service-directory--named-buttons-and-nine-row-pages-2026-12-18-operator-approved) to Sales Bot service lists and customer search only. Keep the existing six-service live health budget and independent pagination unchanged. No database or Provider change; source CI and live device acceptance remain separate.
