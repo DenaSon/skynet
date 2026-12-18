@@ -105,30 +105,30 @@ function live3bNoMoneyOrProvider(): void
     Http::assertNothingSent();
 }
 
-it('registers a new 1000 GB reseller order without changing a previous order or settling money', function (): void {
+it('registers a new 500 GB reseller order without changing a previous order or settling money', function (): void {
     $owner = live3bReseller(944499);
-    $plan = live3bPlan(mode: 'builder', maxGb: 1000);
+    $plan = live3bPlan(mode: 'builder', maxGb: 500);
     $quotes = app(CalculatePlanQuote::class);
     $register = app(RegisterPendingResellerOrder::class);
-    $previous = $register->handle($owner->id, $quotes->handle($owner->id, $plan, 45, 500), bin2hex(random_bytes(16)), 'مشتری قبلی');
+    $previous = $register->handle($owner->id, $quotes->handle($owner->id, $plan, 45, 250), bin2hex(random_bytes(16)), 'مشتری قبلی');
     $snapshot = (array) DB::table('sales_orders')->where('id', $previous->id)->first();
 
     expect($quotes->handle($owner->id, $plan, 45, 1)->trafficGb)->toBe(1)
-        ->and(fn () => $quotes->handle($owner->id, $plan, 45, 1001))->toThrow(ValidationException::class);
+        ->and(fn () => $quotes->handle($owner->id, $plan, 45, 501))->toThrow(ValidationException::class);
 
     $this->actingAs($owner)->withSession(['denagate_live.user_id' => $owner->id]);
     Livewire::test(Dashboard::class)
         ->call('showSection', 'shop')
         ->call('selectPlan', $plan)
-        ->call('chooseBuilderVolume', 1000)
+        ->call('chooseBuilderVolume', 500)
         ->call('chooseBuilderDays', 45)
         ->set('customerUsername', 'مشتری جدید')
         ->call('confirmOrder')
         ->assertSee('سفارش شما ثبت شد');
 
     $new = DB::table('sales_orders')->where('buyer_user_id', $owner->id)->where('id', '!=', $previous->id)->first();
-    expect((int) $new->traffic_gb)->toBe(1000)
-        ->and((int) $new->total_price_rials)->toBe(1_361_750)
+    expect((int) $new->traffic_gb)->toBe(500)
+        ->and((int) $new->total_price_rials)->toBe(711_750)
         ->and($new->status)->toBe('pending_payment')
         ->and((array) DB::table('sales_orders')->where('id', $previous->id)->first())->toBe($snapshot)
         ->and(DB::table('sales_orders')->count())->toBe(2);
