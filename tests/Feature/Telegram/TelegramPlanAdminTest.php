@@ -145,11 +145,11 @@ it('supports reseller-only builder creation and typed unlimited presets', functi
     [$root, $bot] = b14Root();
 
     $bot->hearCallbackQueryData('plan:begin:builder:0')->reply();
-    $bot->hearText('vpn-access | custom-builder | سفارش سفارشی | hybrid | 1 | 1000 | 15 | 90')->reply()
+    $bot->hearText('vpn-access | custom-builder | سفارش سفارشی | hybrid | 1 | 500 | 15 | 90')->reply()
         ->assertRaw(static function (Request $request): bool {
             $text = (string) (FakeNutgram::getActualData($request)['text'] ?? '');
 
-            return str_contains($text, 'حجم: انتخابی (1 تا 1000 گیگابایت)')
+            return str_contains($text, 'حجم: انتخابی (1 تا 500 گیگابایت)')
                 && str_contains($text, 'مدت: انتخابی (15 تا 90 روز)')
                 && ! str_contains($text, 'حجم: نامحدود');
         });
@@ -159,7 +159,7 @@ it('supports reseller-only builder creation and typed unlimited presets', functi
         $text = (string) (FakeNutgram::getActualData($request)['text'] ?? '');
 
         return str_contains($text, 'حجم: انتخابی | مدت: انتخابی')
-            && str_contains($text, 'محدوده حجم: 1 تا 1000');
+            && str_contains($text, 'محدوده حجم: 1 تا 500');
     }, index: 1);
 
     $bot->hearCallbackQueryData('plan:begin:preset:0')->reply();
@@ -168,7 +168,7 @@ it('supports reseller-only builder creation and typed unlimited presets', functi
     $bot->hearCallbackQueryData('plan:save:'.$token)->reply();
 
     expect(DB::table('sales_plans')->where('slug', 'custom-builder')->value('mode'))->toBe('builder')
-        ->and(DB::table('sales_plans')->where('slug', 'custom-builder')->value('max_gb'))->toBe(1000)
+        ->and(DB::table('sales_plans')->where('slug', 'custom-builder')->value('max_gb'))->toBe(500)
         ->and(DB::table('sales_plans')->where('slug', 'custom-builder')->value('audience'))->toBe('reseller')
         ->and(DB::table('sales_plans')->where('slug', 'unlimited-30')->value('traffic_gb'))->toBeNull()
         ->and(DB::table('sales_plans')->where('slug', 'unlimited-30')->value('kind'))->toBe('time');

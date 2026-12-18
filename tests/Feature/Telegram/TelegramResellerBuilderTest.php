@@ -274,27 +274,27 @@ it('uses canonical integer-rial pricing with exactly one published reseller disc
         ->and(DB::table('billing_journals')->count())->toBe(0);
 });
 
-it('quotes and previews a reseller builder at 1000 GB without any provider or financial writes', function (): void {
-    app(ConfigureProduct::class)->handle('vpn-access', 'VPN Access', 1, 1000);
+it('quotes and previews a reseller builder at 500 GB without any provider or financial writes', function (): void {
+    app(ConfigureProduct::class)->handle('vpn-access', 'VPN Access', 1, 500);
     $root = b16Root();
-    $id = b16Builder($root, 'builder-1000', 'hybrid', 1000);
+    $id = b16Builder($root, 'builder-500', 'hybrid', 500);
     $reseller = b16Reseller();
-    $quote = app(CalculatePlanQuote::class)->handle($reseller->id, $id, 45, 1000);
+    $quote = app(CalculatePlanQuote::class)->handle($reseller->id, $id, 45, 500);
 
-    expect($quote->trafficGb)->toBe(1000)
-        ->and($quote->publicPriceRials)->toBe(10_190_000)
-        ->and($quote->totalPriceRials)->toBe(9_171_000)
-        ->and(fn () => app(CalculatePlanQuote::class)->handle($reseller->id, $id, 45, 1001))
+    expect($quote->trafficGb)->toBe(500)
+        ->and($quote->publicPriceRials)->toBe(5_190_000)
+        ->and($quote->totalPriceRials)->toBe(4_671_000)
+        ->and(fn () => app(CalculatePlanQuote::class)->handle($reseller->id, $id, 45, 501))
         ->toThrow(ValidationException::class);
 
     Http::preventStrayRequests();
     Http::fake();
     $bot = b16Bot(966019, $reseller);
     $bot->hearCallbackQueryData("builder:detail:{$id}:1")->reply()->assertCalled('editMessageText');
-    $bot->hearCallbackQueryData("builder:quote:{$id}:1000:45:1")->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData("builder:quote:{$id}:500:45:1")->reply()->assertCalled('editMessageText');
 
     $bot->hearCallbackQueryData("builder:custom:{$id}:1")->reply()->assertCalled('editMessageText');
-    $bot->hearText('1000 | 45')->reply()->assertCalled('sendMessage');
+    $bot->hearText('500 | 45')->reply()->assertCalled('sendMessage');
 
     expect(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0)
