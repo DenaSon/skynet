@@ -1,3 +1,7 @@
+## Sales trial activation recovery — phase 1 (2026-12-19; operator-approved)
+
+Recover the existing owner-bound native Contact and masked confirmation without restarting intake or extending the current five-minute stage TTL; ordinary navigation retires Contact but not verified confirmation, explicit cancellation retires both. Reuse the existing per-user lock and durable SQL reservation, safe duplicate status, scheduler dispatch recovery and privacy-safe delivery diagnostics. No provider write changes, new package, schema or quota changes. Source regression/CI and real Telegram acceptance are distinct. Phase 2 (activation/link delivery and status reliability) is separate.
+
 ## Frontend dependency maintenance — PR 5 (2026-12-19; operator-approved)
 
 Update the approved front-end packages and commit a real npm-generated lock; use npm ci in CI and local setup, retain ignored install scripts, do not change application/CSS or Composer dependency versions. Acceptance: portable registry URLs and integrity, zero npm advisories at audit time, successful clean install and asset build, existing JavaScript and PHP/CI checks. Verify CRM/Mini App appearance and runtime after deployment; revert this PR to roll back the lock, manifest and CI install command.

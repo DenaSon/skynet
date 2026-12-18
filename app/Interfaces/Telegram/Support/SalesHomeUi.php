@@ -367,7 +367,7 @@ final readonly class SalesHomeUi
         // navigation drafts. Keep the outer gate for the other destinations
         // (including Home, which must not enroll an unknown text-menu user).
         if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial'], true)
-            && $this->navigationActor($bot) === null) {
+            && $this->navigationActor($bot, preserveTrial: $action === 'trial') === null) {
             return true;
         }
         switch ($action) {
@@ -421,7 +421,7 @@ final readonly class SalesHomeUi
     }
 
     /** Fresh private identity plus retirement of only this bot's input drafts. */
-    public function navigationActor(Nutgram $bot, bool $acknowledgeEarly = false): ?TelegramActor
+    public function navigationActor(Nutgram $bot, bool $acknowledgeEarly = false, bool $preserveTrial = false): ?TelegramActor
     {
         $id = $this->privateUser->id($bot);
         if ($id === null) {
@@ -436,7 +436,7 @@ final readonly class SalesHomeUi
         if ($acknowledgeEarly) {
             TelegramUi::answerCallback($bot);
         }
-        $this->clearInput($actor->userId, $bot);
+        $this->clearInput($actor->userId, $bot, preserveTrial: $preserveTrial);
 
         return $actor;
     }
@@ -868,9 +868,9 @@ final readonly class SalesHomeUi
             $this->back());
     }
 
-    public function clearInput(int $buyerId, ?Nutgram $bot = null): void
+    public function clearInput(int $buyerId, ?Nutgram $bot = null, bool $preserveTrial = false): void
     {
-        $trialContactPending = app(SalesTrialUi::class)->clear($buyerId);
+        $trialContactPending = ! $preserveTrial && app(SalesTrialUi::class)->clear($buyerId, contactOnly: true);
         $panelContactPending = app(SalesPanelRequestUi::class)->clear($buyerId);
         if (($trialContactPending || $panelContactPending) && $bot !== null) {
             $actor = $this->resolve->handle((int) $this->privateUser->id($bot));
