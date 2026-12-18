@@ -13,6 +13,7 @@ use App\Modules\Trial\Application\TrialAvailability;
 use App\Modules\Trial\Jobs\ProvisionFreeTrialJob;
 use App\Settings\OperationalSettings;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
@@ -40,12 +41,13 @@ final readonly class SalesTrialUi
     {
         $text = $bot->message()->text ?? '';
         $callback = $bot->callbackQuery()->data ?? '';
-        if ((! $bot->isCallbackQuery() && (! str_starts_with($text, '/') || $text === '/trial'))
-            || ($bot->isCallbackQuery() && str_starts_with($callback, 'sales:trial'))) {
+        $cancel = in_array($text, ['/cancel', '❌ انصراف'], true);
+        if (! $cancel && ((! $bot->isCallbackQuery() && (! str_starts_with($text, '/') || $text === '/trial'))
+            || ($bot->isCallbackQuery() && str_starts_with($callback, 'sales:trial')))) {
             return;
         }
         $actor = $this->actor($bot);
-        if ($actor !== null && $this->clear($actor->userId)) {
+        if ($actor !== null && $this->clear($actor->userId, contactOnly: ! $cancel)) {
             $bot->sendMessage(text: 'دریافت شماره بسته شد.', reply_markup: app(ReplyMenuRenderer::class)->salesKeyboard($actor, $this->visible($actor, (int) $this->privateUser->id($bot))));
         }
     }
@@ -82,11 +84,17 @@ final readonly class SalesTrialUi
         if ($actor === null) {
             return;
         }
-        app(SalesHomeUi::class)->clearInput($actor->userId, $bot);
+        app(SalesHomeUi::class)->clearInput($actor->userId, $bot, preserveTrial: true);
         try {
             $trial = $this->trials->find($actor->userId, (int) $this->privateUser->id($bot));
             if ($trial === null) {
                 $this->eligible($actor->userId, (int) $this->privateUser->id($bot));
+                $draft = $this->ownedDraft($actor->userId, (int) $this->privateUser->id($bot));
+                if ($draft !== null) {
+                    $this->resumeDraft($bot, $draft, withRecovery: true);
+
+                    return;
+                }
                 $text = '<b>🧪 تست رایگان DenaGate</b>'
                     ."\n\nحجم: <b>۲۵۰ مگابایت</b> · اعتبار: <b>۲ ساعت</b>"
                     ."\nبا پایان زمان یا حجم، تست تمام می‌شود و قابل تمدید نیست."
@@ -165,17 +173,33 @@ final readonly class SalesTrialUi
             return;
         }
         try {
-            $this->eligible($actor->userId, (int) $this->privateUser->id($bot));
-            if ($this->trials->find($actor->userId, (int) $this->privateUser->id($bot)) !== null) {
+            $telegramId = (int) $this->privateUser->id($bot);
+            if ($this->trials->find($actor->userId, $telegramId) !== null) {
                 $this->show($bot);
 
                 return;
             }
-            app(SalesHomeUi::class)->clearInput($actor->userId, $bot);
-            Cache::put(self::key($actor->userId), ['stage' => 'contact', 'telegram_id' => $this->privateUser->id($bot)], now()->addMinutes(5));
-            TelegramUi::answerCallback($bot);
-            $this->sendContactPrompt($bot,
-                '📱 شماره متصل به همین حساب تلگرام را فقط با دکمه زیر ارسال کنید.', true);
+            $this->eligible($actor->userId, $telegramId);
+            app(SalesHomeUi::class)->clearInput($actor->userId, $bot, preserveTrial: true);
+            $draft = Cache::lock(self::key($actor->userId).':lock', 10)->block(2, function () use ($actor, $telegramId): ?array {
+                if ($this->trials->find($actor->userId, $telegramId) !== null) {
+                    return null;
+                }
+                $draft = $this->ownedDraft($actor->userId, $telegramId);
+                if ($draft !== null) {
+                    return $draft;
+                }
+                $draft = ['stage' => 'contact', 'telegram_id' => $telegramId];
+                Cache::put(self::key($actor->userId), $draft, now()->addMinutes(5));
+
+                return $draft;
+            });
+            if ($draft === null) {
+                $this->show($bot);
+
+                return;
+            }
+            $this->resumeDraft($bot, $draft, withRecovery: true);
         } catch (Throwable) {
             $this->render($bot, 'دریافت تست فعلاً ممکن نیست. شرایط حساب یا وضعیت تست را بررسی کنید.', $this->buttons());
         }
@@ -189,45 +213,29 @@ final readonly class SalesTrialUi
             return;
         }
         $telegramId = (int) $this->privateUser->id($bot);
-        $draft = Cache::get(self::key($actor->userId));
-        $valid = is_array($draft) && ($draft['stage'] ?? null) === 'contact'
-            && ($draft['telegram_id'] ?? null) === $telegramId;
+        $draft = $this->ownedDraft($actor->userId, $telegramId);
+        $valid = false;
         try {
-            if ($valid) {
+            if ($draft !== null) {
                 $this->eligible($actor->userId, $telegramId);
+                $valid = true;
             }
         } catch (Throwable) {
-            $valid = false;
+            // Preserve the draft on transient read failures.
+        }
+        if ($valid && $draft !== null) {
+            $this->resumeDraft($bot, $draft);
+
+            return;
         }
         TelegramUi::answerCallback($bot);
 
-        // Old recovery buttons can remain visible after Contact succeeds.
-        // Keep the owner-bound confirmation token and its original expiry.
-        if (is_array($draft) && ($draft['stage'] ?? null) === 'confirm'
-            && ($draft['telegram_id'] ?? null) === $telegramId) {
-            $this->render($bot, 'شماره قبلاً دریافت شده است. برای ادامه، از دکمه تأیید در پیام قبلی استفاده کنید.',
-                $this->buttons(), false);
-
-            return;
-        }
-
-        if (! $valid) {
-            // Do not pull a confirmation belonging to another linked Telegram account.
-            if (is_array($draft) && ($draft['stage'] ?? null) === 'contact'
-                && ($draft['telegram_id'] ?? null) === $telegramId) {
-                $this->clear($actor->userId);
-            }
-            $bot->sendMessage(text: 'مرحله ارسال شماره منقضی شده یا دیگر در دسترس نیست.',
-                reply_markup: app(ReplyMenuRenderer::class)->salesKeyboard($actor, $this->visible($actor, $telegramId)));
-            $this->render($bot, 'برای دریافت تست، شرایط را دوباره بررسی کنید.',
-                InlineKeyboardMarkup::make()
-                    ->addRow(InlineKeyboardButton::make('🧪 بررسی تست رایگان',
-                        callback_data: 'sales:trial')), false);
-
-            return;
-        }
-
-        $this->sendContactPrompt($bot, '📱 برای ارسال شماره، دکمه «اشتراک‌گذاری شماره من» را انتخاب کنید.');
+        $bot->sendMessage(text: 'مرحله ارسال شماره منقضی شده یا دیگر در دسترس نیست.',
+            reply_markup: app(ReplyMenuRenderer::class)->salesKeyboard($actor, $this->visible($actor, $telegramId)));
+        $this->render($bot, 'برای دریافت تست، شرایط را دوباره بررسی کنید.',
+            InlineKeyboardMarkup::make()
+                ->addRow(InlineKeyboardButton::make('🧪 بررسی تست رایگان',
+                    callback_data: 'sales:trial')), false);
     }
 
     private function sendContactPrompt(Nutgram $bot, string $message, bool $withRecovery = false): void
@@ -253,17 +261,9 @@ final readonly class SalesTrialUi
         if ($actor === null) {
             return;
         }
-        $draft = Cache::get(self::key($actor->userId));
         $telegramId = (int) $this->privateUser->id($bot);
-        if (! is_array($draft) || ($draft['stage'] ?? null) !== 'contact'
-            || ($draft['telegram_id'] ?? null) !== $telegramId) {
-            if (is_array($draft) && ($draft['stage'] ?? null) === 'confirm') {
-                $this->render($bot, 'شماره قبلاً دریافت شده است. برای ادامه از دکمه تأیید استفاده کنید.',
-                    $this->buttons());
-
-                return;
-            }
-
+        $draft = $this->ownedDraft($actor->userId, $telegramId);
+        if ($draft === null) {
             // An expired Panel intake also reaches this shared Contact router.
             // Never accept its phone as a Trial; restore the normal keyboard.
             $bot->sendMessage(text: '⏳ مرحله ارسال شماره منقضی شده یا فعال نیست.',
@@ -278,28 +278,86 @@ final readonly class SalesTrialUi
             return;
         }
 
-        $message = $bot->message();
-        $contact = $message?->contact;
         try {
-            TrialAvailability::assertReady();
-            if ($contact === null || $message->forward_origin !== null || $message->via_bot !== null) {
-                throw new \RuntimeException('No native contact request.');
-            }
-            $verified = $this->admission->contact($actor->userId, $telegramId,
-                $contact->user_id, $contact->phone_number);
-            $token = bin2hex(random_bytes(16));
-            Cache::put(self::key($actor->userId), ['stage' => 'confirm', 'telegram_id' => $this->privateUser->id($bot), 'token' => $token, ...$verified], now()->addMinutes(5));
-            $bot->sendMessage(text: 'شماره دریافت شد.', reply_markup: app(ReplyMenuRenderer::class)->salesKeyboard($actor, $this->visible($actor, (int) $this->privateUser->id($bot))));
-            $bot->sendMessage(text: '<b>✅ تأیید تست رایگان</b>'."\n\nشماره: ".TelegramUi::code($verified['masked'])
-                ."\nحجم: <b>۲۵۰ مگابایت</b> · اعتبار: <b>۲ ساعت</b>"
-                ."\n\nبا تأیید، تنها فرصت تست این حساب و شماره ثبت می‌شود.", parse_mode: 'HTML',
-                reply_markup: InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('✅ دریافت تست رایگان',
-                    callback_data: 'sales:trial:confirm:'.$token, style: ButtonStyle::SUCCESS))
-                    ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:trial:cancel')));
+            $this->eligible($actor->userId, $telegramId);
         } catch (Throwable) {
+            $this->render($bot, 'دریافت تست فعلاً ممکن نیست. وضعیت تست را بررسی کنید.', $this->buttons());
+
+            return;
+        }
+        try {
+            $draft = Cache::lock(self::key($actor->userId).':lock', 10)->block(2, function () use ($actor, $bot, $telegramId): ?array {
+                $draft = $this->ownedDraft($actor->userId, $telegramId);
+                if ($draft === null || $draft['stage'] === 'confirm') {
+                    return $draft;
+                }
+                $message = $bot->message();
+                $contact = $message?->contact;
+                if ($contact === null || $message->forward_origin !== null || $message->via_bot !== null) {
+                    throw ValidationException::withMessages(['trial' => 'شماره تأیید نشد.']);
+                }
+                $verified = $this->admission->contact($actor->userId, $telegramId,
+                    $contact->user_id, $contact->phone_number);
+                $draft = ['stage' => 'confirm', 'telegram_id' => $telegramId, 'token' => bin2hex(random_bytes(16)), ...$verified];
+                Cache::put(self::key($actor->userId), $draft, now()->addMinutes(5));
+
+                return $draft;
+            });
+        } catch (ValidationException) {
             $this->sendContactPrompt($bot,
                 'شماره تأیید نشد. فقط شماره همین حساب تلگرام را با دکمه «اشتراک‌گذاری شماره من» ارسال کنید.');
+
+            return;
+        } catch (Throwable) {
+            $this->render($bot, 'بررسی شماره فعلاً ممکن نیست. برای ادامه وضعیت تست را بررسی کنید.', $this->buttons());
+
+            return;
         }
+        if ($draft === null) {
+            $this->render($bot, 'مرحله ارسال شماره منقضی شده است. برای ادامه وضعیت تست را بررسی کنید.', $this->buttons());
+
+            return;
+        }
+
+        // Delivery failures must never undo or replace the verified draft.
+        try {
+            $bot->sendMessage(text: 'شماره دریافت شد.', reply_markup: app(ReplyMenuRenderer::class)->salesKeyboard($actor, $this->visible($actor, $telegramId)));
+        } catch (Throwable) {
+            Log::warning('trial.intake.keyboard_delivery_failed', ['user_id' => $actor->userId]);
+        }
+        try {
+            $this->resumeDraft($bot, $draft);
+        } catch (Throwable) {
+            Log::warning('trial.intake.confirmation_delivery_failed', ['user_id' => $actor->userId]);
+            $this->render($bot, 'شماره دریافت شد. برای ادامه، وضعیت تست را باز کنید.', $this->buttons());
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function ownedDraft(int $userId, int $telegramId): ?array
+    {
+        $draft = Cache::get(self::key($userId));
+
+        return is_array($draft) && ($draft['telegram_id'] ?? null) === $telegramId
+            && in_array($draft['stage'] ?? null, ['contact', 'confirm'], true) ? $draft : null;
+    }
+
+    /** @param array<string, mixed> $draft */
+    private function resumeDraft(Nutgram $bot, array $draft, bool $withRecovery = false): void
+    {
+        if ($draft['stage'] === 'contact') {
+            TelegramUi::answerCallback($bot);
+            $this->sendContactPrompt($bot, '📱 شماره متصل به همین حساب تلگرام را فقط با دکمه زیر ارسال کنید.', $withRecovery);
+
+            return;
+        }
+
+        $this->render($bot, '<b>✅ تأیید تست رایگان</b>'."\n\nشماره: ".TelegramUi::code($draft['masked'])
+            ."\nحجم: <b>۲۵۰ مگابایت</b> · اعتبار: <b>۲ ساعت</b>"
+            ."\n\nبا تأیید، تنها فرصت تست این حساب و شماره ثبت می‌شود.",
+            InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('✅ دریافت تست رایگان',
+                callback_data: 'sales:trial:confirm:'.$draft['token'], style: ButtonStyle::SUCCESS))
+                ->addRow(InlineKeyboardButton::make('❌ انصراف', callback_data: 'sales:trial:cancel')));
     }
 
     public function confirm(Nutgram $bot, string $token): void
@@ -310,30 +368,39 @@ final readonly class SalesTrialUi
         }
         TelegramUi::answerCallback($bot);
         try {
-            TrialAvailability::assertReady();
-            $id = Cache::lock(self::key($actor->userId).':lock', 10)->block(2, function () use ($actor, $bot, $token): int {
-                $draft = Cache::get(self::key($actor->userId));
+            $telegramId = (int) $this->privateUser->id($bot);
+            $id = Cache::lock(self::key($actor->userId).':lock', 10)->block(2, function () use ($actor, $telegramId, $token): ?int {
+                if ($this->trials->find($actor->userId, $telegramId) !== null) {
+                    return null;
+                }
+                TrialAvailability::assertReady();
+                $draft = $this->ownedDraft($actor->userId, $telegramId);
                 if (! is_array($draft) || ($draft['stage'] ?? null) !== 'confirm'
-                    || ($draft['telegram_id'] ?? null) !== $this->privateUser->id($bot)
                     || ! is_string($draft['token'] ?? null) || ! hash_equals($draft['token'], $token)
                     || ! is_string($draft['fingerprint'] ?? null)) {
-                    throw new \RuntimeException('Expired confirmation.');
+                    throw ValidationException::withMessages(['trial' => 'تأیید منقضی شده است. وضعیت تست را بررسی کنید.']);
                 }
-                $id = $this->admission->reserve($actor->userId, (int) $this->privateUser->id($bot), $draft['fingerprint']);
-                $this->clear($actor->userId);
+                $id = $this->admission->reserve($actor->userId, $telegramId, $draft['fingerprint']);
+                Cache::forget(self::key($actor->userId));
 
                 return $id;
             });
+            if ($id === null) {
+                $this->render($bot, 'درخواست تست قبلاً ثبت شده است. برای پیگیری، وضعیت تست را بررسی کنید.', $this->buttons(), false);
+
+                return;
+            }
             try {
                 ProvisionFreeTrialJob::dispatch($id);
             } catch (Throwable) {
                 // The durable reservation is recovered by the existing Scheduler path.
+                Log::warning('trial.intake.dispatch_failed', ['trial_id' => $id]);
             }
             $this->render($bot, '⏳ درخواست تست ثبت شد. پس از فعال‌سازی، لینک اتصال در همین بخش نمایش داده می‌شود.', $this->buttons(), false);
         } catch (ValidationException $error) {
             $this->render($bot, implode("\n", $error->validator->errors()->all()), $this->buttons(), false);
         } catch (Throwable) {
-            $this->render($bot, 'تأیید معتبر نیست یا قبلاً استفاده شده است. وضعیت تست را بررسی کنید.', $this->buttons(), false);
+            $this->render($bot, 'ثبت تست فعلاً قابل بررسی نیست. برای ادامه، وضعیت تست را بررسی کنید.', $this->buttons(), false);
         }
     }
 
@@ -355,24 +422,30 @@ final readonly class SalesTrialUi
         if ($actor === null) {
             return false;
         }
-        $draft = Cache::get(self::key($actor->userId));
-        if (! is_array($draft)) {
+        $draft = $this->ownedDraft($actor->userId, (int) $this->privateUser->id($bot));
+        if ($draft === null || $draft['stage'] !== 'contact') {
             return false;
         }
-        if (($draft['stage'] ?? null) === 'contact') {
-            $this->sendContactPrompt($bot, 'شماره متنی پذیرفته نمی‌شود؛ از دکمه اشتراک‌گذاری استفاده کنید.');
-        } else {
-            $bot->sendMessage(text: 'برای ادامه، تأیید تست را بزنید یا /cancel را ارسال کنید.');
-        }
+        $this->sendContactPrompt($bot, 'شماره متنی پذیرفته نمی‌شود؛ از دکمه اشتراک‌گذاری استفاده کنید.');
 
         return true;
     }
 
-    public function clear(int $userId): bool
+    public function clear(int $userId, bool $contactOnly = false): bool
     {
-        $draft = Cache::pull(self::key($userId));
+        if ($contactOnly && (Cache::get(self::key($userId))['stage'] ?? null) !== 'contact') {
+            return false;
+        }
 
-        return is_array($draft) && ($draft['stage'] ?? null) === 'contact';
+        return Cache::lock(self::key($userId).':lock', 10)->block(2, function () use ($userId, $contactOnly): bool {
+            $draft = Cache::get(self::key($userId));
+            $contact = is_array($draft) && ($draft['stage'] ?? null) === 'contact';
+            if (! $contactOnly || $contact) {
+                Cache::forget(self::key($userId));
+            }
+
+            return $contact;
+        });
     }
 
     public function link(Nutgram $bot): void

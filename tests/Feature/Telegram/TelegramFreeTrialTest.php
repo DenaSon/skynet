@@ -93,7 +93,10 @@ it('requires a private native self-contact and explicit masked one-time confirma
         ->and(DB::table('trial_claims')->count())->toBe(0);
     $bot->hearCallbackQueryData('sales:trial:confirm:'.$draft['token'])->reply()->assertCalled('editMessageText');
     Queue::assertPushed(ProvisionFreeTrialJob::class, fn ($job): bool => $job->connection === 'database');
-    $bot->hearCallbackQueryData('sales:trial:confirm:'.$draft['token'])->reply();
+    $bot->hearCallbackQueryData('sales:trial:confirm:'.$draft['token'])->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(trialUiPayload($request)['text'] ?? '', 'قبلاً ثبت شده است'), index: 1,
+    );
+    Queue::assertPushed(ProvisionFreeTrialJob::class, 1);
     expect(DB::table('trial_claims')->count())->toBe(1)
         ->and(DB::table('sales_orders')->count())->toBe(0)
         ->and(DB::table('billing_journals')->count())->toBe(0);
@@ -158,13 +161,87 @@ it('preserves the owner-bound Trial confirmation after a stale contact recovery 
     expect($confirmed['stage'])->toBe('confirm')
         ->and($confirmed['telegram_id'])->toBe(9210001);
 
-    $bot->hearCallbackQueryData('sales:trial:phone:show')->reply()->assertCalled('editMessageText');
+    $bot->hearCallbackQueryData('sales:trial:phone:show')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(json_encode(trialUiPayload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:trial:confirm:'.$confirmed['token']), index: 1,
+    );
     expect(Cache::get($key))->toBe($confirmed)
         ->and(DB::table('trial_claims')->count())->toBe(0);
 
     $bot->hearCallbackQueryData('sales:trial:confirm:'.$confirmed['token'])->reply();
     expect(DB::table('trial_claims')->count())->toBe(1)
         ->and(Cache::has($key))->toBeFalse();
+});
+
+it('resumes the same confirmation across Trial reentry, ordinary navigation and repeated contact', function (): void {
+    $member = $this->trialMember();
+    $bot = trialUiBot();
+    $key = 'telegram:sales:trial:'.$member->id;
+    $contact = ['contact' => ['phone_number' => '+989123456789', 'first_name' => 'Buyer', 'user_id' => 9210001]];
+    $bot->hearCallbackQueryData('sales:trial:contact')->reply();
+    $bot->hearMessage($contact)->reply();
+    $draft = Cache::get($key);
+    $hasConfirmation = static fn (Request $request): bool => str_contains(
+        json_encode(trialUiPayload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:trial:confirm:'.$draft['token'],
+    );
+
+    foreach (['sales:trial', 'sales:trial:simple', 'sales:trial:contact'] as $callback) {
+        $bot->hearCallbackQueryData($callback)->reply()->assertRaw($hasConfirmation, index: 1);
+        expect(Cache::get($key))->toBe($draft);
+    }
+    $bot->hearCallbackQueryData('sales:home')->reply();
+    expect(Cache::get($key))->toBe($draft);
+    $bot->hearText('/trial')->reply()->assertRaw($hasConfirmation);
+    $bot->hearText('🧪 تست رایگان')->reply()->assertRaw($hasConfirmation);
+    $bot->hearMessage($contact)->reply()->assertRaw($hasConfirmation, index: 1);
+    expect(Cache::get($key))->toBe($draft)
+        ->and(DB::table('trial_claims')->count())->toBe(0);
+    Queue::assertNotPushed(ProvisionFreeTrialJob::class);
+    $bot->hearCallbackQueryData('sales:trial:confirm:'.$draft['token'])->reply();
+    Queue::assertPushed(ProvisionFreeTrialJob::class, 1);
+    expect(DB::table('trial_claims')->count())->toBe(1);
+    Http::assertNothingSent();
+});
+
+it('does not renew the confirmation expiry on recovery and rejects explicitly cancelled tokens', function (string $cancel): void {
+    $member = $this->trialMember();
+    $bot = trialUiBot();
+    $key = 'telegram:sales:trial:'.$member->id;
+    $contact = ['contact' => ['phone_number' => '+989123456789', 'first_name' => 'Buyer', 'user_id' => 9210001]];
+    $bot->hearCallbackQueryData('sales:trial:contact')->reply();
+    $bot->hearMessage($contact)->reply();
+    $draft = Cache::get($key);
+    $this->travel(4)->minutes();
+    $bot->hearCallbackQueryData('sales:trial:contact')->reply();
+    expect(Cache::get($key))->toBe($draft);
+    if ($cancel === 'expiry') {
+        $this->travel(2)->minutes();
+    } elseif ($cancel === 'sales:trial:cancel') {
+        $bot->hearCallbackQueryData($cancel)->reply();
+    } else {
+        $bot->hearText($cancel)->reply();
+    }
+    expect(Cache::has($key))->toBeFalse();
+    $bot->hearCallbackQueryData('sales:trial:confirm:'.$draft['token'])->reply();
+    expect(DB::table('trial_claims')->count())->toBe(0);
+    Queue::assertNotPushed(ProvisionFreeTrialJob::class);
+})->with(['expiry', '/cancel', '❌ انصراف', 'sales:trial:cancel']);
+
+it('keeps verified contact recoverable when Telegram rejects the keyboard reset', function (): void {
+    $member = $this->trialMember();
+    $bot = trialUiBot();
+    $bot->hearCallbackQueryData('sales:trial:contact')->reply();
+    $bot->willReceive([], ok: false);
+    $bot->hearMessage(['contact' => [
+        'phone_number' => '+989123456789', 'first_name' => 'Buyer', 'user_id' => 9210001,
+    ]])->reply();
+    $key = 'telegram:sales:trial:'.$member->id;
+    $draft = Cache::get($key);
+    expect($draft['stage'])->toBe('confirm');
+    $bot->hearCallbackQueryData('sales:trial')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(json_encode(trialUiPayload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'sales:trial:confirm:'.$draft['token']), index: 1,
+    );
+    expect(Cache::get($key))->toBe($draft);
+    Queue::assertNotPushed(ProvisionFreeTrialJob::class);
 });
 
 it('restores the standard Sales keyboard and offers restart after an expired Trial Contact', function (): void {
