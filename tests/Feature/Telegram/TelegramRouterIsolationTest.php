@@ -552,6 +552,7 @@ it('keeps Sales identity, navigation and buyer routes isolated from Admin callba
         'callback:builder:quote:simple:{id}:{gb}:{days}:{page}',
         'callback:builder:quote:{id}:{gb}:{days}:{page}',
         'callback:builder:custom:{id}:{page}',
+        'callback:builder:edit:{field}:{id}:{gb}:{days}:{page}',
         'callback:builder:cancel',
         'command:trial',
         'callback:sales:trial:simple',
