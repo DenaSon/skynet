@@ -81,6 +81,13 @@ final readonly class PrepareDenizExecutiveAnalysis
                 ],
                 'wallet' => ['metrics' => $snapshot['metrics']],
                 'users' => ['metrics' => $snapshot['metrics'], 'windows' => $snapshot['windows']],
+                'products' => [
+                    'window' => $snapshot['window'],
+                    'metrics' => $snapshot['metrics'],
+                    'top' => self::anonymousProducts($snapshot['topProducts']),
+                    'bottom' => self::anonymousProducts($snapshot['bottomProducts']),
+                    'limitations' => $snapshot['limitations'],
+                ],
                 'crm' => [
                     'window' => $snapshot['window'],
                     'metrics' => $snapshot['metrics'],
@@ -91,7 +98,10 @@ final readonly class PrepareDenizExecutiveAnalysis
             },
         ];
 
-        $prompt = 'پرسش مدیر: '.$question."\n"
+        $modelQuestion = $selected['dataset'] === 'products'
+            ? 'رتبه‌بندی فروش محصولات این بازه را تفسیر کن و یک اقدام سنجش‌پذیر پیشنهاد بده.'
+            : $question;
+        $prompt = 'پرسش مدیر: '.$modelQuestion."\n"
             .'داده تجمیعی تأییدشده (مبالغ IRR، زمان تهران): '
             .json_encode($evidence, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
@@ -175,7 +185,7 @@ final readonly class PrepareDenizExecutiveAnalysis
     /** @param  array{dataset:string,period:string}|null  $context
      * @return array{dataset:string,period:string}
      */
-    private static function crmSelection(string $question, ?array $context): array
+    private static function crmSelection(string $question, ?array $context, string $dataset = 'crm'): array
     {
         $question = strtr($question, ['۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
             '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
@@ -207,18 +217,28 @@ final readonly class PrepareDenizExecutiveAnalysis
         }
 
         $previous = $context['dataset'] ?? null;
-        $period = $periods[0] ?? ($previous === 'crm' ? ($context['period'] ?? '30') : '30');
+        $period = $periods[0] ?? ($previous === $dataset ? ($context['period'] ?? '30') : '30');
 
         if (! in_array($period, ['today', '7', '30', '90'], true)) {
             throw new InvalidArgumentException($error);
         }
 
-        return ['dataset' => 'crm', 'period' => $period];
+        return ['dataset' => $dataset, 'period' => $period];
     }
 
     /** @return array{dataset:string,period:string}|null */
     private static function select(string $question, ?array $context = null): ?array
     {
+        if (preg_match('/محصول|پلن|بسته/u', $question) === 1
+            && preg_match('/پرفروش|کم[‌ ]?فروش|رتبه|محبوب|فروش|فروخته|خرید|عملکرد/u', $question) === 1
+            && preg_match('/چیست|یعنی چی|تعریف/u', $question) !== 1) {
+            if (preg_match('/بدون فروش|فروش نرفت|فروش صفر|فروخته نشد|هیچ فروش/u', $question) === 1) {
+                throw new InvalidArgumentException('این گزارش فقط محصولات دارای سفارش تسویه‌شده را رتبه‌بندی می‌کند؛ محصولات بدون فروش در آن نیستند.');
+            }
+
+            return self::crmSelection($question, $context, 'products');
+        }
+
         // CRM conversion and repeat-purchase questions use the canonical CRM
         // cohorts, never the older aggregate users/financial decision report.
         if (self::isCrmQuestion($question)) {
@@ -344,9 +364,9 @@ final readonly class PrepareDenizExecutiveAnalysis
         $hasPeriod = preg_match('/(?:۲۴|24)\s*ساعت|امروز|دیروز|روزانه|هفته|هفتگی|ماه|ماهانه|(?:۳۰|30|۷|7)\s*روز|از ابتدا|از آغاز|کل تاریخ/u', $question) === 1;
 
         if ($datasets === []) {
-            if (($context['dataset'] ?? null) === 'crm'
+            if (in_array($context['dataset'] ?? null, ['crm', 'products'], true)
                 && preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|حالا|وضعیت|امروز|دیروز|[0-9۰-۹٠-٩]+\s*(?:روز|ساعت|هفته|ماه)|هفتگی|ماهانه/u', $question) === 1) {
-                return self::crmSelection($question, $context);
+                return self::crmSelection($question, $context, $context['dataset'] ?? 'crm');
             }
             if ($context === null
                 || preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|نسبت به|پیشنهاد|بهتر|بدتر|رشد|افت|کاهش|افزایش|حالا|وضعیت/u', $question) !== 1) {
@@ -408,7 +428,7 @@ final readonly class PrepareDenizExecutiveAnalysis
             ];
         }
 
-        if (in_array($snapshot['dataset'], ['cash', 'accounting', 'crm'], true)) {
+        if (in_array($snapshot['dataset'], ['cash', 'accounting', 'crm', 'products'], true)) {
             $start = $snapshot['window']['start'];
 
             return [
@@ -482,6 +502,56 @@ final readonly class PrepareDenizExecutiveAnalysis
             ."\n🕒 ".$generated;
     }
 
+    /**
+     * @param  list<array{label:string,purchases:int,revenueRials:int,orderSharePercent:?float}>  $rows
+     * @return list<array{rank:int,purchases:int,revenueRials:int,orderSharePercent:?float}>
+     */
+    private static function anonymousProducts(array $rows): array
+    {
+        $result = [];
+        foreach ($rows as $index => $row) {
+            $result[] = [
+                'rank' => $index + 1,
+                'purchases' => $row['purchases'],
+                'revenueRials' => $row['revenueRials'],
+                'orderSharePercent' => $row['orderSharePercent'],
+            ];
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, mixed> $snapshot */
+    private static function productHeadline(array $snapshot, string $generated): string
+    {
+        $lines = [
+            '📊 رتبه‌بندی فروش محصولات · بر اساس تعداد سفارش تسویه‌شده',
+            'بازه شمسی: '.PersianCalendar::date($snapshot['window']['start']).' تا '.PersianCalendar::date($snapshot['window']['endInclusive']),
+            'کل سفارش‌ها (با تمدید): '.$snapshot['metrics']['orders'],
+        ];
+
+        foreach (['topProducts' => 'پرفروش‌ترین‌ها', 'bottomProducts' => 'کم‌فروش‌ترین محصولات دارای فروش'] as $key => $title) {
+            $lines[] = $title.':';
+            if ($snapshot[$key] === []) {
+                $lines[] = 'داده کافی برای این فهرست وجود ندارد.';
+            }
+
+            foreach ($snapshot[$key] as $index => $row) {
+                // Labels stay in the trusted group header; strip formatting and control characters.
+                $label = trim(preg_replace('/[^\p{L}\p{M}\p{N} ()-]+/u', ' ', $row['label']) ?? '');
+                $label = mb_substr($label, 0, 80);
+
+                $lines[] = ($index + 1).'. '.($label !== '' ? $label : 'محصول بدون نام')
+                    .' · '.$row['purchases'].' سفارش · '.number_format(intdiv($row['revenueRials'], 10)).' تومان';
+            }
+        }
+
+        $lines[] = 'محصولات بدون فروش در رتبه‌بندی نیستند.';
+        $lines[] = '🕒 '.$generated;
+
+        return implode("\n", $lines);
+    }
+
     /** @param array<string, mixed> $snapshot */
     private static function headline(array $snapshot): string
     {
@@ -538,6 +608,7 @@ final readonly class PrepareDenizExecutiveAnalysis
                 .' | ثبت‌نام ۳۰ روز: '.$snapshot['metrics']['newUsers30Days']
                 .' | خریداران یکتای ۳۰ روز: '.$snapshot['metrics']['uniqueBuyers30Days']
                 ."\n🕒 ".$generated,
+            'products' => self::productHeadline($snapshot, $generated),
             'crm' => '📊 تحلیل رفتار مشتریان · '.match ($snapshot['period']) {
                 'today' => 'امروز تا این ساعت',
                 '7' => '۷ روز شامل امروز',
