@@ -32,6 +32,7 @@ final readonly class ReadDenizExecutiveSnapshot
         'users' => ['current'],
         'crm' => ['today', '7', '30', '90'],
         'products' => ['today', '7', '30', '90'],
+        'resellers' => ['today', '7', '30', '90'],
     ];
 
     public function __construct(
@@ -65,6 +66,10 @@ final readonly class ReadDenizExecutiveSnapshot
             'users' => $this->usersSnapshot($actorId),
             'crm' => $this->crmSnapshot($actorId, $period),
             'products' => $this->productSnapshot($actorId, $period),
+            'resellers' => [
+                ...self::metadata('resellers', $period, 'ReadCrmAnalytics', now('Asia/Tehran')->format('Y-m-d H:i')),
+                ...$this->crm->resellerPerformance($actorId, $period),
+            ],
         };
     }
 
