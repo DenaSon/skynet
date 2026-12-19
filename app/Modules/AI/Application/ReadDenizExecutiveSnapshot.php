@@ -33,6 +33,7 @@ final readonly class ReadDenizExecutiveSnapshot
         'crm' => ['today', '7', '30', '90'],
         'products' => ['today', '7', '30', '90'],
         'resellers' => ['today', '7', '30', '90'],
+        'overview' => ['today', '7', '30', '90'],
     ];
 
     public function __construct(
@@ -58,6 +59,7 @@ final readonly class ReadDenizExecutiveSnapshot
         }
 
         return match ($dataset) {
+            'overview' => $this->overviewSnapshot($actorId, $period),
             'sales' => $this->salesSnapshot($actorId, $period),
             'cash' => $period === 'day'
                 ? $this->dailyCashSnapshot($actorId) : $this->cashSnapshot($actorId, $period),
@@ -339,6 +341,59 @@ final readonly class ReadDenizExecutiveSnapshot
                 'Revenue is gross settled sales, not profit. Today is partial; no prior product trends.',
             ],
         ];
+    }
+
+    /** One cutoff and one read transaction across the existing CRM sources.
+     * @return array<string, mixed>
+     */
+    private function overviewSnapshot(int $actorId, string $period): array
+    {
+        $asOf = Carbon::now('Asia/Tehran');
+
+        return DB::transaction(function () use ($actorId, $period, $asOf): array {
+            $report = $this->crm->handle($actorId, ['period' => $period, 'channel' => 'all'],
+                includeProductRanking: true, asOf: $asOf);
+            $resellers = $this->crm->resellerPerformance($actorId, $period, $asOf);
+            $conversion = $report['conversion'];
+            $orders = $report['newPurchases'] + $report['renewals'];
+            $previous = $report['previousSalesRials'];
+
+            return [
+                ...self::metadata('overview', $period, 'ReadCrmAnalytics', $asOf->format('Y-m-d H:i')),
+                'window' => $resellers['window'],
+                'metrics' => [
+                    'salesRials' => $report['salesRials'],
+                    'previousSalesRials' => $previous,
+                    'growthPercent' => $previous !== null && $previous > 0
+                        ? round(100 * ($report['salesRials'] - $previous) / $previous, 1) : null,
+                    'orders' => $orders,
+                    'buyers' => $report['buyers'],
+                    'renewals' => $report['renewals'],
+                    'repeatBuyerPercent' => $report['repeatBuyerPercent'],
+                    'registered' => $conversion['registered'],
+                    'registeredConverted' => $conversion['registeredConverted'],
+                    'registrationPercent' => $conversion['registrationPercent'] === null
+                        ? null : round($conversion['registrationPercent'], 1),
+                    'trialEligible' => $conversion['trialEligible'],
+                    'trialConverted' => $conversion['trialConverted'],
+                    'trialPercent' => $conversion['trialPercent'] === null
+                        ? null : round($conversion['trialPercent'], 1),
+                ],
+                'channels' => $report['channels'],
+                // Intentionally bounded excerpts, not complete rankings or a directory.
+                'products' => $report['products']->take(2)->map(static fn (object $row): array => [
+                    'label' => (string) $row->product_name,
+                    'purchases' => (int) $row->purchases,
+                    'revenueRials' => (int) $row->revenue,
+                    'orderSharePercent' => $orders > 0 ? round(100 * (int) $row->purchases / $orders, 1) : null,
+                ])->values()->all(),
+                'resellers' => [
+                    'top' => array_slice($resellers['top'], 0, 1),
+                    'growth' => array_slice($resellers['growth'], 0, 1),
+                    'decline' => array_slice($resellers['decline'], 0, 1),
+                ],
+            ];
+        });
     }
 
     /** @return array{schemaVersion:int,dataset:string,period:string,timezone:string,currency:string,source:string,generatedAt:string} */
