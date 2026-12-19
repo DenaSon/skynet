@@ -11,9 +11,12 @@ use App\Modules\AI\Application\DenixAssistant;
 use App\Modules\AI\Application\DenizExecutiveAssistant;
 use App\Modules\AI\Application\DenizExecutiveKnowledge;
 use App\Modules\AI\Application\PrepareDenizExecutiveAnalysis;
+use App\Modules\AI\Application\ReadDenizExecutiveSnapshot;
+use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -875,7 +878,7 @@ it('builds a bounded overview from canonical CRM customer product and reseller e
         settledAt: Carbon::parse('2026-10-01 10:00', 'Asia/Tehran')->utc());
     $report = app(PrepareDenizExecutiveAnalysis::class)->handle(180001, 'وضعیت کسب‌وکار در ۳۰ روز اخیر چطوره و الان چه کاری اولویت داره؟');
     $json = json_decode(substr($report['prompt'], strpos($report['prompt'], '{')), true, flags: JSON_THROW_ON_ERROR);
-    $canonical = app(\App\Modules\Identity\Application\ReadCrmAnalytics::class)->handle(
+    $canonical = app(ReadCrmAnalytics::class)->handle(
         $root->id, ['period' => '30', 'channel' => 'all'], includeProductRanking: true);
     expect($report['dataset'])->toBe('overview')
         ->and($report['period'])->toBe('30')
@@ -901,13 +904,13 @@ it('keeps overview periods aligned when the server clock advances between source
     executive02Sale($root, 99_000_000, reseller: $reseller,
         settledAt: Carbon::parse('2026-11-11 10:00', 'Asia/Tehran')->utc());
     $advanced = false;
-    DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use (&$advanced): void {
+    DB::listen(function (QueryExecuted $query) use (&$advanced): void {
         if (! $advanced && str_contains($query->sql, 'sales_orders')) {
             $advanced = true;
             Carbon::setTestNow(Carbon::parse('2026-11-11 15:30', 'Asia/Tehran')->utc());
         }
     });
-    $snapshot = app(\App\Modules\AI\Application\ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
+    $snapshot = app(ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
     expect($advanced)->toBeTrue()
         ->and($snapshot['window']['start'])->toBe('2026-11-10 00:00:00')
         ->and($snapshot['window']['until'])->toBe('2026-11-10 15:30:01')
@@ -1004,7 +1007,7 @@ it('caps every overview source at the same civil midnight boundary', function ()
         settledAt: Carbon::parse('2026-11-10 23:59:59', 'Asia/Tehran')->utc());
     executive02Sale($root, 99_000_000, reseller: $reseller,
         settledAt: Carbon::parse('2026-11-11 00:00:00', 'Asia/Tehran')->utc());
-    $snapshot = app(\App\Modules\AI\Application\ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
+    $snapshot = app(ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
     expect($snapshot['window']['until'])->toBe('2026-11-11 00:00:00')
         ->and($snapshot['metrics']['salesRials'])->toBe(2_000_000)
         ->and($snapshot['products'][0]['revenueRials'])->toBe(2_000_000)
