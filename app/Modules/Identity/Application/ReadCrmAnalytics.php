@@ -34,7 +34,7 @@ final readonly class ReadCrmAnalytics
     /** @param  array<string, mixed> $filters
      * @return array<string, mixed>
      */
-    public function handle(int $actorId, array $filters): array
+    public function handle(int $actorId, array $filters, bool $includeProductRanking = false): array
     {
         $this->access->handle($actorId);
         $this->billingAccess->financeViewer($actorId);
@@ -66,7 +66,7 @@ final readonly class ReadCrmAnalytics
         $end = $civilEnd->copy()->min(Carbon::now('Asia/Tehran')->addSecond());
         $days = (int) $start->diffInDays($civilEnd);
 
-        return DB::transaction(function () use ($actorId, $filters, $resellerId, $channel, $start, $end, $days): array {
+        return DB::transaction(function () use ($actorId, $filters, $resellerId, $channel, $start, $end, $days, $includeProductRanking): array {
             $from = $start->copy()->utc();
             $until = $end->copy()->utc();
             $sales = DB::query()->fromSub($this->business->crmSettledRows($actorId, $from, $until), 'settled');
@@ -184,11 +184,18 @@ final readonly class ReadCrmAnalytics
                 ->select('accounts.id', 'accounts.name')
                 ->selectRaw('SUM(amount_rials) as revenue')
                 ->groupBy('accounts.id', 'accounts.name')->orderByDesc('revenue')->orderBy('accounts.id')->limit(10)->get();
-            $products = (clone $selected)->join('sales_orders as orders', 'orders.id', '=', 'settled.order_id')
+            $productGroups = (clone $selected)->join('sales_orders as orders', 'orders.id', '=', 'settled.order_id')
                 ->select('orders.product_slug', 'orders.product_name')
                 ->selectRaw('COUNT(DISTINCT settled.order_id) as purchases')
-                ->groupBy('orders.product_slug', 'orders.product_name')->orderByDesc('purchases')
+                ->when($includeProductRanking, static fn (Builder $query) => $query->selectRaw('SUM(settled.amount_rials) as revenue'))
+                ->groupBy('orders.product_slug', 'orders.product_name');
+            $products = (clone $productGroups)->orderByDesc('purchases')
                 ->orderBy('orders.product_slug')->orderBy('orders.product_name')->limit(10)->get();
+            // The reversed tie-break keeps the two lists disjoint, even for tied counts.
+            $bottomProducts = $includeProductRanking && $products->count() > 3
+                ? (clone $productGroups)->orderBy('purchases')->orderByDesc('orders.product_slug')
+                    ->orderByDesc('orders.product_name')->limit(min(3, $products->count() - 3))->get()
+                : collect();
 
             $salesRials = array_sum(array_column($trend, 'salesRials'));
             $cashRials = $cashTrend === null ? null : array_sum(array_column($trend, 'cashRials'));
@@ -219,6 +226,7 @@ final readonly class ReadCrmAnalytics
                 'channels' => $channels,
                 'top' => $top,
                 'products' => $products,
+                ...($includeProductRanking ? ['bottomProducts' => $bottomProducts] : []),
                 'start' => $start->format('Y-m-d'),
                 'end' => $end->copy()->subSecond()->format('Y-m-d'),
             ];
