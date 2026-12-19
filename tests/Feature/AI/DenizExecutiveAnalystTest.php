@@ -940,7 +940,7 @@ it('routes overview intent and fresh follow-ups without hijacking explicit finan
         ->and($prepare->handle(180001, 'عملکرد نمایندگان ۷ روز', $context)['dataset'])->toBe('resellers')
         ->and($prepare->handle(180001, 'گزارش CRM ۷ روز', $context)['dataset'])->toBe('crm')
         ->and($prepare->handle(180001, 'تحلیل فروش هفتگی', $context)['dataset'])->toBe('sales');
-    foreach (['گزارش جامع ۱۴ روز', 'گزارش جامع این ماه', 'گزارش جامع از ابتدا', 'گزارش جامع واریزی امروز'] as $question) {
+    foreach (['گزارش جامع ۱۴ روز', 'گزارش جامع این ماه', 'گزارش جامع از ابتدا', 'گزارش جامع واریزی امروز', 'گزارش جامع مالی ۷ روز', 'گزارش جامع مانده اعتبار', 'گزارش جامع ورود پول'] as $question) {
         expect(fn () => $prepare->handle(180001, $question))->toThrow(InvalidArgumentException::class);
     }
     expect(fn () => $prepare->handle(180003, 'گزارش جامع'))->toThrow(AuthorizationException::class);
