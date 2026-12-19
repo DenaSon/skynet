@@ -8,6 +8,12 @@ return [
     // Additional deployment safety gate: an old ON database toggle never activates
     // customer replies solely due to a source deployment. The root DB switch remains independent.
     'business_replies_enabled' => (bool) env('DENAGATE_AI_BUSINESS_REPLIES_ENABLED', false),
+    // Explicit production opt-in for the operator-approved nightly report.
+    'nightly_digest' => [
+        'enabled' => (bool) env('DENAGATE_AI_NIGHTLY_DIGEST_ENABLED', false),
+        'actor_telegram_id' => env('DENAGATE_AI_NIGHTLY_DIGEST_ACTOR_TELEGRAM_ID'),
+        'thread_id' => env('DENAGATE_AI_NIGHTLY_DIGEST_THREAD_ID'),
+    ],
     'default_model' => 'gpt-6-luna',
     'max_input_chars' => 2000,
     'max_output_chars' => 6000,

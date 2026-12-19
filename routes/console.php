@@ -1,5 +1,6 @@
 <?php
 
+use App\Interfaces\Telegram\Jobs\SendDenizNightlyDigest;
 use App\Interfaces\Telegram\Notifications\SubscriptionAlertMonitor;
 use App\Interfaces\Telegram\Notifications\TrialEndMonitor;
 use App\Interfaces\Telegram\Processing\DenixCommandCatalog;
@@ -35,6 +36,12 @@ use Illuminate\Validation\ValidationException;
 use Spatie\Health\Commands\DispatchQueueCheckJobsCommand;
 use Spatie\Health\Commands\ScheduleCheckHeartbeatCommand;
 use Spatie\Health\Models\HealthCheckResultHistoryItem;
+
+Schedule::call(static function (): void {
+    SendDenizNightlyDigest::dispatchDue();
+})->name('deniz:nightly-digest')->dailyAt('00:00')->timezone('Asia/Tehran')
+    ->when(static fn (): bool => config('denagate_ai.nightly_digest.enabled') === true)
+    ->withoutOverlapping(10);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

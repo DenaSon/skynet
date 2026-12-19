@@ -13,7 +13,7 @@ final class DenixMessageSender
 {
     public function __construct(private readonly DenizBusinessMessageFormatter $formatter) {}
 
-    public function send(int $chatId, int $messageId, ?int $threadId, string $text): void
+    public function send(int $chatId, ?int $messageId, ?int $threadId, string $text): void
     {
         $token = config('telegram.denix.token');
 
@@ -28,11 +28,14 @@ final class DenixMessageSender
             'chat_id' => $chatId,
             'text' => $this->formatter->format($plain),
             'parse_mode' => 'HTML',
-            'reply_parameters' => json_encode([
+        ];
+
+        if ($messageId !== null) {
+            $payload['reply_parameters'] = json_encode([
                 'message_id' => $messageId,
                 'allow_sending_without_reply' => false,
-            ], JSON_THROW_ON_ERROR),
-        ];
+            ], JSON_THROW_ON_ERROR);
+        }
 
         if ($threadId !== null) {
             $payload['message_thread_id'] = $threadId;
