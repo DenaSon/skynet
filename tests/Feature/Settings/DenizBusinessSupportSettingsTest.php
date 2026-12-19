@@ -32,7 +32,7 @@ beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['191101', '191103']);
     config()->set('nutgram.token', '100001:admin-bot');
     Http::preventStrayRequests();
-    Http::fake();
+    Http::fake([]);
     $route = new Route('POST', 'api/telegram/admin/webhook', static fn (): null => null);
     $route->defaults('bot_key', TelegramBotContext::ADMIN);
     $route->bind(request());
