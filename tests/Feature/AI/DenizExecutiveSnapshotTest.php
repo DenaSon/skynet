@@ -6,6 +6,7 @@ use App\Modules\AI\Application\ReadDenizExecutiveSnapshot;
 use App\Modules\Billing\Application\ReadAdminAccountingReport;
 use App\Modules\Billing\Application\ReadAdminCashReceipts;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
+use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\ReadAdminSalesChannelKpis;
@@ -331,7 +332,7 @@ it('rejects invalid datasets or incompatible periods instead of silently substit
 
     foreach ([
         ['sales', '7'], ['cash', 'week'], ['cash', 'month'],
-        ['accounting', 'all'], ['wallet', 'day'], ['users', 'week'], ['unknown', 'week'],
+        ['accounting', 'all'], ['wallet', 'day'], ['users', 'week'], ['crm', 'all'], ['crm', '14'], ['unknown', 'week'],
     ] as [$dataset, $period]) {
         expect(fn () => $reader->handle($root->id, $dataset, $period))
             ->toThrow(ValidationException::class);
@@ -357,7 +358,7 @@ it('blocks ordinary admins, unallowlisted roots and revoked or inactive super ad
 
     $reader = app(ReadDenizExecutiveSnapshot::class);
     foreach ([$other->id, $ordinary->id] as $id) {
-        foreach ([['sales', 'week'], ['cash', 'day'], ['cash', '7'], ['accounting', '7'], ['wallet', 'current'], ['users', 'current']] as [$dataset, $period]) {
+        foreach ([['sales', 'week'], ['cash', 'day'], ['cash', '7'], ['accounting', '7'], ['wallet', 'current'], ['users', 'current'], ['crm', '30']] as [$dataset, $period]) {
             expect(fn () => $reader->handle($id, $dataset, $period))
                 ->toThrow(AuthorizationException::class);
         }
@@ -370,5 +371,75 @@ it('blocks ordinary admins, unallowlisted roots and revoked or inactive super ad
     $root->syncRoles(['admin']);
     expect(fn () => $reader->handle($root->id, 'wallet', 'current'))->toThrow(AuthorizationException::class);
 
+    Http::assertNothingSent();
+});
+
+it('reads canonical CRM conversion and repeat purchases through an aggregate-only read without provider or financial writes', function (): void {
+    $root = executiveRoot();
+    Role::findOrCreate('member', 'web');
+    Role::findOrCreate('reseller', 'web');
+    $joined = Carbon::parse('2026-11-05 10:00', 'Asia/Tehran')->utc();
+    $members = [];
+    foreach (['Protected Conversion Member', 'Protected Trial Member', 'Protected No Purchase Member'] as $name) {
+        $member = User::factory()->create(['name' => $name, 'created_at' => $joined]);
+        $member->syncRoles(['member']);
+        $members[] = $member;
+    }
+    $reseller = User::factory()->create(['name' => 'Protected Reseller Identity', 'created_at' => $joined]);
+    $reseller->syncRoles(['reseller']);
+
+    foreach (array_slice($members, 0, 2) as $index => $member) {
+        $activation = Carbon::parse('2026-11-06 10:00', 'Asia/Tehran')->utc();
+        DB::table('trial_claims')->insert([
+            'user_id' => $member->id,
+            'telegram_user_id' => 991100 + $index,
+            'phone_fingerprint' => hash('sha256', 'crm-executive-'.$index),
+            'state' => 'active',
+            'activated_at' => $activation,
+            'created_at' => $activation,
+            'updated_at' => $activation,
+        ]);
+    }
+
+    executiveOrder($members[0], 'direct', 'bank', 1_000_000, '2026-11-07 10:00');
+    executiveOrder($members[0], 'direct', 'bank', 2_000_000, '2026-11-09 10:00');
+    executiveOrder($reseller, 'reseller', 'bank', 3_000_000, '2026-11-08 10:00');
+    $before = DB::table('sales_orders')->count();
+
+    $canonical = app(ReadCrmAnalytics::class)->handle($root->id, ['period' => '7', 'channel' => 'all']);
+    $snapshot = app(ReadDenizExecutiveSnapshot::class)->handle($root->id, 'crm', '7');
+    $metrics = $snapshot['metrics'];
+
+    expect($snapshot['source'])->toBe('ReadCrmAnalytics')
+        ->and($snapshot['window'])->toBe(['start' => $canonical['start'], 'endInclusive' => $canonical['end']])
+        ->and($metrics['registered'])->toBe(3)
+        ->and($metrics['registeredConverted'])->toBe(1)
+        ->and($metrics['registrationPercent'])->toBe($canonical['conversion']['registrationPercent'])
+        ->and($metrics['trialEligible'])->toBe(2)
+        ->and($metrics['trialConverted'])->toBe(1)
+        ->and($metrics['trialPercent'])->toBe(50.0)
+        ->and($metrics['repeatBuyers'])->toBe(1)
+        ->and($metrics['repeatBuyerPercent'])->toBe(50.0)
+        ->and($metrics['salesRials'])->toBe($canonical['salesRials'])
+        ->and($metrics['salesGrowthPercent'])->toBeNull()
+        ->and($snapshot['channels'])->toBe($canonical['channels'])
+        ->and(DB::table('sales_orders')->count())->toBe($before);
+
+    expect(json_encode($snapshot, JSON_THROW_ON_ERROR))->not->toContain(
+        'Protected Conversion Member', 'Protected Trial Member', 'Protected Reseller Identity',
+        'Executive fixture', 'EXECBANK', 'phone_fingerprint', 'buyer_id', '"top":', '"products":',
+    );
+    Http::assertNothingSent();
+});
+
+it('preserves unknown CRM rates when there is no eligible cohort or purchaser', function (): void {
+    $root = executiveRoot();
+    $snapshot = app(ReadDenizExecutiveSnapshot::class)->handle($root->id, 'crm', 'today');
+    expect($snapshot['metrics']['registered'])->toBe(0)
+        ->and($snapshot['metrics']['registeredConverted'])->toBe(0)
+        ->and($snapshot['metrics']['registrationPercent'])->toBeNull()
+        ->and($snapshot['metrics']['trialPercent'])->toBeNull()
+        ->and($snapshot['metrics']['repeatBuyerPercent'])->toBeNull()
+        ->and($snapshot['metrics']['salesGrowthPercent'])->toBeNull();
     Http::assertNothingSent();
 });

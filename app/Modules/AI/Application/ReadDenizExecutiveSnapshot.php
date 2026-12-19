@@ -8,6 +8,7 @@ use App\Modules\Billing\Application\ReadAdminAccountingReport;
 use App\Modules\Billing\Application\ReadAdminCashReceipts;
 use App\Modules\Billing\Application\ReadAdminWalletSummary;
 use App\Modules\Identity\Application\AssertCatalogManagementAccess;
+use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Sales\Application\ReadAdminBusinessReport;
 use App\Modules\Sales\Application\ReadAdminSalesChannelKpis;
 use Illuminate\Support\Carbon;
@@ -29,6 +30,7 @@ final readonly class ReadDenizExecutiveSnapshot
         'accounting' => ['7', '30', 'month'],
         'wallet' => ['current'],
         'users' => ['current'],
+        'crm' => ['today', '7', '30', '90'],
     ];
 
     public function __construct(
@@ -38,6 +40,7 @@ final readonly class ReadDenizExecutiveSnapshot
         private ReadAdminAccountingReport $accounting,
         private ReadAdminWalletSummary $wallets,
         private ReadAdminBusinessReport $business,
+        private ReadCrmAnalytics $crm,
     ) {}
 
     /** @return array<string, mixed> */
@@ -59,6 +62,7 @@ final readonly class ReadDenizExecutiveSnapshot
             'accounting' => $this->accountingSnapshot($actorId, $period),
             'wallet' => $this->walletSnapshot($actorId),
             'users' => $this->usersSnapshot($actorId),
+            'crm' => $this->crmSnapshot($actorId, $period),
         };
     }
 
@@ -252,6 +256,53 @@ final readonly class ReadDenizExecutiveSnapshot
                 'An active local account is not an active Remnawave subscription or an online user.',
                 'Buyer counts over 7/30 days are not cohort conversion rates or retention percentages.',
                 'No Remnawave, provider, network or external user-count requests were performed.',
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function crmSnapshot(int $actorId, string $period): array
+    {
+        $report = $this->crm->handle($actorId, ['period' => $period, 'channel' => 'all']);
+        $conversion = $report['conversion'];
+        $previous = $report['previousSalesRials'];
+
+        // Never forward the CRM report itself: top reseller rows and product
+        // labels may contain identities or arbitrary text. Only aggregate
+        // numbers with known semantics can leave this trusted application.
+        return [
+            ...self::metadata('crm', $period, 'ReadCrmAnalytics', now('Asia/Tehran')->format('Y-m-d H:i')),
+            'window' => ['start' => $report['start'], 'endInclusive' => $report['end']],
+            'metrics' => [
+                'salesRials' => $report['salesRials'],
+                'previousSalesRials' => $previous,
+                'salesGrowthPercent' => $previous !== null && $previous > 0
+                    ? round(100 * ($report['salesRials'] - $previous) / $previous, 1) : null,
+                'buyers' => $report['buyers'],
+                'newPurchases' => $report['newPurchases'],
+                'renewals' => $report['renewals'],
+                'averageOrderRials' => $report['averageOrderRials'],
+                'repeatBuyers' => $report['repeatBuyers'],
+                'repeatBuyerPercent' => $report['repeatBuyerPercent'],
+                'registered' => $conversion['registered'],
+                'registeredConverted' => $conversion['registeredConverted'],
+                'registrationPercent' => $conversion['registrationPercent'],
+                'trialEligible' => $conversion['trialEligible'],
+                'trialConverted' => $conversion['trialConverted'],
+                'trialPercent' => $conversion['trialPercent'],
+                'averageFirstPurchaseHours' => $conversion['averageFirstPurchaseHours'],
+            ],
+            'channels' => [
+                'direct' => $report['channels']['direct'],
+                'reseller' => $report['channels']['reseller'],
+                'unknown' => $report['channels']['unknown'],
+            ],
+            'limitations' => [
+                'Today is partial; previous sales use the equal elapsed window.',
+                'Conversion uses current direct member cohorts and first recorded canonical purchase by the report cutoff.',
+                'Eligible trials exclude pre-existing buyers; claims alone are not activations.',
+                'Repeat buyers have at least two distinct settled orders within the window; this is not retention or churn.',
+                'No customer identities, product names, individual rankings or live provider metrics.',
             ],
         ];
     }
