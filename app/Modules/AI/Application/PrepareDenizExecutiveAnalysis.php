@@ -15,6 +15,14 @@ use InvalidArgumentException;
  */
 final readonly class PrepareDenizExecutiveAnalysis
 {
+    private const SUBJECT_PATTERNS = [
+        'sales' => '/فروش|سفارش|خرید|نمایند/u',
+        'cash' => '/نقدینگی|دریافت|شارژ|واریز|ورود\\s*پول|ورودی\\s*پول|پول\\s*وارد/u',
+        'accounting' => '/حسابداری|مالی|هزینه|سود|برداشت مالک/u',
+        'wallet' => '/کیف پول|مانده اعتبار/u',
+        'users' => '/کاربر|ثبت[‌ ]?نام|مشتری|اعضا/u',
+    ];
+
     public function __construct(
         private ReadDenizExecutiveSnapshot $snapshots,
         private ReadDenizDecisionBrief $decisions,
@@ -81,6 +89,16 @@ final readonly class PrepareDenizExecutiveAnalysis
                 ],
                 'wallet' => ['metrics' => $snapshot['metrics']],
                 'users' => ['metrics' => $snapshot['metrics'], 'windows' => $snapshot['windows']],
+                'overview' => [
+                    'metrics' => $snapshot['metrics'],
+                    'channels' => $snapshot['channels'],
+                    'products' => self::anonymousProducts($snapshot['products']),
+                    'resellers' => [
+                        'top' => self::anonymousResellers($snapshot['resellers']['top']),
+                        'growth' => self::anonymousResellers($snapshot['resellers']['growth']),
+                        'decline' => self::anonymousResellers($snapshot['resellers']['decline']),
+                    ],
+                ],
                 'resellers' => [
                     'top' => self::anonymousResellers($snapshot['top']),
                     'growth' => self::anonymousResellers($snapshot['growth']),
@@ -103,10 +121,12 @@ final readonly class PrepareDenizExecutiveAnalysis
             },
         ];
 
-        $modelQuestion = in_array($selected['dataset'], ['products', 'resellers'], true)
+        $modelQuestion = in_array($selected['dataset'], ['products', 'resellers', 'overview'], true)
             ? ($selected['dataset'] === 'products'
                 ? 'رتبه‌بندی فروش محصولات این بازه را تفسیر کن و یک اقدام سنجش‌پذیر پیشنهاد بده.'
-                : 'عملکرد نمایندگان را بررسی کن؛ یک اولویت با دلیل عددی و شاخص پیگیری بده.')
+                : ($selected['dataset'] === 'resellers'
+                    ? 'عملکرد نمایندگان را بررسی کن؛ یک اولویت با دلیل عددی و شاخص پیگیری بده.'
+                    : 'حداکثر سه بینش اولویت‌دار با شاهد عددی، برداشت مشروط، اقدام و معیار پیگیری بده.'))
             : $question;
         $prompt = 'پرسش مدیر: '.$modelQuestion."\n"
             .'داده تجمیعی تأییدشده (مبالغ IRR، زمان تهران): '
@@ -236,6 +256,19 @@ final readonly class PrepareDenizExecutiveAnalysis
     /** @return array{dataset:string,period:string}|null */
     private static function select(string $question, ?array $context = null): ?array
     {
+        // Explicit unified overview intent precedes individual dataset routing.
+        if ((preg_match('/کسب[‌ -]?و[‌ -]?کار/u', $question) === 1
+                && preg_match('/وضعیت|گزارش|تحلیل|بینش|جمع[‌ ]?بندی/u', $question) === 1)
+            || preg_match('/بینش[‌ ](?:های[‌ ])?مدیریتی|گزارش (?:یکپارچه|جامع)|تحلیل یکپارچه|جمع[‌ ]?بندی مدیریتی/u', $question) === 1) {
+            foreach (['cash', 'accounting', 'wallet'] as $financialDataset) {
+                if (preg_match(self::SUBJECT_PATTERNS[$financialDataset], $question) === 1) {
+                    throw new InvalidArgumentException('گزارش یکپارچه فعلاً فروش، رفتار مشتریان، محصولات و نمایندگان را پوشش می‌دهد؛ نقدینگی، هزینه و سود را جداگانه بپرسید.');
+                }
+            }
+
+            return self::crmSelection($question, $context, 'overview');
+        }
+
         if (preg_match('/محصول|پلن|بسته/u', $question) === 1
             && preg_match('/پرفروش|کم[‌ ]?فروش|رتبه|محبوب|فروش|فروخته|خرید|عملکرد/u', $question) === 1
             && preg_match('/چیست|یعنی چی|تعریف/u', $question) !== 1) {
@@ -349,16 +382,8 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function naturalSelection(string $question, ?array $context): ?array
     {
-        $subjectPatterns = [
-            'sales' => '/فروش|سفارش|خرید|نمایند/u',
-            'cash' => '/نقدینگی|دریافت|شارژ|واریز|ورود\\s*پول|ورودی\\s*پول|پول\\s*وارد/u',
-            'accounting' => '/حسابداری|مالی|هزینه|سود|برداشت مالک/u',
-            'wallet' => '/کیف پول|مانده اعتبار/u',
-            'users' => '/کاربر|ثبت[‌ ]?نام|مشتری|اعضا/u',
-        ];
-
         $datasets = [];
-        foreach ($subjectPatterns as $dataset => $pattern) {
+        foreach (self::SUBJECT_PATTERNS as $dataset => $pattern) {
             if (preg_match($pattern, $question) === 1) {
                 $datasets[] = $dataset;
             }
@@ -376,7 +401,7 @@ final readonly class PrepareDenizExecutiveAnalysis
         $hasPeriod = preg_match('/(?:۲۴|24)\s*ساعت|امروز|دیروز|روزانه|هفته|هفتگی|ماه|ماهانه|(?:۳۰|30|۷|7)\s*روز|از ابتدا|از آغاز|کل تاریخ/u', $question) === 1;
 
         if ($datasets === []) {
-            if (in_array($context['dataset'] ?? null, ['crm', 'products', 'resellers'], true)
+            if (in_array($context['dataset'] ?? null, ['crm', 'products', 'resellers', 'overview'], true)
                 && preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|حالا|وضعیت|امروز|دیروز|[0-9۰-۹٠-٩]+\s*(?:روز|ساعت|هفته|ماه)|هفتگی|ماهانه/u', $question) === 1) {
                 return self::crmSelection($question, $context, $context['dataset']);
             }
@@ -423,7 +448,7 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function persianWindows(array $snapshot): array
     {
-        if ($snapshot['dataset'] === 'resellers') {
+        if (in_array($snapshot['dataset'], ['resellers', 'overview'], true)) {
             return array_map(static fn (string $date): string => PersianCalendar::localDateTime($date), $snapshot['window']);
         }
 
@@ -611,6 +636,34 @@ final readonly class PrepareDenizExecutiveAnalysis
     }
 
     /** @param array<string, mixed> $snapshot */
+    private static function overviewHeadline(array $snapshot, string $generated): string
+    {
+        $window = $snapshot['window'];
+        $lines = [
+            '🧭 بینش مدیریتی دناگیت',
+            PersianCalendar::localDateTime($window['start']).' تا '.PersianCalendar::localDateTime($window['until']),
+            'مقایسه فروش با: '.PersianCalendar::localDateTime($window['previousStart']).' تا '.PersianCalendar::localDateTime($window['previousUntil']),
+            'فروش تسویه‌شده: '.number_format(intdiv($snapshot['metrics']['salesRials'], 10)).' تومان · '.$snapshot['metrics']['orders'].' سفارش',
+        ];
+        $groups = [
+            'محصول پرفروش' => $snapshot['products'],
+            'نماینده برتر' => $snapshot['resellers']['top'],
+            'نماینده با افزایش خرید' => $snapshot['resellers']['growth'],
+            'نماینده با کاهش خرید' => $snapshot['resellers']['decline'],
+        ];
+        foreach ($groups as $title => $rows) {
+            foreach ($rows as $index => $row) {
+                $label = mb_substr(trim(preg_replace('/[^\p{L}\p{M}\p{N} ()-]+/u', ' ', $row['label']) ?? ''), 0, 60);
+                $lines[] = $title.' '.($index + 1).': '.($label !== '' ? $label : 'بدون نام');
+            }
+        }
+        $lines[] = 'گزیده رتبه‌ها؛ امروز ناقص است و نبود خرید اثبات ریزش نیست.';
+        $lines[] = '🕒 '.$generated;
+
+        return implode("\n", $lines);
+    }
+
+    /** @param array<string, mixed> $snapshot */
     private static function headline(array $snapshot): string
     {
         $generated = PersianCalendar::localDateTime($snapshot['generatedAt']).' (تهران)';
@@ -666,6 +719,7 @@ final readonly class PrepareDenizExecutiveAnalysis
                 .' | ثبت‌نام ۳۰ روز: '.$snapshot['metrics']['newUsers30Days']
                 .' | خریداران یکتای ۳۰ روز: '.$snapshot['metrics']['uniqueBuyers30Days']
                 ."\n🕒 ".$generated,
+            'overview' => self::overviewHeadline($snapshot, $generated),
             'resellers' => self::resellerHeadline($snapshot, $generated),
             'products' => self::productHeadline($snapshot, $generated),
             'crm' => '📊 تحلیل رفتار مشتریان · '.match ($snapshot['period']) {

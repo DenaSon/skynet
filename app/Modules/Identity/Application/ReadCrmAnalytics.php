@@ -34,11 +34,12 @@ final readonly class ReadCrmAnalytics
     /** @param  array<string, mixed> $filters
      * @return array<string, mixed>
      */
-    public function handle(int $actorId, array $filters, bool $includeProductRanking = false): array
+    public function handle(int $actorId, array $filters, bool $includeProductRanking = false, ?Carbon $asOf = null): array
     {
         $this->access->handle($actorId);
         $this->billingAccess->financeViewer($actorId);
-        $today = Carbon::now('Asia/Tehran')->startOfDay();
+        $asOf = $asOf?->copy()->timezone('Asia/Tehran') ?? Carbon::now('Asia/Tehran');
+        $today = $asOf->copy()->startOfDay();
         $filters = Validator::make($filters, [
             'period' => ['required', Rule::in(['today', '7', '30', '90', 'all', 'custom'])],
             'from' => ['nullable', 'required_if:period,custom', 'date_format:Y-m-d', 'after_or_equal:1970-01-01', 'before_or_equal:'.$today->format('Y-m-d')],
@@ -63,7 +64,7 @@ final readonly class ReadCrmAnalytics
         $civilEnd = $filters['period'] === 'custom'
             ? Carbon::parse($filters['until'], 'Asia/Tehran')->startOfDay()->addDay()
             : $today->copy()->addDay();
-        $end = $civilEnd->copy()->min(Carbon::now('Asia/Tehran')->addSecond());
+        $end = $civilEnd->copy()->min($asOf->copy()->addSecond());
         $days = (int) $start->diffInDays($civilEnd);
 
         return DB::transaction(function () use ($actorId, $filters, $resellerId, $channel, $start, $end, $days, $includeProductRanking): array {
@@ -236,7 +237,7 @@ final readonly class ReadCrmAnalytics
     /** Equal elapsed Tehran windows; bounded current-reseller rankings.
      * @return array<string, mixed>
      */
-    public function resellerPerformance(int $actorId, string $period): array
+    public function resellerPerformance(int $actorId, string $period, ?Carbon $asOf = null): array
     {
         $this->access->handle($actorId);
         $this->billingAccess->financeViewer($actorId);
@@ -244,10 +245,10 @@ final readonly class ReadCrmAnalytics
             throw ValidationException::withMessages(['period' => 'Unsupported reseller period.']);
         }
 
-        $asOf = Carbon::now('Asia/Tehran');
+        $asOf = $asOf?->copy()->timezone('Asia/Tehran') ?? Carbon::now('Asia/Tehran');
         $days = $period === 'today' ? 1 : (int) $period;
         $start = $asOf->copy()->startOfDay()->subDays($days - 1);
-        $end = $asOf->copy()->addSecond();
+        $end = $asOf->copy()->addSecond()->min($asOf->copy()->startOfDay()->addDay());
 
         return DB::transaction(function () use ($actorId, $days, $start, $end, $asOf): array {
             $aggregate = function (Carbon $from, Carbon $until) use ($actorId): Builder {
