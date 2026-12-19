@@ -1,5 +1,6 @@
 <?php
 
+use App\Interfaces\Telegram\Handlers\DenizSupportProfileHandler;
 use App\Interfaces\Telegram\Handlers\OperationalSettingsHandler;
 use App\Interfaces\Telegram\Handlers\ReplyMenuHandler;
 use App\Interfaces\Telegram\Handlers\SettingsHandler;
@@ -41,6 +42,11 @@ $bot->onText('{volume}', function (Nutgram $bot, string $volume): void {
     }
 
     if (app(ReplyMenuHandler::class)->handle($bot, $volume)) {
+        return;
+    }
+
+    // Only an explicit Deniz edit prefix and a trusted private Admin draft are consumed.
+    if (app(DenizSupportProfileHandler::class)->text($bot, $bot->message()->text ?? $volume)) {
         return;
     }
 

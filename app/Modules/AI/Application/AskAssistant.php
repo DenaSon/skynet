@@ -24,14 +24,18 @@ final readonly class AskAssistant
     /**
      * @param  list<array<string, mixed>>  $history
      */
-    public function handle(string $prompt, ?string $modelId = null, array $history = [], bool $customerSupport = false, bool $executive = false): AssistantAnswer
+    public function handle(string $prompt, ?string $modelId = null, array $history = [], bool $customerSupport = false, bool $executive = false, ?string $supportGuidance = null): AssistantAnswer
     {
         if (config('denagate_ai.enabled') !== true) {
             throw new RuntimeException('AI is disabled.');
         }
 
-        if ($customerSupport && $executive) {
+        if (($customerSupport && $executive) || (! $customerSupport && $supportGuidance !== null)) {
             throw ValidationException::withMessages(['mode' => 'Conflicting AI assistant modes.']);
+        }
+
+        if ($supportGuidance !== null && mb_strlen($supportGuidance) > DenizSupportProfile::MAX_GUIDANCE_CHARS) {
+            throw ValidationException::withMessages(['guidance' => 'Invalid Deniz support guidance.']);
         }
 
         $model = $this->models->resolve($modelId);
@@ -73,7 +77,7 @@ final readonly class AskAssistant
         try {
             $agent = $executive
                 ? new DenizExecutiveAssistant
-                : new DenixAssistant(customerSupport: $customerSupport);
+                : new DenixAssistant(customerSupport: $customerSupport, supportGuidance: $supportGuidance);
             $response = $agent->withMessages($history)->prompt(
                 $prompt,
                 provider: 'gapgpt',

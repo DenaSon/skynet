@@ -4,6 +4,7 @@ use App\Interfaces\Telegram\Handlers\AdminHandler;
 use App\Interfaces\Telegram\Handlers\AdminRolesHandler;
 use App\Interfaces\Telegram\Handlers\AdminUsersHandler;
 use App\Interfaces\Telegram\Handlers\DenizBusinessSupportSettingsHandler;
+use App\Interfaces\Telegram\Handlers\DenizSupportProfileHandler;
 use App\Interfaces\Telegram\Handlers\OperationalSettingsHandler;
 use App\Interfaces\Telegram\Handlers\SettingsHandler;
 use App\Interfaces\Telegram\Support\AdminAccountingUi;
@@ -72,6 +73,29 @@ $bot->onCallbackQueryData('admin:deniz-support:prepare:{state}', function (Nutgr
 });
 $bot->onCallbackQueryData('admin:deniz-support:apply:{token}', function (Nutgram $bot, string $token): void {
     app(DenizBusinessSupportSettingsHandler::class)->apply($bot, $token);
+});
+
+// Business support preferences only; never expose these routes on Sales or Deniz.
+$bot->onCallbackQueryData('admin:deniz-profile:show', function (Nutgram $bot): void {
+    app(DenizSupportProfileHandler::class)->show($bot);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:models', function (Nutgram $bot): void {
+    app(DenizSupportProfileHandler::class)->models($bot);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:model:{choice}', function (Nutgram $bot, string $choice): void {
+    app(DenizSupportProfileHandler::class)->model($bot, $choice);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:edit', function (Nutgram $bot): void {
+    app(DenizSupportProfileHandler::class)->edit($bot);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:reset', function (Nutgram $bot): void {
+    app(DenizSupportProfileHandler::class)->reset($bot);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:apply:{token}', function (Nutgram $bot, string $token): void {
+    app(DenizSupportProfileHandler::class)->apply($bot, $token);
+});
+$bot->onCallbackQueryData('admin:deniz-profile:test:{token}', function (Nutgram $bot, string $token): void {
+    app(DenizSupportProfileHandler::class)->test($bot, $token);
 });
 
 // Root-only Sales welcome text settings on the existing Admin Bot.
