@@ -70,8 +70,7 @@ final class TestDenizSupportProfile implements ShouldQueue
             $actor = $actors->handle($this->telegramId);
             $currentDraft = Cache::get(DenizSupportProfile::draftKey($this->actorId));
             if ($actor === null || $actor->userId !== $this->actorId || ! $actor->canManageRoles()
-                || ! is_array($currentDraft) || ($currentDraft['token'] ?? null) !== $this->token
-                || config('denagate_ai.enabled') !== true) {
+                || ! is_array($currentDraft) || ($currentDraft['token'] ?? null) !== $this->token) {
                 return;
             }
 
