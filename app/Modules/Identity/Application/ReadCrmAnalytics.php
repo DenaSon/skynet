@@ -233,6 +233,63 @@ final readonly class ReadCrmAnalytics
         });
     }
 
+    /** Equal elapsed Tehran windows; bounded current-reseller rankings.
+     * @return array<string, mixed>
+     */
+    public function resellerPerformance(int $actorId, string $period): array
+    {
+        $this->access->handle($actorId);
+        $this->billingAccess->financeViewer($actorId);
+        if (! in_array($period, ['today', '7', '30', '90'], true)) {
+            throw ValidationException::withMessages(['period' => 'Unsupported reseller period.']);
+        }
+
+        $asOf = Carbon::now('Asia/Tehran');
+        $days = $period === 'today' ? 1 : (int) $period;
+        $start = $asOf->copy()->startOfDay()->subDays($days - 1);
+        $end = $asOf->copy()->addSecond();
+
+        return DB::transaction(function () use ($actorId, $days, $start, $end, $asOf): array {
+            $aggregate = function (Carbon $from, Carbon $until) use ($actorId): Builder {
+                return DB::query()->fromSub($this->business->crmSettledRows($actorId, $from->copy()->utc(), $until->copy()->utc()), 'settled')
+                    ->where('buyer_category', 'reseller')->select('buyer_id')
+                    ->selectRaw('SUM(amount_rials) as revenue, COUNT(DISTINCT order_id) as orders_count,
+                        COUNT(DISTINCT CASE WHEN renewed = 1 THEN order_id END) as renewals')
+                    ->groupBy('buyer_id');
+            };
+            $previousStart = $start->copy()->subDays($days);
+            $previousEnd = $end->copy()->subDays($days);
+            $rows = DB::query()->fromSub($this->directory->commercialAccounts($actorId, true), 'accounts')
+                ->leftJoinSub($aggregate($start, $end), 'recent', 'recent.buyer_id', '=', 'accounts.id')
+                ->leftJoinSub($aggregate($previousStart, $previousEnd), 'previous', 'previous.buyer_id', '=', 'accounts.id')
+                ->select('accounts.id', 'accounts.name')
+                ->selectRaw('COALESCE(recent.revenue, 0) as revenue, COALESCE(previous.revenue, 0) as previous_revenue,
+                    COALESCE(recent.orders_count, 0) as orders_count, COALESCE(recent.renewals, 0) as renewals,
+                    COALESCE(recent.revenue, 0) - COALESCE(previous.revenue, 0) as delta');
+            $map = static fn (object $row): array => [
+                'label' => (string) $row->name,
+                'revenueRials' => (int) $row->revenue,
+                'previousRials' => (int) $row->previous_revenue,
+                'orders' => (int) $row->orders_count,
+                'renewals' => (int) $row->renewals,
+                'growthPercent' => $row->previous_revenue > 0
+                    ? round(100 * ((int) $row->revenue - (int) $row->previous_revenue) / (int) $row->previous_revenue, 1) : null,
+            ];
+
+            return [
+                'generatedAt' => $asOf->format('Y-m-d H:i'),
+                'window' => ['start' => $start->format('Y-m-d H:i:s'), 'until' => $end->format('Y-m-d H:i:s'),
+                    'previousStart' => $previousStart->format('Y-m-d H:i:s'), 'previousUntil' => $previousEnd->format('Y-m-d H:i:s')],
+                'top' => DB::query()->fromSub(clone $rows, 'ranked')->where('orders_count', '>', 0)
+                    ->orderByDesc('revenue')->orderBy('id')->limit(2)->get()->map($map)->all(),
+                'growth' => DB::query()->fromSub(clone $rows, 'ranked')->where('delta', '>', 0)
+                    ->orderByDesc('delta')->orderBy('id')->limit(2)->get()->map($map)->all(),
+                'decline' => DB::query()->fromSub(clone $rows, 'ranked')->where('delta', '<', 0)
+                    ->orderBy('delta')->orderBy('id')->limit(2)->get()->map($map)->all(),
+            ];
+        });
+    }
+
     /**
      * Current direct-account cohorts, independent of the selected purchase channel.
      * First recorded canonical purchase is measured across channels up to the report cutoff.
