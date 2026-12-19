@@ -81,6 +81,11 @@ final readonly class PrepareDenizExecutiveAnalysis
                 ],
                 'wallet' => ['metrics' => $snapshot['metrics']],
                 'users' => ['metrics' => $snapshot['metrics'], 'windows' => $snapshot['windows']],
+                'resellers' => [
+                    'top' => self::anonymousResellers($snapshot['top']),
+                    'growth' => self::anonymousResellers($snapshot['growth']),
+                    'decline' => self::anonymousResellers($snapshot['decline']),
+                ],
                 'products' => [
                     'window' => $snapshot['window'],
                     'metrics' => $snapshot['metrics'],
@@ -98,8 +103,10 @@ final readonly class PrepareDenizExecutiveAnalysis
             },
         ];
 
-        $modelQuestion = $selected['dataset'] === 'products'
-            ? 'رتبه‌بندی فروش محصولات این بازه را تفسیر کن و یک اقدام سنجش‌پذیر پیشنهاد بده.'
+        $modelQuestion = in_array($selected['dataset'], ['products', 'resellers'], true)
+            ? ($selected['dataset'] === 'products'
+                ? 'رتبه‌بندی فروش محصولات این بازه را تفسیر کن و یک اقدام سنجش‌پذیر پیشنهاد بده.'
+                : 'عملکرد نمایندگان را بررسی کن؛ یک اولویت با دلیل عددی و شاخص پیگیری بده.')
             : $question;
         $prompt = 'پرسش مدیر: '.$modelQuestion."\n"
             .'داده تجمیعی تأییدشده (مبالغ IRR، زمان تهران): '
@@ -239,6 +246,11 @@ final readonly class PrepareDenizExecutiveAnalysis
             return self::crmSelection($question, $context, 'products');
         }
 
+        if (preg_match('/نمایند/u', $question) === 1
+            && preg_match('/عملکرد|رتبه|برتر|رشد|افت|کاهش|متوقف|توقف|کم[‌ ]?فعال/u', $question) === 1) {
+            return self::crmSelection($question, $context, 'resellers');
+        }
+
         // CRM conversion and repeat-purchase questions use the canonical CRM
         // cohorts, never the older aggregate users/financial decision report.
         if (self::isCrmQuestion($question)) {
@@ -364,7 +376,7 @@ final readonly class PrepareDenizExecutiveAnalysis
         $hasPeriod = preg_match('/(?:۲۴|24)\s*ساعت|امروز|دیروز|روزانه|هفته|هفتگی|ماه|ماهانه|(?:۳۰|30|۷|7)\s*روز|از ابتدا|از آغاز|کل تاریخ/u', $question) === 1;
 
         if ($datasets === []) {
-            if (in_array($context['dataset'] ?? null, ['crm', 'products'], true)
+            if (in_array($context['dataset'] ?? null, ['crm', 'products', 'resellers'], true)
                 && preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|حالا|وضعیت|امروز|دیروز|[0-9۰-۹٠-٩]+\s*(?:روز|ساعت|هفته|ماه)|هفتگی|ماهانه/u', $question) === 1) {
                 return self::crmSelection($question, $context, $context['dataset']);
             }
@@ -411,6 +423,10 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function persianWindows(array $snapshot): array
     {
+        if ($snapshot['dataset'] === 'resellers') {
+            return array_map(static fn (string $date): string => PersianCalendar::localDateTime($date), $snapshot['window']);
+        }
+
         if ($snapshot['dataset'] === 'sales') {
             return [
                 'currentFrom' => PersianCalendar::localDateTime($snapshot['windows']['current']['from']),
@@ -552,6 +568,48 @@ final readonly class PrepareDenizExecutiveAnalysis
         return implode("\n", $lines);
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function anonymousResellers(array $rows): array
+    {
+        $result = [];
+        foreach ($rows as $index => $row) {
+            unset($row['label']);
+            $result[] = ['rank' => $index + 1, ...$row];
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, mixed> $snapshot */
+    private static function resellerHeadline(array $snapshot, string $generated): string
+    {
+        $window = $snapshot['window'];
+        $lines = [
+            '📊 عملکرد نمایندگان · خرید تسویه‌شده از دناگیت',
+            PersianCalendar::localDateTime($window['start']).' تا '.PersianCalendar::localDateTime($window['until']),
+            'مقایسه با: '.PersianCalendar::localDateTime($window['previousStart']).' تا '.PersianCalendar::localDateTime($window['previousUntil']),
+        ];
+        foreach (['top' => 'برتر از نظر مبلغ خرید', 'growth' => 'بیشترین افزایش مبلغ', 'decline' => 'بیشترین کاهش مبلغ'] as $key => $title) {
+            $lines[] = $title.':';
+            if ($snapshot[$key] === []) {
+                $lines[] = 'موردی در این بازه ثبت نشده است.';
+            }
+            foreach ($snapshot[$key] as $index => $row) {
+                $label = mb_substr(trim(preg_replace('/[^\p{L}\p{M}\p{N} ()-]+/u', ' ', $row['label']) ?? ''), 0, 60);
+                $lines[] = ($index + 1).'. '.($label !== '' ? $label : 'نماینده بدون نام')
+                    .' · '.number_format(intdiv($row['revenueRials'], 10)).' تومان (قبل: '
+                    .number_format(intdiv($row['previousRials'], 10)).') · '.$row['orders'].' سفارش · '.$row['renewals'].' تمدید';
+            }
+        }
+        $lines[] = 'دو بازه هم‌مدت‌اند؛ امروز ناقص است. نبود خرید، اثبات ریزش نیست.';
+        $lines[] = '🕒 '.$generated;
+
+        return implode("\n", $lines);
+    }
+
     /** @param array<string, mixed> $snapshot */
     private static function headline(array $snapshot): string
     {
@@ -608,6 +666,7 @@ final readonly class PrepareDenizExecutiveAnalysis
                 .' | ثبت‌نام ۳۰ روز: '.$snapshot['metrics']['newUsers30Days']
                 .' | خریداران یکتای ۳۰ روز: '.$snapshot['metrics']['uniqueBuyers30Days']
                 ."\n🕒 ".$generated,
+            'resellers' => self::resellerHeadline($snapshot, $generated),
             'products' => self::productHeadline($snapshot, $generated),
             'crm' => '📊 تحلیل رفتار مشتریان · '.match ($snapshot['period']) {
                 'today' => 'امروز تا این ساعت',

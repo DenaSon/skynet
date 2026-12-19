@@ -55,12 +55,12 @@ function executive02Root(): User
     return $root;
 }
 
-function executive02Sale(User $root, int $amount, string $product = 'Private plan name', string $slug = 'executive02'): void
+function executive02Sale(User $root, int $amount, string $product = 'Private plan name', string $slug = 'executive02', ?User $reseller = null, ?Carbon $settledAt = null): void
 {
-    $buyer = User::factory()->create(['name' => 'Never Export This Name']);
+    $buyer = $reseller ?? User::factory()->create(['name' => 'Never Export This Name']);
     $order = (int) DB::table('sales_orders')->insertGetId([
         'buyer_user_id' => $buyer->id,
-        'buyer_category' => 'direct',
+        'buyer_category' => $reseller !== null ? 'reseller' : 'direct',
         'idempotency_key' => bin2hex(random_bytes(16)),
         'product_slug' => $slug,
         'product_name' => $product,
@@ -79,7 +79,7 @@ function executive02Sale(User $root, int $amount, string $product = 'Private pla
         'idempotency_key' => 'executive02:bank:'.$order,
         'created_at' => now(),
     ]);
-    $at = Carbon::parse('2026-11-08 10:00:00', 'Asia/Tehran')->utc();
+    $at = $settledAt ?? Carbon::parse('2026-11-08 10:00:00', 'Asia/Tehran')->utc();
     $claim = (int) DB::table('sales_bank_payment_claims')->insertGetId([
         'sales_order_id' => $order,
         'buyer_user_id' => $buyer->id,
@@ -770,4 +770,93 @@ it('delivers named product rankings only to the trusted group and remembers just
     $state = app(DenixConversationState::class);
     expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'products', 'period' => '7'])
         ->and($state->history(-100987654321, 12, 180001))->toBeEmpty();
+});
+
+it('compares canonical reseller purchases over equal elapsed windows including stopped buyers', function (): void {
+    $root = executive02Root();
+    Role::findOrCreate('reseller', 'web');
+    $growing = User::factory()->create(['name' => 'Private Growing Reseller']);
+    $stopped = User::factory()->create(['name' => 'Private Stopped Reseller']);
+    $growing->assignRole('reseller');
+    $stopped->assignRole('reseller');
+    $previous = Carbon::parse('2026-11-01 10:00', 'Asia/Tehran')->utc();
+    executive02Sale($root, 1_000_000, reseller: $growing, settledAt: $previous);
+    executive02Sale($root, 3_000_000, reseller: $growing);
+    executive02Sale($root, 2_000_000, reseller: $stopped, settledAt: $previous);
+    executive02Sale($root, 9_000_000);
+    // Later activity in the previous final day must not leak past the equal-time cutoff.
+    executive02Sale($root, 8_000_000, reseller: $stopped,
+        settledAt: Carbon::parse('2026-11-03 16:00', 'Asia/Tehran')->utc());
+
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+    $report = $prepare->handle(180001, 'عملکرد نمایندگان ۷ روز اخیر');
+    expect($report['dataset'])->toBe('resellers')
+        ->and($report['period'])->toBe('7')
+        ->and($report['headline'])->toContain('Private Growing Reseller', 'Private Stopped Reseller', '300,000 تومان', '200,000')
+        ->and($report['prompt'])->toContain('"revenueRials":3000000,"previousRials":1000000,"orders":1,"renewals":0,"growthPercent":200',
+            '"revenueRials":0,"previousRials":2000000,"orders":0,"renewals":0,"growthPercent":-100')
+        ->and($report['prompt'])->not->toContain('Private Growing', 'Private Stopped', '9000000', '8000000', 'PRIVATEBANKREFERENCE')
+        ->and(mb_strlen($report['prompt']))->toBeLessThanOrEqual(2000);
+    $context = ['dataset' => 'resellers', 'period' => '7'];
+    expect($prepare->handle(180001, 'حالا امروز چطور؟', $context)['period'])->toBe('today')
+        ->and($prepare->handle(180001, 'چرا؟', $context)['dataset'])->toBe('resellers')
+        ->and($prepare->handle(180001, 'گزارش فروش هفتگی', $context)['dataset'])->toBe('sales');
+    expect(fn () => $prepare->handle(180003, 'عملکرد نمایندگان'))->toThrow(AuthorizationException::class)
+        ->and(fn () => $prepare->handle(180001, 'عملکرد نمایندگان ۱۴ روز'))->toThrow(InvalidArgumentException::class);
+    Http::assertNothingSent();
+});
+
+it('sends anonymous reseller evidence and refreshes selector-only follow-ups in the trusted group', function (): void {
+    $root = executive02Root();
+    Role::findOrCreate('reseller', 'web');
+    $reseller = User::factory()->create(['name' => 'Private Named Reseller']);
+    $reseller->assignRole('reseller');
+    executive02Sale($root, 500_000, reseller: $reseller);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response('رتبه اول را پیگیری کنید.')),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 903]]),
+    ]);
+    executive02Job(1401, 'عملکرد نمایندگان ۷ روز');
+    $state = app(DenixConversationState::class);
+    expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'resellers', 'period' => '7'])
+        ->and($state->executiveSelection(-100987654321, 13, 180001))->toBeNull()
+        ->and($state->history(-100987654321, 12, 180001))->toBeEmpty();
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"growthPercent":null')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Private Named Reseller'));
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'api.telegram.org')
+        && str_contains($request['text'], 'Private Named Reseller'));
+    executive02Sale($root, 500_000, reseller: $reseller);
+    executive02Job(1402, 'چرا؟');
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"revenueRials":1000000'));
+    Http::assertSentCount(4);
+});
+
+it('keeps empty reseller rankings explicit without inventing zero-baseline growth', function (): void {
+    executive02Root();
+    $report = app(PrepareDenizExecutiveAnalysis::class)->handle(180001, 'رتبه نمایندگان ۳۰ روز');
+    expect($report['prompt'])->toContain('"top":[],"growth":[],"decline":[]')
+        ->and($report['headline'])->toContain('موردی در این بازه ثبت نشده است.');
+    Http::assertNothingSent();
+});
+
+it('resolves explicit financial subjects before inheriting reseller follow-up context', function (): void {
+    executive02Root();
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+    $context = ['dataset' => 'resellers', 'period' => '7'];
+    foreach ([
+        ['حالا واریزی امروز چطور؟', 'cash', 'day'],
+        ['دریافتی امروز چقدر است؟', 'cash', 'day'],
+        ['شارژ امروز چقدر است؟', 'cash', 'day'],
+        ['هزینه ۷ روز چقدر است؟', 'accounting', '7'],
+        ['مانده اعتبار چقدر است؟', 'wallet', 'current'],
+        ['تعداد اعضا چقدر است؟', 'users', 'current'],
+    ] as [$question, $dataset, $period]) {
+        $prepared = $prepare->handle(180001, $question, $context);
+        expect($prepared['dataset'])->toBe($dataset)
+            ->and($prepared['period'])->toBe($period);
+    }
+    expect($prepare->handle(180001, 'حالا ۳۰ روز چطور؟', $context)['dataset'])->toBe('resellers');
+    Http::assertNothingSent();
 });

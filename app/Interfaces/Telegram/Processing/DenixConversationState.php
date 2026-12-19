@@ -124,6 +124,7 @@ final readonly class DenixConversationState
             'users' => ['current'],
             'crm' => ['today', '7', '30', '90'],
             'products' => ['today', '7', '30', '90'],
+            'resellers' => ['today', '7', '30', '90'],
             'decision' => ['current'],
         ];
 
