@@ -134,7 +134,6 @@ it('denies ordinary accounts from viewing or toggling Deniz support', function (
     Http::assertNothingSent();
 });
 
-
 it('isolates the Business support profile from the existing enable switch and group instructions', function (): void {
     $root = User::factory()->create(['is_active' => true]);
     $root->syncRoles(['super-admin']);
@@ -248,7 +247,7 @@ it('queues an explicit single synthetic test of the unsaved draft and never cont
     $job->handle(app(ResolveTelegramActor::class), app(DenizSupportProfile::class), app(AskAssistant::class));
     $job->handle(app(ResolveTelegramActor::class), app(DenizSupportProfile::class), app(AskAssistant::class));
     Http::assertSentCount(1);
-    Http::assertSent(fn (\Illuminate\Http\Client\Request $request): bool => $request['model'] === 'gapgpt-deepseek-v4.1-flash'
+    Http::assertSent(fn (Illuminate\Http\Client\Request $request): bool => $request['model'] === 'gapgpt-deepseek-v4.1-flash'
         && $request['messages'][1]['content'] === TestDenizSupportProfile::QUESTION);
     expect(Cache::get(TestDenizSupportProfile::resultKey($root->id, $draft['token'])))
         ->toBe(['status' => 'ready', 'text' => 'پاسخ نمونه'])

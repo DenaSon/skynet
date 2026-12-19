@@ -650,7 +650,6 @@ it('provides read-only incident diagnostics and requires explicit consent to reo
     Http::assertNothingSent();
 });
 
-
 it('uses the newly saved Business model and guidance only for new private support requests', function (): void {
     $settings = app(DenizSupportProfileSettings::class);
     $settings->model = 'gapgpt-deepseek-v4.1-flash';
