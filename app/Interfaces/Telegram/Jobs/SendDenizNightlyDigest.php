@@ -128,7 +128,11 @@ final class SendDenizNightlyDigest implements ShouldQueue
         }
     }
 
-    /** @param array{chatId:int,actorId:int,threadId:?int} $target */
+    /**
+     * @param  array{chatId:int,actorId:int,threadId:?int}  $target
+     *
+     * @phpstan-impure
+     */
     private function stillAllowed(array $target, DenixGroupAccess $access): bool
     {
         return $this->reportDate === Carbon::now('Asia/Tehran')->subDay()->toDateString()

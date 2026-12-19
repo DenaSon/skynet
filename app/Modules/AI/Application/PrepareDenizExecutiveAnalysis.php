@@ -665,7 +665,7 @@ final readonly class PrepareDenizExecutiveAnalysis
             isset($snapshot['daily']) ? '🌙 گزارش شبانه دناگیت' : '🧭 بینش مدیریتی دناگیت',
             PersianCalendar::localDateTime($window['start']).' تا '.PersianCalendar::localDateTime($window['until']),
             'مقایسه فروش با: '.PersianCalendar::localDateTime($window['previousStart']).' تا '.PersianCalendar::localDateTime($window['previousUntil']),
-            'فروش تسویه‌شده: '.number_format(intdiv($snapshot['metrics']['salesRials'], 10)).' تومان · '.$snapshot['metrics']['orders'].' سفارش',
+            (isset($snapshot['daily']) ? 'فروش هفت روز کامل: ' : 'فروش تسویه‌شده: ').number_format(intdiv($snapshot['metrics']['salesRials'], 10)).' تومان · '.$snapshot['metrics']['orders'].' سفارش',
         ];
         if (isset($snapshot['daily'])) {
             $day = $snapshot['daily'];

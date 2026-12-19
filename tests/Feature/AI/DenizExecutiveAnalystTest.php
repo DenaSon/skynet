@@ -1050,7 +1050,7 @@ it('prepares closed-day and full-week nightly evidence excluding the new day aft
         ->and($json['data']['daily']['previousSalesRials'])->toBe(1_000_000)
         ->and($json['data']['daily']['growthPercent'])->toBe(100)
         ->and($json['data']['daily']['orders'])->toBe(1)
-        ->and($report['headline'])->toContain('گزارش شبانه', '200,000 تومان', '300,000 تومان', 'هفت روز کامل')
+        ->and($report['headline'])->toContain('گزارش شبانه', '200,000 تومان', '300,000 تومان', 'فروش هفت روز کامل')
         ->and($report['headline'])->not->toContain('امروز ناقص')
         ->and($report['prompt'])->not->toContain('Private plan name', 'Never Export This Name', 'PRIVATEBANKREFERENCE', '99000000')
         ->and(mb_strlen($report['prompt']))->toBeLessThanOrEqual(2000);
@@ -1141,7 +1141,7 @@ it('does not buy nightly inference for revoked actors stale dates or invalid des
     config()->set('denagate_ai.nightly_digest.thread_id', -1);
     executiveNightlyJob();
     config()->set('denagate_ai.nightly_digest.thread_id', null);
-    $root->update(['is_active' => false]);
+    DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
     executiveNightlyJob();
     expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBeNull();
     Http::assertNothingSent();
@@ -1152,7 +1152,7 @@ it('rechecks current trust after nightly inference and suppresses delivery after
     executiveNightlyConfig();
     Http::fake([
         'https://api.gapgpt.app/*' => function () use ($root) {
-            $root->update(['is_active' => false]);
+            DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
 
             return Http::response(executive02Response());
         },
