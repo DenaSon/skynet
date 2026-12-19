@@ -15,6 +15,15 @@ use InvalidArgumentException;
  */
 final readonly class PrepareDenizExecutiveAnalysis
 {
+    private const SUBJECT_PATTERNS = [
+        'sales' => '/فروش|سفارش|خرید|نمایند/u',
+        'cash' => '/نقدینگی|دریافت|شارژ|واریز|ورود\\s*پول|ورودی\\s*پول|پول\\s*وارد/u',
+        'accounting' => '/حسابداری|مالی|هزینه|سود|برداشت مالک/u',
+        'wallet' => '/کیف پول|مانده اعتبار/u',
+        'users' => '/کاربر|ثبت[‌ ]?نام|مشتری|اعضا/u',
+    ];
+
+
     public function __construct(
         private ReadDenizExecutiveSnapshot $snapshots,
         private ReadDenizDecisionBrief $decisions,
@@ -252,8 +261,10 @@ final readonly class PrepareDenizExecutiveAnalysis
         if ((preg_match('/کسب[‌ -]?و[‌ -]?کار/u', $question) === 1
                 && preg_match('/وضعیت|گزارش|تحلیل|بینش|جمع[‌ ]?بندی/u', $question) === 1)
             || preg_match('/بینش[‌ ](?:های[‌ ])?مدیریتی|گزارش (?:یکپارچه|جامع)|تحلیل یکپارچه|جمع[‌ ]?بندی مدیریتی/u', $question) === 1) {
-            if (preg_match('/نقدینگی|واریز|دریافت|کیف پول|شارژ|حسابداری|هزینه|سود|برداشت/u', $question) === 1) {
-                throw new InvalidArgumentException('گزارش یکپارچه فعلاً فروش، رفتار مشتریان، محصولات و نمایندگان را پوشش می‌دهد؛ نقدینگی، هزینه و سود را جداگانه بپرسید.');
+            foreach (['cash', 'accounting', 'wallet'] as $financialDataset) {
+                if (preg_match(self::SUBJECT_PATTERNS[$financialDataset], $question) === 1) {
+                    throw new InvalidArgumentException('گزارش یکپارچه فعلاً فروش، رفتار مشتریان، محصولات و نمایندگان را پوشش می‌دهد؛ نقدینگی، هزینه و سود را جداگانه بپرسید.');
+                }
             }
 
             return self::crmSelection($question, $context, 'overview');
@@ -372,16 +383,9 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function naturalSelection(string $question, ?array $context): ?array
     {
-        $subjectPatterns = [
-            'sales' => '/فروش|سفارش|خرید|نمایند/u',
-            'cash' => '/نقدینگی|دریافت|شارژ|واریز|ورود\\s*پول|ورودی\\s*پول|پول\\s*وارد/u',
-            'accounting' => '/حسابداری|مالی|هزینه|سود|برداشت مالک/u',
-            'wallet' => '/کیف پول|مانده اعتبار/u',
-            'users' => '/کاربر|ثبت[‌ ]?نام|مشتری|اعضا/u',
-        ];
 
         $datasets = [];
-        foreach ($subjectPatterns as $dataset => $pattern) {
+        foreach (self::SUBJECT_PATTERNS as $dataset => $pattern) {
             if (preg_match($pattern, $question) === 1) {
                 $datasets[] = $dataset;
             }
