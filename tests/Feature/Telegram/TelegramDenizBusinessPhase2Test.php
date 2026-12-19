@@ -8,6 +8,7 @@ use App\Interfaces\Telegram\Processing\DenizBusinessConnectionGuard;
 use App\Interfaces\Telegram\Processing\DenizBusinessMessageSender;
 use App\Modules\AI\Application\AskAssistant;
 use App\Settings\DenizBusinessSupportSettings;
+use App\Settings\DenizSupportProfileSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -647,4 +648,20 @@ it('provides read-only incident diagnostics and requires explicit consent to reo
         ->and(RateLimiter::attempts($global))->toBe(0)
         ->and(RateLimiter::attempts($user))->toBe(1);
     Http::assertNothingSent();
+});
+
+
+it('uses the newly saved Business model and guidance only for new private support requests', function (): void {
+    $settings = app(DenizSupportProfileSettings::class);
+    $settings->model = 'gapgpt-deepseek-v4.1-flash';
+    $settings->guidance = 'یک سؤال کوتاه و روشن بپرس.';
+    $settings->save();
+
+    denizP2FakeHttp();
+    denizP2Run(denizP2Job());
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && $request['model'] === 'gapgpt-deepseek-v4.1-flash'
+        && str_contains($request['messages'][0]['content'], 'یک سؤال کوتاه و روشن بپرس.')
+        && str_contains($request['messages'][0]['content'], 'پشتیبان انسانی')
+        && str_contains($request['messages'][0]['content'], '@denaGateBot'));
 });

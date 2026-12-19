@@ -8,6 +8,7 @@ use App\Interfaces\Telegram\Processing\DenixConversationState;
 use App\Interfaces\Telegram\Processing\DenizBusinessConnectionGuard;
 use App\Interfaces\Telegram\Processing\DenizBusinessMessageSender;
 use App\Modules\AI\Application\AskAssistant;
+use App\Modules\AI\Application\DenizSupportProfile;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -15,6 +16,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -161,14 +163,15 @@ final class AnswerDenizBusinessMessage implements ShouldQueue
 
             // Positive private chat IDs are disjoint from the negative admin group.
             // The same bounded per-chat/user memory code is reused, with no SQL history.
-            $model = $state->model($this->chatId, null, $this->customerId);
             $history = $state->history($this->chatId, null, $this->customerId);
             $firstTurn = $history === [];
             $started = hrtime(true);
 
             try {
-                $answer = $ask->handle($this->question, $model, $history, customerSupport: true);
-            } catch (RuntimeException) {
+                $profiles = app(DenizSupportProfile::class);
+                $profile = $profiles->effective($profiles->current());
+                $answer = $ask->handle($this->question, $profile['model'], $history, customerSupport: true, supportGuidance: $profile['guidance']);
+            } catch (RuntimeException|ValidationException) {
                 if (! Cache::has($pauseKey) && $access->enabled()
                     && $this->withinReplyWindow() && $access->allowed($this->connectionId)) {
                     $sender->send(

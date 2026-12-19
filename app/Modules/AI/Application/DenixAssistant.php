@@ -17,13 +17,14 @@ final class DenixAssistant implements Agent, HasTools
     public function __construct(
         private readonly bool $customerSupport = false,
         private readonly bool $executive = false,
+        private readonly ?string $supportGuidance = null,
     ) {}
 
     public function instructions(): string
     {
         return $this->executive
             ? app(DenizExecutiveKnowledge::class)->instructions()
-            : app(DenizKnowledge::class)->instructions($this->customerSupport);
+            : app(DenizKnowledge::class)->instructions($this->customerSupport, $this->supportGuidance);
     }
 
     public function tools(): iterable

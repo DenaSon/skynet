@@ -2,16 +2,24 @@
 
 declare(strict_types=1);
 
+use App\Interfaces\Telegram\Jobs\TestDenizSupportProfile;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
+use App\Modules\AI\Application\AskAssistant;
+use App\Modules\AI\Application\DenizKnowledge;
+use App\Modules\AI\Application\DenizSupportProfile;
+use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use App\Settings\DenizBusinessSupportSettings;
+use App\Settings\DenizSupportProfileSettings;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
@@ -124,4 +132,125 @@ it('denies ordinary accounts from viewing or toggling Deniz support', function (
     expect(DenizBusinessSupportSettings::isEnabled())->toBeFalse()
         ->and(DB::table('settings')->where('group', 'deniz_business_support')->count())->toBe(1);
     Http::assertNothingSent();
+});
+
+
+it('isolates the Business support profile from the existing enable switch and group instructions', function (): void {
+    $root = User::factory()->create(['is_active' => true]);
+    $root->syncRoles(['super-admin']);
+    $bot = denizBusinessAdminBot($root);
+    $profiles = app(DenizSupportProfile::class);
+    $default = $profiles->current();
+    $group = app(DenizKnowledge::class)->instructions();
+
+    expect($default)->toBe(['model' => '', 'guidance' => ''])
+        ->and($profiles->effective($default)['guidance'])->toBe(DenizKnowledge::defaultSupportGuidance());
+
+    $bot->hearCallbackQueryData('admin:deniz-support:show')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(
+            json_encode(denizBusinessSettingsPayload($request)['reply_markup'], JSON_THROW_ON_ERROR),
+            'admin:deniz-profile:show',
+        ), index: 1,
+    );
+    $bot->hearCallbackQueryData('admin:deniz-profile:model:2')->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+    expect($profiles->current())->toBe($default)
+        ->and($draft['next']['model'])->toBe('gapgpt-deepseek-v4.1-flash');
+
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    expect($profiles->current()['model'])->toBe('gapgpt-deepseek-v4.1-flash')
+        ->and(DenizBusinessSupportSettings::isEnabled())->toBeFalse()
+        ->and(app(DenizKnowledge::class)->instructions())->toBe($group);
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    expect($profiles->current()['model'])->toBe('gapgpt-deepseek-v4.1-flash');
+    Http::assertNothingSent();
+});
+
+it('previews, confirms and restores a multiline support-only guidance without changing immutable rules', function (): void {
+    $root = User::factory()->create(['is_active' => true]);
+    $root->syncRoles(['super-admin']);
+    $bot = denizBusinessAdminBot($root);
+    require base_path('app/Interfaces/Telegram/routes/legacy_text.php');
+    $profiles = app(DenizSupportProfile::class);
+    $guidance = "پاسخ کوتاه بده.\nابتدا مسئله را روشن کن.";
+    $bot->hearCallbackQueryData('admin:deniz-profile:edit')->reply();
+    $bot->hearText('دستورالعمل دنیز: '.$guidance)->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+    expect($draft['next']['guidance'])->toBe($guidance)
+        ->and($profiles->current()['guidance'])->toBe('');
+
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    $effective = $profiles->effective($profiles->current());
+    $instructions = app(DenizKnowledge::class)->instructions(true, $effective['guidance']);
+    expect($effective['guidance'])->toBe($guidance)
+        ->and($instructions)->toContain($guidance, '@denaGateBot', 'پشتیبان انسانی', 'رمز عبور')
+        ->and(app(DenizKnowledge::class)->instructions())->not->toContain($guidance);
+
+    $bot->hearCallbackQueryData('admin:deniz-profile:reset')->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    expect($profiles->current()['guidance'])->toBe('');
+    Http::assertNothingSent();
+});
+
+it('refuses invalid model and guidance values, stale changes and revoked profile confirmations', function (): void {
+    $root = User::factory()->create(['is_active' => true]);
+    $root->syncRoles(['super-admin']);
+    $bot = denizBusinessAdminBot($root);
+    $profiles = app(DenizSupportProfile::class);
+    $old = $profiles->current();
+
+    expect(fn () => $profiles->validate(['model' => 'unknown', 'guidance' => '']))->toThrow(ValidationException::class)
+        ->and(fn () => $profiles->validate(['model' => '', 'guidance' => str_repeat('a', 2501)]))->toThrow(ValidationException::class);
+    $bot->hearCallbackQueryData('admin:deniz-profile:model:2')->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+
+    $settings = app(DenizSupportProfileSettings::class);
+    $settings->guidance = 'راهنمای دیگر';
+    $settings->save();
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    expect($profiles->current())->toBe(['model' => '', 'guidance' => 'راهنمای دیگر']);
+
+    $bot->hearCallbackQueryData('admin:deniz-profile:model:2')->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+    $root->removeRole('super-admin');
+    $bot->hearCallbackQueryData('admin:deniz-profile:apply:'.$draft['token'])->reply();
+    expect($profiles->current()['model'])->toBe($old['model']);
+    Http::assertNothingSent();
+});
+
+it('queues an explicit single synthetic test of the unsaved draft and never contacts a customer', function (): void {
+    config()->set('denagate_ai.enabled', true);
+    config()->set('ai.providers.gapgpt.key', 'test-only');
+    config()->set('ai.providers.gapgpt.url', 'https://api.gapgpt.app/v1');
+    config()->set('cache.default', 'database');
+    config()->set('queue.default', 'database');
+    config()->set('queue.connections.database.retry_after', 90);
+    Queue::fake();
+    Http::fake(['https://api.gapgpt.app/*' => Http::response([
+        'id' => 'preview-test', 'object' => 'chat.completion', 'model' => 'gapgpt-deepseek-v4.1-flash',
+        'choices' => [['index' => 0, 'message' => ['role' => 'assistant', 'content' => 'پاسخ نمونه'], 'finish_reason' => 'stop']],
+        'usage' => ['prompt_tokens' => 5, 'completion_tokens' => 6, 'total_tokens' => 11],
+    ])]);
+
+    $root = User::factory()->create(['is_active' => true]);
+    $root->syncRoles(['super-admin']);
+    $bot = denizBusinessAdminBot($root);
+    $bot->hearCallbackQueryData('admin:deniz-profile:model:2')->reply();
+    $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
+    $bot->hearCallbackQueryData('admin:deniz-profile:test:'.$draft['token'])->reply();
+    $bot->hearCallbackQueryData('admin:deniz-profile:test:'.$draft['token'])->reply();
+    Http::assertNothingSent();
+    Queue::assertPushed(TestDenizSupportProfile::class, 1);
+    Queue::assertPushedOn('ai', TestDenizSupportProfile::class);
+
+    $job = new TestDenizSupportProfile($root->id, 191101, $draft['token']);
+    $job->handle(app(ResolveTelegramActor::class), app(DenizSupportProfile::class), app(AskAssistant::class));
+    $job->handle(app(ResolveTelegramActor::class), app(DenizSupportProfile::class), app(AskAssistant::class));
+    Http::assertSentCount(1);
+    Http::assertSent(fn (\Illuminate\Http\Client\Request $request): bool => $request['model'] === 'gapgpt-deepseek-v4.1-flash'
+        && $request['messages'][1]['content'] === TestDenizSupportProfile::QUESTION);
+    expect(Cache::get(TestDenizSupportProfile::resultKey($root->id, $draft['token'])))
+        ->toBe(['status' => 'ready', 'text' => 'پاسخ نمونه'])
+        ->and(app(DenizSupportProfile::class)->current()['model'])->toBe('');
 });
