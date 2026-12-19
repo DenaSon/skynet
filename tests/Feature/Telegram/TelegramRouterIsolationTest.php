@@ -370,6 +370,14 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:admin:deniz-support:show';
     $expected['ADMIN'][] = 'callback:admin:deniz-support:prepare:{state}';
     $expected['ADMIN'][] = 'callback:admin:deniz-support:apply:{token}';
+    // Independent Business support profile, private trusted Admin only.
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:apply:{token}';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:edit';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:model:{choice}';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:models';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:reset';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:show';
+    $expected['ADMIN'][] = 'callback:admin:deniz-profile:test:{token}';
     // Three operator settings, deliberately isolated from existing callbacks.
     $expected['ADMIN'][] = 'callback:admin:ops:show';
     $expected['ADMIN'][] = 'callback:admin:ops:edit:{kind}';
