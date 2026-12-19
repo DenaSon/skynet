@@ -51,7 +51,7 @@ final readonly class DenizBusinessSupportSettingsHandler
                 InlineKeyboardButton::make('✅ فعال‌سازی', callback_data: 'admin:deniz-support:prepare:on'),
                 InlineKeyboardButton::make('⏸️ غیرفعال‌سازی', callback_data: 'admin:deniz-support:prepare:off'),
             )
-            ->addRow(InlineKeyboardButton::make('⚙️ تنظیمات پاسخ‌گویی', callback_data: 'admin:deniz-profile:show'))
+            ->addRow(InlineKeyboardButton::make('⚙️ مدل و پرامپت دنیز', callback_data: 'admin:deniz-profile:show'))
             ->addRow(InlineKeyboardButton::make('◀️ تنظیمات سیستم', callback_data: 'admin:welcome:show'));
 
         $plain = '<b>🤖 پشتیبانی هوشمند دنیز</b>'

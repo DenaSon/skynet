@@ -149,7 +149,7 @@ it('isolates the Business support profile from the existing enable switch and gr
         static fn (Request $request): bool => str_contains(
             json_encode(denizBusinessSettingsPayload($request)['reply_markup'], JSON_THROW_ON_ERROR),
             'admin:deniz-profile:show',
-        ), index: 1,
+        ) && str_contains(json_encode(denizBusinessSettingsPayload($request)['reply_markup'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'مدل و پرامپت دنیز'), index: 1,
     );
     $bot->hearCallbackQueryData('admin:deniz-profile:model:2')->reply();
     $draft = Cache::get(DenizSupportProfile::draftKey($root->id));
