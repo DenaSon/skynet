@@ -122,6 +122,7 @@ final readonly class DenixConversationState
             'accounting' => ['7', '30', 'month'],
             'wallet' => ['current'],
             'users' => ['current'],
+            'crm' => ['today', '7', '30', '90'],
             'decision' => ['current'],
         ];
 

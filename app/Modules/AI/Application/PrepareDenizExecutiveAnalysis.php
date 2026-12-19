@@ -81,6 +81,12 @@ final readonly class PrepareDenizExecutiveAnalysis
                 ],
                 'wallet' => ['metrics' => $snapshot['metrics']],
                 'users' => ['metrics' => $snapshot['metrics'], 'windows' => $snapshot['windows']],
+                'crm' => [
+                    'window' => $snapshot['window'],
+                    'metrics' => $snapshot['metrics'],
+                    'channels' => $snapshot['channels'],
+                    'limitations' => $snapshot['limitations'],
+                ],
                 default => throw new \LogicException('Unsupported executive dataset.'),
             },
         ];
@@ -153,9 +159,72 @@ final readonly class PrepareDenizExecutiveAnalysis
         return 'general';
     }
 
+    private static function isCrmQuestion(string $question): bool
+    {
+        if (preg_match('/چیست|یعنی چی|معنی|تعریف/u', $question) === 1
+            && preg_match('/گزارش|تحلیل/u', $question) !== 1) {
+            return false;
+        }
+
+        return preg_match('/(?:\bcrm\b|سی\s*آر\s*ام|رفتار مشتری|قیف فروش|نرخ تبدیل|خرید[‌ ]+مجدد|خریدار(?:ان)? تکراری|خرید[‌ ]+دوباره)/iu', $question) === 1
+            || (preg_match('/ثبت[‌ ]?نام|سرویس آزمایشی|اکانت تست|تست رایگان/u', $question) === 1
+                && preg_match('/تبدیل|خرید|فروش/u', $question) === 1
+                && preg_match('/چرا|چقدر|چند|نرخ|درصد|تبدیل|تحلیل|گزارش|رشد|مقایسه/u', $question) === 1);
+    }
+
+    /** @param  array{dataset:string,period:string}|null  $context
+     * @return array{dataset:string,period:string}
+     */
+    private static function crmSelection(string $question, ?array $context): array
+    {
+        $question = strtr($question, ['۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
+        $error = 'گزارش CRM برای امروز، ۷، ۳۰ یا ۹۰ روز اخیر (شامل امروز) در دسترس است؛ یک بازه انتخاب کنید.';
+        if (preg_match('/دیروز|این هفته|هفته جاری|هفته قبل|هفته گذشته|ماه|سال|از ابتدا|از آغاز|کل تاریخ|بازه دلخواه|بین\s+تاریخ|[0-9]{4}[-\/][0-9]{1,2}/u', $question) === 1) {
+            throw new InvalidArgumentException($error);
+        }
+
+        $periods = [];
+        if (preg_match('/امروز|روزانه/u', str_replace('تا امروز', '', $question)) === 1) {
+            $periods[] = 'today';
+        }
+        if (preg_match('/هفتگی/u', $question) === 1) {
+            $periods[] = '7';
+        }
+        if (preg_match_all('/([0-9]+)\s*(روز|ساعت|هفته)/u', $question, $durations, PREG_SET_ORDER) > 0) {
+            foreach ($durations as $duration) {
+                if ($duration[2] !== 'روز' || ! in_array($duration[1], ['7', '30', '90'], true)) {
+                    throw new InvalidArgumentException($error);
+                }
+                $periods[] = $duration[1];
+            }
+        }
+        $periods = array_values(array_unique($periods));
+        if (count($periods) > 1) {
+            throw new InvalidArgumentException($error);
+        }
+
+        $previous = $context['dataset'] ?? null;
+        $period = $periods[0] ?? ($previous === 'crm' ? ($context['period'] ?? '30') : '30');
+
+        if (! in_array($period, ['today', '7', '30', '90'], true)) {
+            throw new InvalidArgumentException($error);
+        }
+
+        return ['dataset' => 'crm', 'period' => $period];
+    }
+
     /** @return array{dataset:string,period:string}|null */
     private static function select(string $question, ?array $context = null): ?array
     {
+        // CRM conversion and repeat-purchase questions use the canonical CRM
+        // cohorts, never the older aggregate users/financial decision report.
+        if (self::isCrmQuestion($question)) {
+            return self::crmSelection($question, $context);
+        }
+
         // An explicit same-day comparison is a concrete financial report,
         // not a generic growth strategy over unrelated weekly windows.
         $dailyComparison = preg_match('/امروز/u', $question) === 1
@@ -275,6 +344,10 @@ final readonly class PrepareDenizExecutiveAnalysis
         $hasPeriod = preg_match('/(?:۲۴|24)\s*ساعت|امروز|دیروز|روزانه|هفته|هفتگی|ماه|ماهانه|(?:۳۰|30|۷|7)\s*روز|از ابتدا|از آغاز|کل تاریخ/u', $question) === 1;
 
         if ($datasets === []) {
+            if (($context['dataset'] ?? null) === 'crm'
+                && preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|حالا|وضعیت|امروز|دیروز|[0-9۰-۹٠-٩]+\s*(?:روز|ساعت|هفته|ماه)|هفتگی|ماهانه/u', $question) === 1) {
+                return self::crmSelection($question, $context);
+            }
             if ($context === null
                 || preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|نسبت به|پیشنهاد|بهتر|بدتر|رشد|افت|کاهش|افزایش|حالا|وضعیت/u', $question) !== 1) {
                 return null;
@@ -335,7 +408,7 @@ final readonly class PrepareDenizExecutiveAnalysis
             ];
         }
 
-        if (in_array($snapshot['dataset'], ['cash', 'accounting'], true)) {
+        if (in_array($snapshot['dataset'], ['cash', 'accounting', 'crm'], true)) {
             $start = $snapshot['window']['start'];
 
             return [
@@ -465,6 +538,15 @@ final readonly class PrepareDenizExecutiveAnalysis
                 .' | ثبت‌نام ۳۰ روز: '.$snapshot['metrics']['newUsers30Days']
                 .' | خریداران یکتای ۳۰ روز: '.$snapshot['metrics']['uniqueBuyers30Days']
                 ."\n🕒 ".$generated,
+            'crm' => '📊 تحلیل رفتار مشتریان · '.match ($snapshot['period']) {
+                'today' => 'امروز تا این ساعت',
+                '7' => '۷ روز شامل امروز',
+                '30' => '۳۰ روز شامل امروز',
+                '90' => '۹۰ روز شامل امروز',
+                default => throw new \LogicException('Unsupported CRM period.'),
+            }
+            ."\nبازه شمسی: ".PersianCalendar::date($snapshot['window']['start']).' تا '.PersianCalendar::date($snapshot['window']['endInclusive'])
+            ."\n🕒 ".$generated,
             default => throw new \LogicException('Unsupported executive dataset.'),
         };
     }

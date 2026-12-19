@@ -657,3 +657,68 @@ it('rejects ordinary or untrusted users before constructing any multi-report str
 
     Http::assertNothingSent();
 });
+
+it('routes CRM questions and bounded follow-ups to fresh aggregate evidence without changing legacy finance routing', function (): void {
+    executive02Root();
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+
+    foreach ([
+        ['تحلیل CRM امروز', 'today'],
+        ['نرخ تبدیل ثبت‌نام به خرید در ۷ روز اخیر چقدر بوده؟', '7'],
+        ['چرا ثبت‌نام زیاد شده ولی فروش رشد نکرده؟', '30'],
+        ['نرخ تبدیل سرویس آزمایشی به خرید در ۹۰ روز اخیر', '90'],
+        ['خرید مجدد ۳۰ روز اخیر تا امروز', '30'],
+    ] as [$question, $period]) {
+        $prepared = $prepare->handle(180001, $question);
+        expect($prepared['dataset'])->toBe('crm')
+            ->and($prepared['period'])->toBe($period)
+            ->and($prepared['prompt'])->toContain('"trialPercent":', '"repeatBuyerPercent":', '"registeredConverted":', 'ReadCrmAnalytics')
+            ->and(mb_strlen($prepared['prompt']))->toBeLessThanOrEqual(2000)
+            ->and($prepared['headline'])->toContain('تحلیل رفتار مشتریان');
+    }
+
+    $context = ['dataset' => 'crm', 'period' => '7'];
+    expect($prepare->handle(180001, 'حالا ۹۰ روز چطور؟', $context)['period'])->toBe('90')
+        ->and($prepare->handle(180001, 'چرا؟', $context)['period'])->toBe('7')
+        ->and($prepare->handle(180001, 'تحلیل فروش هفتگی', $context)['dataset'])->toBe('sales')
+        ->and($prepare->handle(180001, 'CRM یعنی چی؟'))->toBeNull();
+
+    foreach (['گزارش CRM ۱۴ روز', 'گزارش CRM دیروز', 'گزارش CRM ۷ روز و ۳۰ روز', 'گزارش CRM از ابتدا'] as $question) {
+        expect(fn () => $prepare->handle(180001, $question))->toThrow(InvalidArgumentException::class);
+    }
+    expect(fn () => $prepare->handle(180003, 'گزارش CRM'))->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
+});
+
+it('sends CRM aggregates in the trusted group job and stores only an authorized selector for follow-up', function (): void {
+    $root = executive02Root();
+    executive02Sale($root, 2_500_000);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response('نرخ تبدیل و خرید مجدد بر اساس شواهد قابل بررسی است.')),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 901]]),
+    ]);
+
+    executive02Job(1201, 'گزارش CRM ۷ روز');
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][0]['content'], 'در dataset=crm')
+        && str_contains($request['messages'][1]['content'], '"dataset":"crm","period":"7"')
+        && str_contains($request['messages'][1]['content'], '"salesRials":2500000')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Never Export This Name')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Private plan name')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'PRIVATEBANKREFERENCE')
+        && ! isset($request['tools']));
+
+    $state = app(DenixConversationState::class);
+    expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'crm', 'period' => '7'])
+        ->and($state->executiveSelection(-100987654321, 13, 180001))->toBeNull()
+        ->and($state->history(-100987654321, 12, 180001))->toBeEmpty();
+
+    executive02Sale($root, 500_000);
+    executive02Job(1202, 'حالا ۳۰ روز چطور؟');
+    Http::assertSentCount(4);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"dataset":"crm","period":"30"')
+        && str_contains($request['messages'][1]['content'], '"salesRials":3000000'));
+    expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'crm', 'period' => '30']);
+});
