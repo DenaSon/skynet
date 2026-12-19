@@ -55,15 +55,15 @@ function executive02Root(): User
     return $root;
 }
 
-function executive02Sale(User $root, int $amount): void
+function executive02Sale(User $root, int $amount, string $product = 'Private plan name', string $slug = 'executive02'): void
 {
     $buyer = User::factory()->create(['name' => 'Never Export This Name']);
     $order = (int) DB::table('sales_orders')->insertGetId([
         'buyer_user_id' => $buyer->id,
         'buyer_category' => 'direct',
         'idempotency_key' => bin2hex(random_bytes(16)),
-        'product_slug' => 'executive02',
-        'product_name' => 'Private plan name',
+        'product_slug' => $slug,
+        'product_name' => $product,
         'duration_days' => 30,
         'traffic_gb' => 20,
         'public_price_rials' => $amount,
@@ -721,4 +721,53 @@ it('sends CRM aggregates in the trusted group job and stores only an authorized 
         && str_contains($request['messages'][1]['content'], '"dataset":"crm","period":"30"')
         && str_contains($request['messages'][1]['content'], '"salesRials":3000000'));
     expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'crm', 'period' => '30']);
+});
+
+it('ranks observed products by canonical settled order counts with no labels in model evidence', function (): void {
+    $root = executive02Root();
+    executive02Sale($root, 100_000, 'Private product A', 'product-a');
+    executive02Sale($root, 200_000, 'Private product A', 'product-a');
+    executive02Sale($root, 3_000_000, 'Private product B', 'product-b');
+    executive02Sale($root, 400_000, 'Private product C', 'product-c');
+    executive02Sale($root, 500_000, 'Private product D', 'product-d');
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+
+    $report = $prepare->handle(180001, 'پرفروش‌ترین محصولات ۷ روز اخیر');
+    expect($report['dataset'])->toBe('products')
+        ->and($report['period'])->toBe('7')
+        ->and($report['headline'])->toContain('1. Private product A · 2 سفارش · 30,000 تومان', '1. Private product D · 1 سفارش')
+        ->and($report['prompt'])->toContain('"orders":5', '"salesRials":4200000', '"top":[{"rank":1,"purchases":2,"revenueRials":300000,"orderSharePercent":40}', '"bottom":[{"rank":1,"purchases":1,"revenueRials":500000')
+        ->and($report['prompt'])->not->toContain('Private product', 'product-a', 'Never Export This Name', 'PRIVATEBANKREFERENCE')
+        ->and(mb_strlen($report['prompt']))->toBeLessThanOrEqual(2000);
+
+    $context = ['dataset' => 'products', 'period' => '7'];
+    expect($prepare->handle(180001, 'حالا امروز چطور؟', $context)['prompt'])->toContain('"orders":0', '"top":[]', '"bottom":[]')
+        ->and($prepare->handle(180001, 'تحلیل CRM ۷ روز', $context)['dataset'])->toBe('crm');
+    expect(fn () => $prepare->handle(180001, 'محصولات بدون فروش'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $prepare->handle(180001, 'رتبه‌بندی فروش محصولات ۱۴ روز'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $prepare->handle(180003, 'رتبه‌بندی محصولات'))->toThrow(AuthorizationException::class);
+
+    Http::assertNothingSent();
+});
+
+it('delivers named product rankings only to the trusted group and remembers just the selector', function (): void {
+    $root = executive02Root();
+    executive02Sale($root, 1_000_000);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response('رتبه ۱ پرفروش را بررسی کنید.')),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 902]]),
+    ]);
+
+    executive02Job(1301, 'رتبه‌بندی فروش محصولات ۷ روز');
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"dataset":"products","period":"7"')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Private plan name')
+        && ! isset($request['tools']));
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'api.telegram.org')
+        && str_contains($request['text'], 'Private plan name'));
+
+    $state = app(DenixConversationState::class);
+    expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'products', 'period' => '7'])
+        ->and($state->history(-100987654321, 12, 180001))->toBeEmpty();
 });

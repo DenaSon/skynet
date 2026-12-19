@@ -123,6 +123,7 @@ final readonly class DenixConversationState
             'wallet' => ['current'],
             'users' => ['current'],
             'crm' => ['today', '7', '30', '90'],
+            'products' => ['today', '7', '30', '90'],
             'decision' => ['current'],
         ];
 
