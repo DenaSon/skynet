@@ -366,7 +366,7 @@ final readonly class PrepareDenizExecutiveAnalysis
         if ($datasets === []) {
             if (in_array($context['dataset'] ?? null, ['crm', 'products'], true)
                 && preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|حالا|وضعیت|امروز|دیروز|[0-9۰-۹٠-٩]+\s*(?:روز|ساعت|هفته|ماه)|هفتگی|ماهانه/u', $question) === 1) {
-                return self::crmSelection($question, $context, $context['dataset'] ?? 'crm');
+                return self::crmSelection($question, $context, $context['dataset']);
             }
             if ($context === null
                 || preg_match('/چرا|چطور|چه |چی |چقدر|بیشتر توضیح|مقایسه|نسبت به|پیشنهاد|بهتر|بدتر|رشد|افت|کاهش|افزایش|حالا|وضعیت/u', $question) !== 1) {
