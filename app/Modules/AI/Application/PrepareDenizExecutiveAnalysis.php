@@ -349,12 +349,6 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function naturalSelection(string $question, ?array $context): ?array
     {
-        if (($context['dataset'] ?? null) === 'resellers'
-            && preg_match('/فروش|سفارش|نقدینگی|حسابداری|کیف پول|کاربر|CRM/iu', $question) !== 1
-            && preg_match('/چرا|چطور|حالا|بیشتر|امروز|روز|هفتگی/u', $question) === 1) {
-            return self::crmSelection($question, $context, 'resellers');
-        }
-
         $subjectPatterns = [
             'sales' => '/فروش|سفارش|خرید|نمایند/u',
             'cash' => '/نقدینگی|دریافت|شارژ|واریز|ورود\\s*پول|ورودی\\s*پول|پول\\s*وارد/u',
