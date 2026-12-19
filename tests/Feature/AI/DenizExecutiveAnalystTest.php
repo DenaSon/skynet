@@ -860,3 +860,154 @@ it('resolves explicit financial subjects before inheriting reseller follow-up co
     expect($prepare->handle(180001, 'حالا ۳۰ روز چطور؟', $context)['dataset'])->toBe('resellers');
     Http::assertNothingSent();
 });
+
+it('builds a bounded overview from canonical CRM customer product and reseller evidence', function (): void {
+    $root = executive02Root();
+    Role::findOrCreate('reseller', 'web');
+    $reseller = User::factory()->create(['name' => 'Private Overview Reseller']);
+    $reseller->assignRole('reseller');
+    executive02Sale($root, 1_000_000);
+    executive02Sale($root, 2_000_000, 'Private Overview Product', 'overview', $reseller);
+    $growing = User::factory()->create(['name' => 'Private Overview Growing']);
+    $growing->assignRole('reseller');
+    executive02Sale($root, 500_000, 'Private Overview Product', 'overview', $growing);
+    executive02Sale($root, 4_000_000, reseller: $reseller,
+        settledAt: Carbon::parse('2026-10-01 10:00', 'Asia/Tehran')->utc());
+    $report = app(PrepareDenizExecutiveAnalysis::class)->handle(180001, 'وضعیت کسب‌وکار در ۳۰ روز اخیر چطوره و الان چه کاری اولویت داره؟');
+    $json = json_decode(substr($report['prompt'], strpos($report['prompt'], '{')), true, flags: JSON_THROW_ON_ERROR);
+    $canonical = app(\App\Modules\Identity\Application\ReadCrmAnalytics::class)->handle(
+        $root->id, ['period' => '30', 'channel' => 'all'], includeProductRanking: true);
+    expect($report['dataset'])->toBe('overview')
+        ->and($report['period'])->toBe('30')
+        ->and($json['data']['metrics']['salesRials'])->toBe($canonical['salesRials'])
+        ->and($json['data']['metrics']['orders'])->toBe($canonical['newPurchases'] + $canonical['renewals'])
+        ->and($json['data']['metrics']['registered'])->toBe($canonical['conversion']['registered'])
+        ->and($json['data']['channels'])->toBe($canonical['channels'])
+        ->and($json['data']['products'][0]['purchases'])->toBe((int) $canonical['products'][0]->purchases)
+        ->and($json['data']['resellers']['decline'][0]['previousRials'])->toBe(4_000_000)
+        ->and($report['headline'])->toContain('بینش مدیریتی', '350,000 تومان', 'Private Overview Reseller', 'Private Overview Product')
+        ->and($report['prompt'])->not->toContain('Private Overview', 'Private plan name', 'Never Export This Name', 'PRIVATEBANKREFERENCE', '"label"', '"buyer_id"')
+        ->and(mb_strlen($report['prompt']))->toBeLessThanOrEqual(2000);
+    Http::assertNothingSent();
+});
+
+it('keeps overview periods aligned when the server clock advances between source reads', function (): void {
+    $root = executive02Root();
+    Role::findOrCreate('reseller', 'web');
+    $reseller = User::factory()->create(['name' => 'Private Cutoff Reseller']);
+    $reseller->assignRole('reseller');
+    executive02Sale($root, 2_000_000, reseller: $reseller,
+        settledAt: Carbon::parse('2026-11-10 14:00', 'Asia/Tehran')->utc());
+    executive02Sale($root, 99_000_000, reseller: $reseller,
+        settledAt: Carbon::parse('2026-11-11 10:00', 'Asia/Tehran')->utc());
+    $advanced = false;
+    DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use (&$advanced): void {
+        if (! $advanced && str_contains($query->sql, 'sales_orders')) {
+            $advanced = true;
+            Carbon::setTestNow(Carbon::parse('2026-11-11 15:30', 'Asia/Tehran')->utc());
+        }
+    });
+    $snapshot = app(\App\Modules\AI\Application\ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
+    expect($advanced)->toBeTrue()
+        ->and($snapshot['window']['start'])->toBe('2026-11-10 00:00:00')
+        ->and($snapshot['window']['until'])->toBe('2026-11-10 15:30:01')
+        ->and($snapshot['window']['previousUntil'])->toBe('2026-11-09 15:30:01')
+        ->and($snapshot['metrics']['salesRials'])->toBe(2_000_000)
+        ->and($snapshot['products'][0]['revenueRials'])->toBe(2_000_000)
+        ->and($snapshot['resellers']['top'][0]['revenueRials'])->toBe(2_000_000);
+    Http::assertNothingSent();
+});
+
+it('routes overview intent and fresh follow-ups without hijacking explicit financial subjects', function (): void {
+    executive02Root();
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+    foreach ([
+        ['گزارش جامع ۷ روز', '7'],
+        ['بینش‌های مدیریتی ۹۰ روز', '90'],
+        ['تحلیل یکپارچه امروز', 'today'],
+        ['گزارش وضعیت کسب و کار', '30'],
+    ] as [$question, $period]) {
+        $report = $prepare->handle(180001, $question);
+        expect($report['dataset'])->toBe('overview')->and($report['period'])->toBe($period);
+    }
+    $context = ['dataset' => 'overview', 'period' => '7'];
+    expect($prepare->handle(180001, 'چرا این اولویت؟', $context)['dataset'])->toBe('overview')
+        ->and($prepare->handle(180001, 'حالا ۳۰ روز چطور؟', $context)['period'])->toBe('30')
+        ->and($prepare->handle(180001, 'حالا واریزی امروز چطور؟', $context)['dataset'])->toBe('cash')
+        ->and($prepare->handle(180001, 'عملکرد نمایندگان ۷ روز', $context)['dataset'])->toBe('resellers')
+        ->and($prepare->handle(180001, 'گزارش CRM ۷ روز', $context)['dataset'])->toBe('crm')
+        ->and($prepare->handle(180001, 'تحلیل فروش هفتگی', $context)['dataset'])->toBe('sales');
+    foreach (['گزارش جامع ۱۴ روز', 'گزارش جامع این ماه', 'گزارش جامع از ابتدا', 'گزارش جامع واریزی امروز'] as $question) {
+        expect(fn () => $prepare->handle(180001, $question))->toThrow(InvalidArgumentException::class);
+    }
+    expect(fn () => $prepare->handle(180003, 'گزارش جامع'))->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
+});
+
+it('preserves unknown conversion and growth in an empty overview and guards the existing prompt budget', function (): void {
+    executive02Root();
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+    $report = $prepare->handle(180001, 'گزارش جامع ۳۰ روز');
+    expect($report['prompt'])->toContain('"growthPercent":null', '"registrationPercent":null', '"trialPercent":null',
+        '"products":[]', '"resellers":{"top":[],"growth":[],"decline":[]}')
+        ->and($report['headline'])->toContain('0 تومان · 0 سفارش');
+    $knowledge = app(DenizExecutiveKnowledge::class)->instructions();
+    expect($knowledge)->toContain('حداکثر سه یافته', 'اولویت اصلی', 'معیار پیگیری', 'داده خالی یا ناکافی');
+    config()->set('denagate_ai.max_input_chars', 100);
+    expect(fn () => $prepare->handle(180001, 'گزارش جامع'))->toThrow(InvalidArgumentException::class);
+    Http::assertNothingSent();
+});
+
+it('sends one anonymous overview inference and retains only the selector after certain delivery', function (): void {
+    $root = executive02Root();
+    executive02Sale($root, 1_000_000);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response('اولویت اصلی: خرید مجدد را پایش کنید.')),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 904]]),
+    ]);
+    executive02Job(1501, 'گزارش جامع ۷ روز');
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][0]['content'], 'در dataset=overview')
+        && str_contains($request['messages'][1]['content'], '"dataset":"overview"')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Private plan name')
+        && ! isset($request['tools']));
+    $state = app(DenixConversationState::class);
+    expect($state->executiveSelection(-100987654321, 12, 180001))->toBe(['dataset' => 'overview', 'period' => '7'])
+        ->and($state->executiveSelection(-100987654321, 13, 180001))->toBeNull()
+        ->and($state->history(-100987654321, 12, 180001))->toBeEmpty();
+    executive02Sale($root, 500_000);
+    executive02Job(1502, 'چرا این اولویت؟');
+    Http::assertSentCount(4);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"salesRials":1500000'));
+});
+
+it('does not cache an overview when group delivery is uncertain', function (): void {
+    executive02Root();
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response()),
+        'https://api.telegram.org/*' => Http::response(['ok' => false], 503),
+    ]);
+    expect(fn () => executive02Job(1503, 'گزارش جامع'))->toThrow(RuntimeException::class, 'Denix response delivery failed.');
+    expect(app(DenixConversationState::class)->executiveSelection(-100987654321, 12, 180001))->toBeNull();
+    Http::assertSentCount(2);
+});
+
+it('caps every overview source at the same civil midnight boundary', function (): void {
+    $this->travelTo(Carbon::parse('2026-11-10 23:59:59.500000', 'Asia/Tehran')->utc());
+    $root = executive02Root();
+    Role::findOrCreate('reseller', 'web');
+    $reseller = User::factory()->create(['name' => 'Private Midnight Reseller']);
+    $reseller->assignRole('reseller');
+    executive02Sale($root, 2_000_000, reseller: $reseller,
+        settledAt: Carbon::parse('2026-11-10 23:59:59', 'Asia/Tehran')->utc());
+    executive02Sale($root, 99_000_000, reseller: $reseller,
+        settledAt: Carbon::parse('2026-11-11 00:00:00', 'Asia/Tehran')->utc());
+    $snapshot = app(\App\Modules\AI\Application\ReadDenizExecutiveSnapshot::class)->handle($root->id, 'overview', 'today');
+    expect($snapshot['window']['until'])->toBe('2026-11-11 00:00:00')
+        ->and($snapshot['metrics']['salesRials'])->toBe(2_000_000)
+        ->and($snapshot['products'][0]['revenueRials'])->toBe(2_000_000)
+        ->and($snapshot['resellers']['top'][0]['revenueRials'])->toBe(2_000_000);
+    Http::assertNothingSent();
+});
