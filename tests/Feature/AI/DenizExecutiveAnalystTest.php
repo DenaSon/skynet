@@ -840,3 +840,23 @@ it('keeps empty reseller rankings explicit without inventing zero-baseline growt
         ->and($report['headline'])->toContain('موردی در این بازه ثبت نشده است.');
     Http::assertNothingSent();
 });
+
+it('resolves explicit financial subjects before inheriting reseller follow-up context', function (): void {
+    executive02Root();
+    $prepare = app(PrepareDenizExecutiveAnalysis::class);
+    $context = ['dataset' => 'resellers', 'period' => '7'];
+    foreach ([
+        ['حالا واریزی امروز چطور؟', 'cash', 'day'],
+        ['دریافتی امروز چقدر است؟', 'cash', 'day'],
+        ['شارژ امروز چقدر است؟', 'cash', 'day'],
+        ['هزینه ۷ روز چقدر است؟', 'accounting', '7'],
+        ['مانده اعتبار چقدر است؟', 'wallet', 'current'],
+        ['تعداد اعضا چقدر است؟', 'users', 'current'],
+    ] as [$question, $dataset, $period]) {
+        $prepared = $prepare->handle(180001, $question, $context);
+        expect($prepared['dataset'])->toBe($dataset)
+            ->and($prepared['period'])->toBe($period);
+    }
+    expect($prepare->handle(180001, 'حالا ۳۰ روز چطور؟', $context)['dataset'])->toBe('resellers');
+    Http::assertNothingSent();
+});
