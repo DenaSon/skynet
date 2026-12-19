@@ -31,6 +31,7 @@ final readonly class ReadDenizExecutiveSnapshot
         'wallet' => ['current'],
         'users' => ['current'],
         'crm' => ['today', '7', '30', '90'],
+        'products' => ['today', '7', '30', '90'],
     ];
 
     public function __construct(
@@ -63,6 +64,7 @@ final readonly class ReadDenizExecutiveSnapshot
             'wallet' => $this->walletSnapshot($actorId),
             'users' => $this->usersSnapshot($actorId),
             'crm' => $this->crmSnapshot($actorId, $period),
+            'products' => $this->productSnapshot($actorId, $period),
         };
     }
 
@@ -303,6 +305,33 @@ final readonly class ReadDenizExecutiveSnapshot
                 'Eligible trials exclude pre-existing buyers; claims alone are not activations.',
                 'Repeat buyers have at least two distinct settled orders within the window; this is not retention or churn.',
                 'No customer identities, product names, individual rankings or live provider metrics.',
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function productSnapshot(int $actorId, string $period): array
+    {
+        $report = $this->crm->handle($actorId, ['period' => $period, 'channel' => 'all'], includeProductRanking: true);
+        $orders = $report['newPurchases'] + $report['renewals'];
+        $row = static fn (object $product): array => [
+            'label' => (string) $product->product_name,
+            'purchases' => (int) $product->purchases,
+            'revenueRials' => (int) $product->revenue,
+            'orderSharePercent' => $orders > 0 ? round(100 * (int) $product->purchases / $orders, 1) : null,
+        ];
+
+        return [
+            ...self::metadata('products', $period, 'ReadCrmAnalytics', now('Asia/Tehran')->format('Y-m-d H:i')),
+            'window' => ['start' => $report['start'], 'endInclusive' => $report['end']],
+            'metrics' => ['orders' => $orders, 'salesRials' => $report['salesRials']],
+            'topProducts' => $report['products']->take(3)->map($row)->values()->all(),
+            'bottomProducts' => $report['bottomProducts']->map($row)->values()->all(),
+            'limitations' => [
+                'Ranked by distinct settled orders, including renewals, across all channels.',
+                'Historical product slug and name groups; same name can appear more than once.',
+                'Bottom rows are least purchased observed groups, not zero-sale catalog plans; omitted if fewer than four groups.',
+                'Revenue is gross settled sales, not profit. Today is partial; no prior product trends.',
             ],
         ];
     }
