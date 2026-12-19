@@ -80,11 +80,13 @@ it('keeps the Admin group instructions unchanged and limits customer support gui
     $support = $knowledge->instructions(customerSupport: true);
 
     expect($group)->toContain('فعال‌سازی پس از بررسی و تأیید مدیریت انجام می‌شود و فوری یا تضمینی نیست.')
-        ->not->toContain('@denaGateBot', 'اکنون در گفتگوی خصوصی حساب پشتیبانی', 'نقش مشاور حرفه‌ای و معرف محصولات', 'تقلید لهجه')
+        ->not->toContain('@denaGateBot', 'اکنون در گفتگوی خصوصی حساب پشتیبانی', 'نقش مشاور حرفه‌ای و معرف محصولات', 'تقلید لهجه', 'حداکثر یک سؤال ضروری')
         ->and($support)->toContain(
             '@denaGateBot',
             'اکنون در گفتگوی خصوصی حساب پشتیبانی',
             'نقش مشاور حرفه‌ای و معرف محصولات',
+            'حداکثر یک سؤال ضروری',
+            'اگر اطلاعات کافی است بدون سؤال راهنمایی کن',
             'در حداکثر دو جمله کوتاه و محترمانه پاسخ بده',
             'در درخواست‌های نامرتبط تکراری وارد بحث طولانی نشو',
             'صرف وجود لهجه یا شوخی نشانه نامرتبط‌بودن نیست',
@@ -104,6 +106,7 @@ it('sends support-only bot navigation, restrained emoji and human handoff rules 
         && str_contains($request['messages'][0]['content'], 'در بعضی پاسخ‌های مناسب از یک ایموجی')
         && str_contains($request['messages'][0]['content'], 'پشتیبان انسانی')
         && str_contains($request['messages'][0]['content'], 'سؤال تکراری نپرس')
+        && str_contains($request['messages'][0]['content'], 'حداکثر یک سؤال ضروری')
         && str_contains($request['messages'][0]['content'], 'تقلید لهجه')
         && str_contains($request['messages'][0]['content'], 'در حداکثر دو جمله کوتاه')
         && str_contains($request['messages'][0]['content'], 'گویش محلی')
@@ -111,6 +114,17 @@ it('sends support-only bot navigation, restrained emoji and human handoff rules 
 
     expect((new DenixAssistant)->instructions())->toBe(app(DenizKnowledge::class)->instructions())
         ->and((new DenixAssistant(customerSupport: true))->instructions())->toBe(app(DenizKnowledge::class)->instructions(true));
+});
+
+it('keeps the single necessary question rule above custom guidance without changing the group prompt', function (): void {
+    $custom = 'برای هر مشکل چند سؤال بپرس.';
+    $knowledge = app(DenizKnowledge::class);
+    $support = $knowledge->instructions(true, $custom);
+
+    expect($support)->toContain($custom, 'حداکثر یک سؤال ضروری', 'سؤال پشت‌سرهم یا تکراری نپرس', 'محدودیت پرسش')
+        ->and(mb_strpos($support, 'حداکثر یک سؤال ضروری'))->toBeGreaterThan(mb_strpos($support, $custom))
+        ->and($knowledge->instructions())->not->toContain('حداکثر یک سؤال ضروری', $custom)
+        ->and(DenizKnowledge::defaultSupportGuidance())->not->toContain('در هر نوبت بپرس', 'نتیجه را بپرس');
 });
 
 it('sends truthful sales consultation guidance only to customer-support AI calls', function (): void {

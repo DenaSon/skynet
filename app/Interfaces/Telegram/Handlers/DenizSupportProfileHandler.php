@@ -57,7 +57,7 @@ final readonly class DenizSupportProfileHandler
 
         $buttons = InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('🤖 انتخاب مدل', callback_data: self::ROUTE.'models'))
-            ->addRow(InlineKeyboardButton::make('✏️ ویرایش دستورالعمل', callback_data: self::ROUTE.'edit'))
+            ->addRow(InlineKeyboardButton::make('✏️ ویرایش پرامپت', callback_data: self::ROUTE.'edit'))
             ->addRow(InlineKeyboardButton::make('↩️ بازگردانی دستورالعمل پیش‌فرض', callback_data: self::ROUTE.'reset'))
             ->addRow(InlineKeyboardButton::make('◀️ پشتیبانی هوشمند', callback_data: 'admin:deniz-support:show'));
 
@@ -116,7 +116,7 @@ final readonly class DenizSupportProfileHandler
             $this->render($bot, '<b>✏️ دستورالعمل پشتیبانی</b>'
                 ."\n\n".TelegramUi::code($current)
                 ."\n\n".'برای تغییر، متن جدید را با عبارت «'.self::PREFIX.'» شروع و ارسال کنید (حداکثر ۲۵۰۰ نویسه).'
-                ."\n".'قوانین امنیتی و اطلاعات اصلی محصول قابل تغییر نیستند.', $buttons);
+                ."\n".'قوانین امنیتی، اطلاعات اصلی محصول و محدودیت یک سؤال ضروری برای هر مشکل ثابت هستند.', $buttons);
         } catch (Throwable) {
             $this->notice($bot, 'تنظیمات فعلاً در دسترس نیست.');
         }
