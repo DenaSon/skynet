@@ -23,7 +23,6 @@ final readonly class PrepareDenizExecutiveAnalysis
         'users' => '/کاربر|ثبت[‌ ]?نام|مشتری|اعضا/u',
     ];
 
-
     public function __construct(
         private ReadDenizExecutiveSnapshot $snapshots,
         private ReadDenizDecisionBrief $decisions,
@@ -383,7 +382,6 @@ final readonly class PrepareDenizExecutiveAnalysis
      */
     private static function naturalSelection(string $question, ?array $context): ?array
     {
-
         $datasets = [];
         foreach (self::SUBJECT_PATTERNS as $dataset => $pattern) {
             if (preg_match($pattern, $question) === 1) {
