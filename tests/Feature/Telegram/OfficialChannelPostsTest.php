@@ -22,7 +22,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     config()->set([
-        'super_admin.telegram_ids' => ['991201'],
+        'super_admin.telegram_ids' => ['991201', '991202'],
         'nutgram.token' => '100001:admin-bot',
         'telegram.webhook_secret' => 'admin-secret',
         'telegram.sales.enabled' => true,
