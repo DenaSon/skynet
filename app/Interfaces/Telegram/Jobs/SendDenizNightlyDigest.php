@@ -8,6 +8,7 @@ use App\Interfaces\Telegram\Processing\DenixGroupAccess;
 use App\Interfaces\Telegram\Processing\DenixMessageSender;
 use App\Modules\AI\Application\AskAssistant;
 use App\Modules\AI\Application\PrepareDenizExecutiveAnalysis;
+use App\Modules\Identity\Application\SuperAdminTrust;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -46,7 +47,7 @@ final class SendDenizNightlyDigest implements ShouldQueue
             return;
         }
         if (! self::runtimeReady()
-            || ! app(DenixGroupAccess::class)->allowed($target['chatId'], $target['actorId'])) {
+            || self::trustedReader($target['chatId'], app(DenixGroupAccess::class)) === null) {
             Log::warning('Deniz nightly digest dispatch skipped.', ['state' => 'not_ready']);
 
             return;
@@ -64,7 +65,7 @@ final class SendDenizNightlyDigest implements ShouldQueue
         $target = self::target();
         if ($target === null || ! self::runtimeReady()
             || $this->reportDate !== Carbon::now('Asia/Tehran')->subDay()->toDateString()
-            || ! $access->allowed($target['chatId'], $target['actorId'])) {
+            || ($reader = self::trustedReader($target['chatId'], $access)) === null) {
             Log::info('Deniz nightly digest skipped.', ['state' => 'not_ready_or_not_due']);
 
             return;
@@ -79,27 +80,25 @@ final class SendDenizNightlyDigest implements ShouldQueue
 
         $phase = 'read';
         try {
-            $report = $prepare->nightly($target['actorId'], $this->reportDate);
-            if (! $this->stillAllowed($target, $access)) {
+            $report = $prepare->nightly($reader, $this->reportDate);
+            if (! $this->stillAllowed($target, $reader, $access)) {
                 $this->record($key, 'revoked');
 
                 return;
             }
 
-            $userKey = 'denix:user:'.$target['actorId'];
+            // A scheduled group report belongs to the group, not to any manager's personal quota.
             $groupKey = 'denix:group:'.$target['chatId'];
-            if (RateLimiter::tooManyAttempts($userKey, (int) config('denagate_ai.user_requests_per_10_minutes', 25))
-                || RateLimiter::tooManyAttempts($groupKey, (int) config('denagate_ai.group_requests_per_day', 250))) {
+            if (RateLimiter::tooManyAttempts($groupKey, (int) config('denagate_ai.group_requests_per_day', 250))) {
                 $this->record($key, 'quota_exhausted');
 
                 return;
             }
-            RateLimiter::hit($userKey, 600);
             RateLimiter::hit($groupKey, 86400);
 
             $phase = 'ai';
             $answer = $ask->handle($report['prompt'], executive: true);
-            if (! $this->stillAllowed($target, $access)) {
+            if (! $this->stillAllowed($target, $reader, $access)) {
                 $this->record($key, 'revoked');
 
                 return;
@@ -129,15 +128,15 @@ final class SendDenizNightlyDigest implements ShouldQueue
     }
 
     /**
-     * @param  array{chatId:int,actorId:int,threadId:?int}  $target
+     * @param  array{chatId:int,threadId:?int}  $target
      *
      * @phpstan-impure
      */
-    private function stillAllowed(array $target, DenixGroupAccess $access): bool
+    private function stillAllowed(array $target, int $reader, DenixGroupAccess $access): bool
     {
         return $this->reportDate === Carbon::now('Asia/Tehran')->subDay()->toDateString()
             && self::target() === $target
-            && $access->allowed($target['chatId'], $target['actorId']);
+            && $access->allowed($target['chatId'], $reader);
     }
 
     private function record(string $key, string $state): void
@@ -146,22 +145,35 @@ final class SendDenizNightlyDigest implements ShouldQueue
         Log::info('Deniz nightly digest outcome.', ['report_date' => $this->reportDate, 'state' => $state]);
     }
 
-    /** @return array{chatId:int,actorId:int,threadId:?int}|null */
+    /** @return array{chatId:int,threadId:?int}|null */
     private static function target(): ?array
     {
         if (config('denagate_ai.nightly_digest.enabled') !== true) {
             return null;
         }
         $chatId = filter_var(config('telegram.denix.group_chat_id'), FILTER_VALIDATE_INT);
-        $actorId = filter_var(config('denagate_ai.nightly_digest.actor_telegram_id'), FILTER_VALIDATE_INT);
         $thread = config('denagate_ai.nightly_digest.thread_id');
         $threadId = $thread === null || $thread === '' ? null : filter_var($thread, FILTER_VALIDATE_INT);
-        if ($chatId === false || $chatId >= 0 || $actorId === false || $actorId < 1
+        if ($chatId === false || $chatId >= 0
             || $threadId === false || ($threadId !== null && $threadId < 1)) {
             return null;
         }
 
-        return ['chatId' => $chatId, 'actorId' => $actorId, 'threadId' => $threadId];
+        return ['chatId' => $chatId, 'threadId' => $threadId];
+    }
+
+    // Resolve an existing trusted root solely for the canonical read Actions.
+    // No manager is configured, impersonated in a message or charged personal quota.
+    private static function trustedReader(int $chatId, DenixGroupAccess $access): ?int
+    {
+        foreach (app(SuperAdminTrust::class)->allowedTelegramIds() as $configuredId) {
+            $telegramId = filter_var($configuredId, FILTER_VALIDATE_INT);
+            if ($telegramId !== false && $access->allowed($chatId, $telegramId)) {
+                return $telegramId;
+            }
+        }
+
+        return null;
     }
 
     private static function runtimeReady(): bool

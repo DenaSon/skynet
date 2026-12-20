@@ -1022,7 +1022,6 @@ it('caps every overview source at the same civil midnight boundary', function ()
 function executiveNightlyConfig(): void
 {
     config()->set('denagate_ai.nightly_digest.enabled', true);
-    config()->set('denagate_ai.nightly_digest.actor_telegram_id', 180001);
     config()->set('denagate_ai.nightly_digest.thread_id', null);
     config()->set('queue.default', 'database');
     config()->set('queue.connections.database.retry_after', 90);
@@ -1059,7 +1058,8 @@ it('prepares closed-day and full-week nightly evidence excluding the new day aft
     Http::assertNothingSent();
 });
 
-it('schedules the nightly dispatcher exactly at Tehran midnight and only queues on ai', function (): void {
+it('schedules the default-enabled nightly dispatcher exactly at Tehran midnight and only queues on ai', function (): void {
+    expect(config('denagate_ai.nightly_digest.enabled'))->toBeTrue();
     executive02Root();
     executiveNightlyConfig();
     Queue::fake();
@@ -1079,7 +1079,7 @@ it('schedules the nightly dispatcher exactly at Tehran midnight and only queues 
     Http::assertNothingSent();
 });
 
-it('keeps the nightly dispatcher disabled without explicit opt-in or a real asynchronous queue', function (): void {
+it('keeps the nightly dispatcher disabled after explicit opt-out or without a real asynchronous queue', function (): void {
     executive02Root();
     executiveNightlyConfig();
     Queue::fake();
@@ -1116,7 +1116,7 @@ it('sends only one nightly report per group and report date without reply metada
         && ! isset($request['reply_parameters']) && str_contains($request['text'], 'گزارش شبانه'));
     expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('sent')
         ->and(RateLimiter::attempts('denix:group:-100987654321'))->toBe(1)
-        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(1)
+        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(0)
         ->and(app(DenixConversationState::class)->history(-100987654321, 12, 180001))->toBeEmpty()
         ->and(app(DenixConversationState::class)->executiveSelection(-100987654321, 12, 180001))->toBeNull();
 });
@@ -1134,7 +1134,7 @@ it('does not replay uncertain nightly delivery or repeat its paid inference', fu
     Http::assertSentCount(2);
 });
 
-it('does not buy nightly inference for revoked actors stale dates or invalid destination topics', function (): void {
+it('does not buy nightly inference without a trusted reader or for stale dates or invalid topics', function (): void {
     $root = executive02Root();
     executiveNightlyConfig();
     executiveNightlyJob('2026-11-08');
@@ -1205,6 +1205,64 @@ it('does not retry a nightly paid inference when the model response is unusable'
     executiveNightlyJob();
     executiveNightlyJob();
     expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('ai_failed');
+    Http::assertSentCount(1);
+});
+
+it('automatically selects an existing trusted reader without any personal nightly setting or personal quota', function (): void {
+    $root = executive02Root();
+    executiveNightlyConfig();
+    // First designated root is no longer active; the other trusted root is eligible.
+    DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
+    $other = User::factory()->create(['is_active' => true]);
+    $other->syncRoles(['super-admin']);
+    TelegramAccount::query()->create(['user_id' => $other->id, 'telegram_user_id' => 180002]);
+    config()->set('denagate_ai.user_requests_per_10_minutes', 1);
+    RateLimiter::hit('denix:user:180002', 600);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response()),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 952]]),
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('sent')
+        ->and(RateLimiter::attempts('denix:user:180002'))->toBe(1)
+        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(0)
+        ->and(RateLimiter::attempts('denix:group:-100987654321'))->toBe(1);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'api.telegram.org')
+        && (int) $request['chat_id'] === -100987654321
+        && ! isset($request['reply_parameters']) && ! isset($request['message_thread_id']));
+    Http::assertSentCount(2);
+});
+
+it('never sends a queued nightly report without an enabled, valid existing management group', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    config()->set('denagate_ai.nightly_digest.enabled', false);
+    executiveNightlyJob();
+    config()->set('denagate_ai.nightly_digest.enabled', true);
+    config()->set('telegram.denix.group_chat_id', 12345);
+    executiveNightlyJob();
+    config()->set('telegram.denix.group_chat_id', -100987654321);
+    config()->set('telegram.denix.enabled', false);
+    executiveNightlyJob();
+    config()->set('telegram.denix.enabled', true);
+    config()->set('denagate_ai.enabled', false);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('cancels a pending nightly send if the authorized group changes during inference', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Http::fake([
+        'https://api.gapgpt.app/*' => function () {
+            config()->set('telegram.denix.group_chat_id', -100555555555);
+
+            return Http::response(executive02Response());
+        },
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('revoked');
     Http::assertSentCount(1);
 });
 
