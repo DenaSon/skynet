@@ -9,7 +9,6 @@ use App\Interfaces\Telegram\Handlers\OfficialChannelHandler;
 use App\Interfaces\Telegram\Handlers\OperationalSettingsHandler;
 use App\Interfaces\Telegram\Handlers\SettingsHandler;
 use App\Interfaces\Telegram\Support\AdminAccountingUi;
-use App\Interfaces\Telegram\Support\AdminAnnouncementsUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudLinksUi;
 use App\Interfaces\Telegram\Support\AdminArianetCloudUi;
 use App\Interfaces\Telegram\Support\AdminArianetFloatingIpUi;
@@ -125,48 +124,6 @@ $bot->onCallbackQueryData('admin:channel:disconnect', function (Nutgram $bot): v
 });
 $bot->onCallbackQueryData('admin:channel:apply:{token}', function (Nutgram $bot, string $token): void {
     app(OfficialChannelHandler::class)->apply($bot, $token);
-});
-
-// Trusted-root announcement management and explicitly confirmed reseller-only Sales Bot notices.
-$bot->onCallbackQueryData('admin:ann:list:{page}', function (Nutgram $bot, string $page): void {
-    app(AdminAnnouncementsUi::class)->browse($bot, $page);
-});
-$bot->onCallbackQueryData('admin:ann:view:{id}', function (Nutgram $bot, string $id): void {
-    app(AdminAnnouncementsUi::class)->detail($bot, $id);
-});
-$bot->onCallbackQueryData('admin:ann:new', function (Nutgram $bot): void {
-    app(AdminAnnouncementsUi::class)->begin($bot);
-});
-$bot->onCallbackQueryData('admin:ann:reseller:new', function (Nutgram $bot): void {
-    app(AdminAnnouncementsUi::class)->beginReseller($bot);
-});
-$bot->onCallbackQueryData('admin:ann:reseller:prepare:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->prepareReseller($bot, $token);
-});
-$bot->onCallbackQueryData('admin:ann:reseller:commit:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->commitReseller($bot, $token);
-});
-
-$bot->onCallbackQueryData('admin:ann:edit:{id}:{field}', function (Nutgram $bot, string $id, string $field): void {
-    app(AdminAnnouncementsUi::class)->edit($bot, $id, $field);
-});
-$bot->onCallbackQueryData('admin:ann:save:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->save($bot, $token);
-});
-$bot->onCallbackQueryData('admin:ann:prepare-new:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->prepareNew($bot, $token);
-});
-$bot->onCallbackQueryData('admin:ann:commit:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->commitNew($bot, $token);
-});
-$bot->onCallbackQueryData('admin:ann:prepare:{id}:{action}', function (Nutgram $bot, string $id, string $action): void {
-    app(AdminAnnouncementsUi::class)->prepare($bot, $id, $action);
-});
-$bot->onCallbackQueryData('admin:ann:apply:{token}', function (Nutgram $bot, string $token): void {
-    app(AdminAnnouncementsUi::class)->apply($bot, $token);
-});
-$bot->onCallbackQueryData('admin:ann:cancel', function (Nutgram $bot): void {
-    app(AdminAnnouncementsUi::class)->cancel($bot);
 });
 
 // Root-only runtime management of three operational settings. Independent from Topics.
