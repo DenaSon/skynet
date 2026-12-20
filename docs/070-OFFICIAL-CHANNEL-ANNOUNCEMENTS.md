@@ -27,7 +27,9 @@ Present at most ten title-only URL buttons from a single validated channel/post 
 
 Acceptance: member/reseller home priority and visibility, configured-empty and disconnected states, ten ordered direct links, channel isolation and old-callback navigation, group/inactive/unlinked denial and identical Rich/native URL controls. Before merging the replacement, verify the operator has configured the channel and completed the CHANNEL-01 live checklist; the source CI result alone is not deployment acceptance.
 
-## CHANNEL-03 — old feature retirement (operator-approved; candidate)
+## CHANNEL-03 — old feature retirement (separate approval)
+
+**Subsequent operator-approved CHANNEL-03 candidate:** the historical status checkpoint below predates this phase. CHANNEL-02 source CI passed ([PR #811](https://github.com/DenaSon/skynet/pull/811), [run 50693930126](https://github.com/DenaSon/skynet/actions/runs/50693930126)); not yet merged.
 
 Remove the old Admin Control Panel menu, all legacy management/broadcast callbacks, Admin text/draft handling, Sales legacy read/write Actions and reseller enqueue adapter; delete only tests for removed behavior. Keep the CHANNEL-02 Sales channel UI and old Sales navigation aliases. CRM campaigns, preview/CTA templates, recurring and transactional notifications remain independent and unchanged.
 
@@ -47,4 +49,6 @@ Keep the historical `announcements` migration/table and all delivery evidence. N
 
 Acceptance: exact Admin/Sales router isolation, Admin control panel without old announcement management, zero Telegram traffic from stale pending/recoverable reseller events, unchanged terminal/ambiguous evidence, manual retry denied, CRM recovery remains independent. Existing CHANNEL-02 and CRM tests remain required.
 
-Status: CHANNEL-01 source CI passed ([PR #810](https://github.com/DenaSon/skynet/pull/810), [run 50692985470](https://github.com/DenaSon/skynet/actions/runs/50692985470)) and merged as `04fabc46`. Deployment, migration, webhook registration and live Telegram acceptance are not independently verified. CHANNEL-02 source CI passed ([PR #811](https://github.com/DenaSon/skynet/pull/811), [run 50693930126](https://github.com/DenaSon/skynet/actions/runs/50693930126)); not merged. CHANNEL-03 candidate is stacked on #811, with separate review and sequential release required.
+Retire old Admin public and reseller announcements, after disabling new sends and verifying old queued/in-progress deliveries are drained or resolved. Keep historical data, migrations, unrelated notification paths and independently managed CRM campaigns. Remove obsolete code, routes and tests only after dependency review.
+
+Status: CHANNEL-01 source CI passed ([PR #810](https://github.com/DenaSon/skynet/pull/810), [run 50692985470](https://github.com/DenaSon/skynet/actions/runs/50692985470)) and merged as `04fabc46`. Deployment, migration, webhook registration and live Telegram acceptance are not independently verified. CHANNEL-02 candidate; CHANNEL-03 not started.
