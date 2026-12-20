@@ -12,10 +12,11 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -308,7 +309,12 @@ it('keeps durable intake and acknowledges once even when Telegram rejects the re
     Http::fake(['https://api.telegram.org/bot100002:sales-bot/setMessageReaction' => Http::response([
         'ok' => false, 'description' => 'private Telegram response',
     ], $status)]);
-    Log::spy();
+    $warnings = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$warnings): void {
+        if ($event->level === 'warning' && str_starts_with($event->message, 'Official channel reaction')) {
+            $warnings[] = [$event->message, $event->context];
+        }
+    });
     $payload = ['update_id' => 340, 'channel_post' => officialChannelPost(9)];
     $uri = '/api/telegram/sales/webhook';
     $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
@@ -318,7 +324,7 @@ it('keeps durable intake and acknowledges once even when Telegram rejects the re
     expect($posts->latest()[0]['title'])->toBe('عنوان 9')
         ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 340)->value('status'))->toBe('processed');
     Http::assertSentCount(1);
-    Log::shouldHaveReceived('warning')->once()->with('Official channel reaction rejected.', ['http_status' => $status]);
+    expect($warnings)->toBe([['Official channel reaction rejected.', ['http_status' => $status]]]);
 })->with([400, 429, 503]);
 
 it('does not replay intake or leak credentials when the reaction transport fails', function (): void {
@@ -329,7 +335,12 @@ it('does not replay intake or leak credentials when the reaction transport fails
 
         throw new ConnectionException('private token 100002:sales-bot');
     });
-    Log::spy();
+    $warnings = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$warnings): void {
+        if ($event->level === 'warning' && str_starts_with($event->message, 'Official channel reaction')) {
+            $warnings[] = [$event->message, $event->context];
+        }
+    });
     $payload = ['update_id' => 350, 'channel_post' => officialChannelPost(10)];
     $uri = '/api/telegram/sales/webhook';
     $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
@@ -339,5 +350,5 @@ it('does not replay intake or leak credentials when the reaction transport fails
     expect($posts->latest()[0]['title'])->toBe('عنوان 10')
         ->and($attempts)->toBe(1)
         ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 350)->value('status'))->toBe('processed');
-    Log::shouldHaveReceived('warning')->once()->with('Official channel reaction unavailable.', ['exception_type' => ConnectionException::class]);
+    expect($warnings)->toBe([['Official channel reaction unavailable.', ['exception_type' => ConnectionException::class]]]);
 });
