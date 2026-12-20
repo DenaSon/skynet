@@ -55,6 +55,25 @@ final readonly class PrepareDenizExecutiveAnalysis
 
         $snapshot = $this->snapshots->handle($actor->userId, $selected['dataset'], $selected['period']);
 
+        return $this->prepareSnapshot($snapshot, $question);
+    }
+
+    /** @return array{prompt:string,headline:string,dataset:string,period:string} */
+    public function nightly(int $telegramUserId, string $reportDate): array
+    {
+        $actor = $this->actors->handle($telegramUserId);
+        if ($actor?->canManageRoles() !== true) {
+            throw new AuthorizationException;
+        }
+
+        return $this->prepareSnapshot($this->snapshots->nightly($actor->userId, $reportDate), '');
+    }
+
+    /** @param array<string, mixed> $snapshot
+     * @return array{prompt:string,headline:string,dataset:string,period:string}
+     */
+    private function prepareSnapshot(array $snapshot, string $question): array
+    {
         // Serialize an explicit, small aggregate whitelist. Never pass source
         // rows, buyer IDs, bank references, user details or ledger entries.
         $evidence = [
@@ -67,7 +86,7 @@ final readonly class PrepareDenizExecutiveAnalysis
             'generatedAtFa' => PersianCalendar::localDateTime($snapshot['generatedAt']),
             'windowFa' => self::persianWindows($snapshot),
             'signals' => self::insightSignals($snapshot),
-            'data' => match ($selected['dataset']) {
+            'data' => match ($snapshot['dataset']) {
                 'sales' => [
                     'windows' => $snapshot['windows'],
                     'growth' => $snapshot['growth'],
@@ -92,6 +111,7 @@ final readonly class PrepareDenizExecutiveAnalysis
                 'overview' => [
                     'metrics' => $snapshot['metrics'],
                     'channels' => $snapshot['channels'],
+                    ...(isset($snapshot['daily']) ? ['daily' => $snapshot['daily']] : []),
                     'products' => self::anonymousProducts($snapshot['products']),
                     'resellers' => [
                         'top' => self::anonymousResellers($snapshot['resellers']['top']),
@@ -121,12 +141,14 @@ final readonly class PrepareDenizExecutiveAnalysis
             },
         ];
 
-        $modelQuestion = in_array($selected['dataset'], ['products', 'resellers', 'overview'], true)
-            ? ($selected['dataset'] === 'products'
+        $modelQuestion = in_array($snapshot['dataset'], ['products', 'resellers', 'overview'], true)
+            ? ($snapshot['dataset'] === 'products'
                 ? 'رتبه‌بندی فروش محصولات این بازه را تفسیر کن و یک اقدام سنجش‌پذیر پیشنهاد بده.'
-                : ($selected['dataset'] === 'resellers'
+                : ($snapshot['dataset'] === 'resellers'
                     ? 'عملکرد نمایندگان را بررسی کن؛ یک اولویت با دلیل عددی و شاخص پیگیری بده.'
-                    : 'حداکثر سه بینش اولویت‌دار با شاهد عددی، برداشت مشروط، اقدام و معیار پیگیری بده.'))
+                    : (isset($snapshot['daily'])
+                        ? 'گزارش شبانه: روز کامل گذشته را کنار هفت روز کامل بررسی کن؛ حداکثر سه بینش با عدد، اقدام اولویت‌دار و معیار پیگیری بده.'
+                        : 'حداکثر سه بینش اولویت‌دار با شاهد عددی، برداشت مشروط، اقدام و معیار پیگیری بده.')))
             : $question;
         $prompt = 'پرسش مدیر: '.$modelQuestion."\n"
             .'داده تجمیعی تأییدشده (مبالغ IRR، زمان تهران): '
@@ -140,8 +162,8 @@ final readonly class PrepareDenizExecutiveAnalysis
         return [
             'prompt' => $prompt,
             'headline' => self::headline($snapshot),
-            'dataset' => $selected['dataset'],
-            'period' => $selected['period'],
+            'dataset' => $snapshot['dataset'],
+            'period' => $snapshot['period'],
         ];
     }
 
@@ -640,11 +662,18 @@ final readonly class PrepareDenizExecutiveAnalysis
     {
         $window = $snapshot['window'];
         $lines = [
-            '🧭 بینش مدیریتی دناگیت',
+            isset($snapshot['daily']) ? '🌙 گزارش شبانه دناگیت' : '🧭 بینش مدیریتی دناگیت',
             PersianCalendar::localDateTime($window['start']).' تا '.PersianCalendar::localDateTime($window['until']),
             'مقایسه فروش با: '.PersianCalendar::localDateTime($window['previousStart']).' تا '.PersianCalendar::localDateTime($window['previousUntil']),
-            'فروش تسویه‌شده: '.number_format(intdiv($snapshot['metrics']['salesRials'], 10)).' تومان · '.$snapshot['metrics']['orders'].' سفارش',
+            (isset($snapshot['daily']) ? 'فروش هفت روز کامل: ' : 'فروش تسویه‌شده: ').number_format(intdiv($snapshot['metrics']['salesRials'], 10)).' تومان · '.$snapshot['metrics']['orders'].' سفارش',
         ];
+        if (isset($snapshot['daily'])) {
+            $day = $snapshot['daily'];
+            array_splice($lines, 1, 0, [
+                'روز کامل '.PersianCalendar::date($day['date']).': '.number_format(intdiv($day['salesRials'], 10))
+                    .' تومان · '.$day['orders'].' سفارش · '.$day['buyers'].' خریدار · '.$day['renewals'].' تمدید',
+            ]);
+        }
         $groups = [
             'محصول پرفروش' => $snapshot['products'],
             'نماینده برتر' => $snapshot['resellers']['top'],
@@ -657,7 +686,9 @@ final readonly class PrepareDenizExecutiveAnalysis
                 $lines[] = $title.' '.($index + 1).': '.($label !== '' ? $label : 'بدون نام');
             }
         }
-        $lines[] = 'گزیده رتبه‌ها؛ امروز ناقص است و نبود خرید اثبات ریزش نیست.';
+        $lines[] = isset($snapshot['daily'])
+            ? 'رتبه‌ها مربوط به هفت روز کامل‌اند؛ نبود خرید اثبات ریزش نیست.'
+            : 'گزیده رتبه‌ها؛ امروز ناقص است و نبود خرید اثبات ریزش نیست.';
         $lines[] = '🕒 '.$generated;
 
         return implode("\n", $lines);

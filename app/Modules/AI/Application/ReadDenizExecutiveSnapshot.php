@@ -346,9 +346,9 @@ final readonly class ReadDenizExecutiveSnapshot
     /** One cutoff and one read transaction across the existing CRM sources.
      * @return array<string, mixed>
      */
-    private function overviewSnapshot(int $actorId, string $period): array
+    private function overviewSnapshot(int $actorId, string $period, ?Carbon $asOf = null): array
     {
-        $asOf = Carbon::now('Asia/Tehran');
+        $asOf ??= Carbon::now('Asia/Tehran');
 
         return DB::transaction(function () use ($actorId, $period, $asOf): array {
             $report = $this->crm->handle($actorId, ['period' => $period, 'channel' => 'all'],
@@ -391,6 +391,40 @@ final readonly class ReadDenizExecutiveSnapshot
                     'top' => array_slice($resellers['top'], 0, 1),
                     'growth' => array_slice($resellers['growth'], 0, 1),
                     'decline' => array_slice($resellers['decline'], 0, 1),
+                ],
+            ];
+        });
+    }
+
+    /** Full closed-day and seven-day evidence for the currently due nightly report.
+     * @return array<string, mixed>
+     */
+    public function nightly(int $actorId, string $reportDate): array
+    {
+        $this->access->handle($actorId);
+        $generated = Carbon::now('Asia/Tehran');
+        if ($reportDate !== $generated->copy()->subDay()->toDateString()) {
+            throw ValidationException::withMessages(['period' => 'Nightly report is not due.']);
+        }
+        $asOf = Carbon::parse($reportDate, 'Asia/Tehran')->endOfDay();
+
+        return DB::transaction(function () use ($actorId, $reportDate, $generated, $asOf): array {
+            $snapshot = $this->overviewSnapshot($actorId, '7', $asOf);
+            $day = $this->crm->handle($actorId, ['period' => 'today', 'channel' => 'all'], asOf: $asOf);
+            $previous = $day['previousSalesRials'];
+
+            return [
+                ...$snapshot,
+                'generatedAt' => $generated->format('Y-m-d H:i'),
+                'daily' => [
+                    'date' => $reportDate,
+                    'salesRials' => $day['salesRials'],
+                    'previousSalesRials' => $previous,
+                    'growthPercent' => $previous !== null && $previous > 0
+                        ? round(100 * ($day['salesRials'] - $previous) / $previous, 1) : null,
+                    'orders' => $day['newPurchases'] + $day['renewals'],
+                    'buyers' => $day['buyers'],
+                    'renewals' => $day['renewals'],
                 ],
             ];
         });

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Interfaces\Telegram\Jobs\AnswerDenixMessage;
+use App\Interfaces\Telegram\Jobs\SendDenizNightlyDigest;
 use App\Interfaces\Telegram\Processing\DenixConversationState;
 use App\Interfaces\Telegram\Processing\DenixGroupAccess;
 use App\Interfaces\Telegram\Processing\DenixMessageSender;
@@ -16,6 +17,7 @@ use App\Modules\Identity\Application\ReadCrmAnalytics;
 use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
 use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -23,6 +25,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Attributes\MaxTokens;
 use Spatie\Permission\Models\Role;
@@ -1013,4 +1017,259 @@ it('caps every overview source at the same civil midnight boundary', function ()
         ->and($snapshot['products'][0]['revenueRials'])->toBe(2_000_000)
         ->and($snapshot['resellers']['top'][0]['revenueRials'])->toBe(2_000_000);
     Http::assertNothingSent();
+});
+
+function executiveNightlyConfig(): void
+{
+    config()->set('denagate_ai.nightly_digest.enabled', true);
+    config()->set('denagate_ai.nightly_digest.thread_id', null);
+    config()->set('queue.default', 'database');
+    config()->set('queue.connections.database.retry_after', 90);
+}
+
+function executiveNightlyJob(string $date = '2026-11-09'): void
+{
+    (new SendDenizNightlyDigest($date))->handle(
+        app(DenixGroupAccess::class),
+        app(PrepareDenizExecutiveAnalysis::class),
+        app(AskAssistant::class),
+        app(DenixMessageSender::class),
+    );
+}
+
+it('prepares closed-day and full-week nightly evidence excluding the new day after queue delay', function (): void {
+    $root = executive02Root();
+    executive02Sale($root, 1_000_000);
+    executive02Sale($root, 2_000_000, settledAt: Carbon::parse('2026-11-09 23:59:59', 'Asia/Tehran')->utc());
+    executive02Sale($root, 99_000_000, settledAt: Carbon::parse('2026-11-10 00:00:00', 'Asia/Tehran')->utc());
+    $report = app(PrepareDenizExecutiveAnalysis::class)->nightly(180001, '2026-11-09');
+    $json = json_decode(substr($report['prompt'], strpos($report['prompt'], '{')), true, flags: JSON_THROW_ON_ERROR);
+    expect($json['data']['metrics']['salesRials'])->toBe(3_000_000)
+        ->and($json['data']['daily']['salesRials'])->toBe(2_000_000)
+        ->and($json['data']['daily']['previousSalesRials'])->toBe(1_000_000)
+        ->and($json['data']['daily']['growthPercent'])->toBe(100)
+        ->and($json['data']['daily']['orders'])->toBe(1)
+        ->and($report['headline'])->toContain('گزارش شبانه', '200,000 تومان', '300,000 تومان', 'فروش هفت روز کامل')
+        ->and($report['headline'])->not->toContain('امروز ناقص')
+        ->and($report['prompt'])->not->toContain('Private plan name', 'Never Export This Name', 'PRIVATEBANKREFERENCE', '99000000')
+        ->and(mb_strlen($report['prompt']))->toBeLessThanOrEqual(2000);
+    expect(fn () => app(PrepareDenizExecutiveAnalysis::class)->nightly(180001, '2026-11-08'))->toThrow(ValidationException::class)
+        ->and(fn () => app(PrepareDenizExecutiveAnalysis::class)->nightly(180003, '2026-11-09'))->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
+});
+
+it('schedules the default-enabled nightly dispatcher exactly at Tehran midnight and only queues on ai', function (): void {
+    expect(config('denagate_ai.nightly_digest.enabled'))->toBeTrue();
+    executive02Root();
+    executiveNightlyConfig();
+    Queue::fake();
+    $this->travelTo(Carbon::parse('2026-11-10 00:00', 'Asia/Tehran')->utc());
+    $this->artisan('schedule:list')->assertExitCode(0);
+    $event = collect(app(Schedule::class)->events())->first(
+        fn ($event): bool => $event->description === 'deniz:nightly-digest');
+    expect($event)->not->toBeNull()
+        ->and($event->expression)->toBe('0 0 * * *')
+        ->and($event->timezone)->toBe('Asia/Tehran')
+        ->and($event->isDue(app()))->toBeTrue();
+    SendDenizNightlyDigest::dispatchDue();
+    Queue::assertPushed(SendDenizNightlyDigest::class,
+        fn (SendDenizNightlyDigest $job): bool => $job->reportDate === '2026-11-09' && $job->queue === 'ai');
+    $this->travelTo(Carbon::parse('2026-11-10 00:01', 'Asia/Tehran')->utc());
+    expect($event->isDue(app()))->toBeFalse();
+    Http::assertNothingSent();
+});
+
+it('keeps the nightly dispatcher disabled after explicit opt-out or without a real asynchronous queue', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Queue::fake();
+    config()->set('denagate_ai.nightly_digest.enabled', false);
+    SendDenizNightlyDigest::dispatchDue();
+    config()->set('denagate_ai.nightly_digest.enabled', true);
+    config()->set('queue.default', 'sync');
+    SendDenizNightlyDigest::dispatchDue();
+    config()->set('queue.default', 'database');
+    config()->set('queue.connections.database.retry_after', 40);
+    SendDenizNightlyDigest::dispatchDue();
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
+
+it('sends only one nightly report per group and report date without reply metadata or cached financial text', function (): void {
+    $root = executive02Root();
+    executiveNightlyConfig();
+    executive02Sale($root, 1_000_000);
+    config()->set('denagate_ai.nightly_digest.thread_id', 12);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response('اولویت اصلی: خرید مجدد را پایش کنید.')),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 950]]),
+    ]);
+    executiveNightlyJob();
+    executiveNightlyJob();
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/chat/completions')
+        && str_contains($request['messages'][1]['content'], '"daily":')
+        && ! str_contains(json_encode($request['messages'], JSON_THROW_ON_ERROR), 'Private plan name')
+        && ! isset($request['tools']));
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'api.telegram.org')
+        && (int) $request['chat_id'] === -100987654321 && (int) $request['message_thread_id'] === 12
+        && ! isset($request['reply_parameters']) && str_contains($request['text'], 'گزارش شبانه'));
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('sent')
+        ->and(RateLimiter::attempts('denix:group:-100987654321'))->toBe(1)
+        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(0)
+        ->and(app(DenixConversationState::class)->history(-100987654321, 12, 180001))->toBeEmpty()
+        ->and(app(DenixConversationState::class)->executiveSelection(-100987654321, 12, 180001))->toBeNull();
+});
+
+it('does not replay uncertain nightly delivery or repeat its paid inference', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response()),
+        'https://api.telegram.org/*' => Http::response(['ok' => false], 503),
+    ]);
+    executiveNightlyJob();
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('delivery_uncertain');
+    Http::assertSentCount(2);
+});
+
+it('does not buy nightly inference without a trusted reader or for stale dates or invalid topics', function (): void {
+    $root = executive02Root();
+    executiveNightlyConfig();
+    executiveNightlyJob('2026-11-08');
+    config()->set('denagate_ai.nightly_digest.thread_id', -1);
+    executiveNightlyJob();
+    config()->set('denagate_ai.nightly_digest.thread_id', null);
+    DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('rechecks current trust after nightly inference and suppresses delivery after revocation', function (): void {
+    $root = executive02Root();
+    executiveNightlyConfig();
+    Http::fake([
+        'https://api.gapgpt.app/*' => function () use ($root) {
+            DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
+
+            return Http::response(executive02Response());
+        },
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('revoked');
+    Http::assertSentCount(1);
+});
+
+it('keeps nightly inference within existing group quota and skips unsupported evidence without billing', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    config()->set('denagate_ai.group_requests_per_day', 1);
+    RateLimiter::hit('denix:group:-100987654321', 86400);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('quota_exhausted')
+        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('records nightly evidence failure without fabricating zeros sending messages or spending quota', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    config()->set('denagate_ai.max_input_chars', 100);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('read_failed')
+        ->and(RateLimiter::attempts('denix:group:-100987654321'))->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('suppresses nightly sends if the configured group topic changes during inference', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Http::fake([
+        'https://api.gapgpt.app/*' => function () {
+            config()->set('denagate_ai.nightly_digest.thread_id', 13);
+
+            return Http::response(executive02Response());
+        },
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('revoked');
+    Http::assertSentCount(1);
+});
+
+it('does not retry a nightly paid inference when the model response is unusable', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Http::fake(['https://api.gapgpt.app/*' => Http::response(executive02Response(''))]);
+    executiveNightlyJob();
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('ai_failed');
+    Http::assertSentCount(1);
+});
+
+it('automatically selects an existing trusted reader without any personal nightly setting or personal quota', function (): void {
+    $root = executive02Root();
+    executiveNightlyConfig();
+    // First designated root is no longer active; the other trusted root is eligible.
+    DB::table('users')->where('id', $root->id)->update(['is_active' => false]);
+    $other = User::factory()->create(['is_active' => true]);
+    $other->syncRoles(['super-admin']);
+    TelegramAccount::query()->create(['user_id' => $other->id, 'telegram_user_id' => 180002]);
+    config()->set('denagate_ai.user_requests_per_10_minutes', 1);
+    RateLimiter::hit('denix:user:180002', 600);
+    Http::fake([
+        'https://api.gapgpt.app/*' => Http::response(executive02Response()),
+        'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 952]]),
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('sent')
+        ->and(RateLimiter::attempts('denix:user:180002'))->toBe(1)
+        ->and(RateLimiter::attempts('denix:user:180001'))->toBe(0)
+        ->and(RateLimiter::attempts('denix:group:-100987654321'))->toBe(1);
+    Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'api.telegram.org')
+        && (int) $request['chat_id'] === -100987654321
+        && ! isset($request['reply_parameters']) && ! isset($request['message_thread_id']));
+    Http::assertSentCount(2);
+});
+
+it('never sends a queued nightly report without an enabled, valid existing management group', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    config()->set('denagate_ai.nightly_digest.enabled', false);
+    executiveNightlyJob();
+    config()->set('denagate_ai.nightly_digest.enabled', true);
+    config()->set('telegram.denix.group_chat_id', 12345);
+    executiveNightlyJob();
+    config()->set('telegram.denix.group_chat_id', -100987654321);
+    config()->set('telegram.denix.enabled', false);
+    executiveNightlyJob();
+    config()->set('telegram.denix.enabled', true);
+    config()->set('denagate_ai.enabled', false);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('cancels a pending nightly send if the authorized group changes during inference', function (): void {
+    executive02Root();
+    executiveNightlyConfig();
+    Http::fake([
+        'https://api.gapgpt.app/*' => function () {
+            config()->set('telegram.denix.group_chat_id', -100555555555);
+
+            return Http::response(executive02Response());
+        },
+    ]);
+    executiveNightlyJob();
+    expect(Cache::get('deniz:nightly:-100987654321:2026-11-09'))->toBe('revoked');
+    Http::assertSentCount(1);
+});
+
+it('supports a standalone Deniz group message without reply or topic metadata', function (): void {
+    Http::fake(['https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 951]])]);
+    app(DenixMessageSender::class)->send(-100987654321, null, null, 'گزارش شبانه');
+    Http::assertSent(fn (Request $request): bool => (int) $request['chat_id'] === -100987654321
+        && ! isset($request['reply_parameters']) && ! isset($request['message_thread_id']));
+    Http::assertSentCount(1);
 });
