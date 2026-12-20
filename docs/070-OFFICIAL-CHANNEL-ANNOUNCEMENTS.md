@@ -2,7 +2,7 @@
 
 Three independently reviewed PRs. Preserve CRM campaigns and the existing Sales Bot, Finance, Provider and notification behavior outside the explicitly retired features.
 
-## CHANNEL-01 — connection and intake (current scope)
+## CHANNEL-01 — connection and intake (merged in PR #810)
 
 - Public channel only; trusted Super Admin opens system settings → «کانال رسمی», chooses connect, forwards one original channel post to the private Admin Bot, then confirms the exact server-supplied numeric channel identity and username. Confirmation is private, actor-bound, time-limited, single-use and stale-setting checked. Disconnect also requires confirmation. The default is disconnected.
 - Add the Sales Bot to the channel as an administrator with minimum permissions; no posting or deletion permission is needed. The app does not change Telegram membership or publish anything. Register the Sales webhook again with its existing independent secret and URL and new allowed update types; Admin/Deniz allowed updates and pending-update retention stay unchanged.
@@ -19,12 +19,16 @@ Three independently reviewed PRs. Preserve CRM campaigns and the existing Sales 
 4. Select historical import and forward up to ten recent text or captioned posts, then exit; publish and edit a test post in the channel to verify real receipt and the ready count. Verify ordinary Sales/CRM routes still work.
 5. Do not retire the previous announcement system in this phase.
 
-## CHANNEL-02 — Sales UI (separate approval)
+## CHANNEL-02 — Sales UI (operator-approved; candidate)
 
-Replace the public announcement entry and screen with «اطلاعیه‌ها و آموزش‌ها», ten direct post links, channel link and back; Rich-first with native fallback, scoped to existing authorized customers. Remove public-announcement presentation only when replaced. No broadcast retirement here.
+Replace the public announcement entry and screen with «📢 اطلاعیه‌ها و آموزش‌ها» on both Sales home keyboards. Show it for a configured public channel even with no recorded posts; hide it when disconnected or settings are unavailable. Preserve the first-row buy/services priority, remaining role-specific actions, Sales identity gate, and already-delivered old text/list/detail callbacks. Old detail IDs open the new channel list without reading legacy records.
+
+Present at most ten title-only URL buttons from a single validated channel/post snapshot, newest first, with one direct channel link and back/home. Long button titles are truncated at 64 characters; body content is never copied. Use Rich-first with identical native HTML/keyboard fallback. Missing/invalid/unavailable configuration never exposes arbitrary links, never reads old notices, and never breaks the other home actions. No new migration, dependency, broadcast, Provider or finance operation. Keep the old Admin announcement management, reseller deliveries, data and CRM campaigns intact until CHANNEL-03.
+
+Acceptance: member/reseller home priority and visibility, configured-empty and disconnected states, ten ordered direct links, channel isolation and old-callback navigation, group/inactive/unlinked denial and identical Rich/native URL controls. Before merging the replacement, verify the operator has configured the channel and completed the CHANNEL-01 live checklist; the source CI result alone is not deployment acceptance.
 
 ## CHANNEL-03 — old feature retirement (separate approval)
 
 Retire old Admin public and reseller announcements, after disabling new sends and verifying old queued/in-progress deliveries are drained or resolved. Keep historical data, migrations, unrelated notification paths and independently managed CRM campaigns. Remove obsolete code, routes and tests only after dependency review.
 
-Status: CHANNEL-01 candidate; source CI, deployed migration, webhook registration and live Telegram acceptance pending. CHANNEL-02 and CHANNEL-03 not started.
+Status: CHANNEL-01 source CI passed ([PR #810](https://github.com/DenaSon/skynet/pull/810), [run 50692985470](https://github.com/DenaSon/skynet/actions/runs/50692985470)) and merged as `04fabc46`. Deployment, migration, webhook registration and live Telegram acceptance are not independently verified. CHANNEL-02 candidate; CHANNEL-03 not started.

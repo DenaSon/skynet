@@ -17,8 +17,8 @@ use App\Modules\Provisioning\Application\CheckPlanSquadReadiness;
 use App\Modules\Provisioning\Application\ListMyServices;
 use App\Modules\Referral\Application\GetReferralInvite;
 use App\Modules\Sales\Application\ListQuotedPresets;
+use App\Modules\Sales\Application\OfficialChannelPosts;
 use App\Modules\Sales\Application\QuotedPreset;
-use App\Modules\Sales\Application\ReadPublishedAnnouncements;
 use App\Modules\Sales\Application\SalesPanelRequests;
 use App\Modules\Sales\Application\SummarizeSalesPurchases;
 use App\Support\PersianCalendar;
@@ -165,7 +165,7 @@ final readonly class SalesHomeUi
             $keyboard->addRow(InlineKeyboardButton::make('💬 پشتیبانی', callback_data: 'sales:support'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('📋 همه پلن‌ها و قیمت‌ها', callback_data: 'menu:plan-catalog'));
-        if (app(ReadPublishedAnnouncements::class)->hasPublished()) {
+        if (app(OfficialChannelPosts::class)->hasConfiguredChannel()) {
             $keyboard->addRow(InlineKeyboardButton::make(ReplyMenuLabels::SALES_ANNOUNCEMENTS, callback_data: 'sales:ann:list'));
         }
         if ($isReseller && config('denagate_live.enabled') === true) {
@@ -345,7 +345,7 @@ final readonly class SalesHomeUi
             ReplyMenuLabels::SALES_ACCOUNT, ReplyMenuLabels::ACCOUNT => 'account',
             ReplyMenuLabels::SALES_SUPPORT => 'support',
             ReplyMenuLabels::SALES_TUTORIAL => 'tutorial',
-            ReplyMenuLabels::SALES_ANNOUNCEMENTS => 'announcements',
+            ReplyMenuLabels::SALES_ANNOUNCEMENTS, ReplyMenuLabels::PREVIOUS_SALES_ANNOUNCEMENTS => 'announcements',
             ReplyMenuLabels::SALES_TRIAL => 'trial',
             ReplyMenuLabels::SALES_APP => 'app',
             ReplyMenuLabels::SALES_PANEL_REQUEST, ReplyMenuLabels::SALES_PANEL_STATUS,
@@ -366,7 +366,7 @@ final readonly class SalesHomeUi
         // These presenters already resolve the private actor and clear all
         // navigation drafts. Keep the outer gate for the other destinations
         // (including Home, which must not enroll an unknown text-menu user).
-        if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial'], true)
+        if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial', 'announcements'], true)
             && $this->navigationActor($bot, preserveTrial: $action === 'trial') === null) {
             return true;
         }

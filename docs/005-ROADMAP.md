@@ -1,6 +1,6 @@
 ## CHANNEL — official channel announcements and tutorials (2026-12-21; operator-approved)
 
-[Approved three-phase scope](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md): CHANNEL-01 connection and intake (candidate); CHANNEL-02 Sales UI; CHANNEL-03 legacy announcement and reseller-send retirement while retaining CRM campaigns. Each phase requires independent review and approval.
+[Approved three-phase scope](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md): CHANNEL-01 connection and intake (merged #810; live channel acceptance pending); CHANNEL-02 Sales UI (candidate); CHANNEL-03 legacy announcement and reseller-send retirement while retaining CRM campaigns. Each phase requires independent review and approval.
 
 ## Sales trial activation recovery — phase 2 (2026-12-19; operator-approved)
 

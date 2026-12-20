@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 final readonly class OfficialChannelPosts
 {
@@ -32,6 +33,16 @@ final readonly class OfficialChannelPosts
         $settings->refresh();
 
         return self::publicChannel([...$settings->channel, 'type' => 'channel']);
+    }
+
+    /** Presentation-only visibility; a missing/unavailable setting must not break Sales navigation. */
+    public function hasConfiguredChannel(): bool
+    {
+        try {
+            return $this->current() !== null;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /** @return array{id:int,username:string}|null */
@@ -148,19 +159,29 @@ final readonly class OfficialChannelPosts
     /** @return list<array{title:string,published_at:int,url:string}> */
     public function latest(): array
     {
+        return $this->snapshot()['items'];
+    }
+
+    /** @return array{channel_url:?string,items:list<array{title:string,published_at:int,url:string}>} */
+    public function snapshot(): array
+    {
         $channel = $this->current();
         if ($channel === null) {
-            return [];
+            return ['channel_url' => null, 'items' => []];
         }
 
-        return DB::table('official_channel_posts')->where('channel_id', $channel['id'])
+        // Derive the channel and post links from the same validated setting.
+        $url = 'https://t.me/'.$channel['username'];
+        $items = DB::table('official_channel_posts')->where('channel_id', $channel['id'])
             ->whereNotNull('title')->orderByDesc('published_at')->orderByDesc('message_id')->limit(10)
             ->get(['message_id', 'title', 'published_at'])
             ->map(static fn (object $post): array => [
                 'title' => (string) $post->title,
                 'published_at' => (int) $post->published_at,
-                'url' => 'https://t.me/'.$channel['username'].'/'.$post->message_id,
+                'url' => $url.'/'.$post->message_id,
             ])->values()->all();
+
+        return ['channel_url' => $url, 'items' => $items];
     }
 
     private static function title(array $post): ?string

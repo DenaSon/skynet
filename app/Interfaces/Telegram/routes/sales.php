@@ -58,12 +58,13 @@ $bot->onCommand('link {code}', function (Nutgram $bot, string $code): void {
     app(SalesHomeUi::class)->link($bot, $code);
 });
 
-// ANN-02: pull-only customer announcements, isolated from Admin Bot and dispatch.
+// CHANNEL-02: channel-only public content. Old callback IDs stay navigable.
 $bot->onCallbackQueryData('sales:ann:list', function (Nutgram $bot): void {
     app(SalesAnnouncementsUi::class)->browse($bot);
 });
 $bot->onCallbackQueryData('sales:ann:view:{id}', function (Nutgram $bot, string $id): void {
-    app(SalesAnnouncementsUi::class)->detail($bot, $id);
+    // Never resolve or display the retired legacy announcement ID.
+    app(SalesAnnouncementsUi::class)->browse($bot);
 });
 
 $bot->onCallbackQueryData('sales:home', function (Nutgram $bot): void {

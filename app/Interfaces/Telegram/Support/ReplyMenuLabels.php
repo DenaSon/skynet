@@ -14,7 +14,10 @@ final class ReplyMenuLabels
 
     public const SALES_TUTORIAL = '📚 آموزش';
 
-    public const SALES_ANNOUNCEMENTS = '📢 اطلاعیه‌ها';
+    public const SALES_ANNOUNCEMENTS = '📢 اطلاعیه‌ها و آموزش‌ها';
+
+    /** Keep previously delivered Sales keyboards routable. */
+    public const PREVIOUS_SALES_ANNOUNCEMENTS = '📢 اطلاعیه‌ها';
 
     public const SALES_WALLET = '💰 اعتبار من';
 
