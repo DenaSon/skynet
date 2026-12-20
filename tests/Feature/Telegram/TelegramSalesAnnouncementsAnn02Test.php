@@ -270,11 +270,9 @@ it('blocks group callbacks, unlinked and inactive accounts from reading the chan
         static fn (NutgramRequest $request): bool => ! str_contains(json_encode(ann02Payload($request), JSON_THROW_ON_ERROR), 'denagate_news'),
     );
 
-    $guest = Nutgram::fake();
-    require base_path('app/Interfaces/Telegram/routes/sales.php');
-    $guest->setCommonUser(TelegramUser::make(976202, false, 'Guest'));
-    $guest->setCommonChat(Chat::make(976202, ChatType::PRIVATE));
-    $guest->hearCallbackQueryData('sales:ann:list')->reply()->assertRaw(
+    $bot->setCommonUser(TelegramUser::make(976202, false, 'Guest'));
+    $bot->setCommonChat(Chat::make(976202, ChatType::PRIVATE));
+    $bot->hearCallbackQueryData('sales:ann:list')->reply()->assertRaw(
         static fn (NutgramRequest $request): bool => ! str_contains(json_encode(ann02Payload($request), JSON_THROW_ON_ERROR), 'denagate_news'),
     );
     expect(TelegramAccount::query()->where('telegram_user_id', 976202)->exists())->toBeFalse();
