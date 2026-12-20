@@ -84,7 +84,7 @@ final class RegisterWebhook extends Command
                 url: $url,
                 allowed_updates: $denix
                     ? ['message', 'business_connection', 'business_message', 'edited_business_message', 'deleted_business_messages']
-                    : ['message', 'callback_query'],
+                    : ($sales ? ['message', 'callback_query', 'channel_post', 'edited_channel_post'] : ['message', 'callback_query']),
                 drop_pending_updates: false,
                 secret_token: $secret,
             );

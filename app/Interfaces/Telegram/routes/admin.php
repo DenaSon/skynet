@@ -5,6 +5,7 @@ use App\Interfaces\Telegram\Handlers\AdminRolesHandler;
 use App\Interfaces\Telegram\Handlers\AdminUsersHandler;
 use App\Interfaces\Telegram\Handlers\DenizBusinessSupportSettingsHandler;
 use App\Interfaces\Telegram\Handlers\DenizSupportProfileHandler;
+use App\Interfaces\Telegram\Handlers\OfficialChannelHandler;
 use App\Interfaces\Telegram\Handlers\OperationalSettingsHandler;
 use App\Interfaces\Telegram\Handlers\SettingsHandler;
 use App\Interfaces\Telegram\Support\AdminAccountingUi;
@@ -107,6 +108,23 @@ $bot->onCallbackQueryData('admin:welcome:edit:{kind}', function (Nutgram $bot, s
 });
 $bot->onCallbackQueryData('admin:welcome:cancel', function (Nutgram $bot): void {
     app(SettingsHandler::class)->cancel($bot);
+});
+
+// Official public channel setup and historical import are Admin-only.
+$bot->onCallbackQueryData('admin:channel:show', function (Nutgram $bot): void {
+    app(OfficialChannelHandler::class)->show($bot);
+});
+$bot->onCallbackQueryData('admin:channel:connect', function (Nutgram $bot): void {
+    app(OfficialChannelHandler::class)->begin($bot, 'connect');
+});
+$bot->onCallbackQueryData('admin:channel:import', function (Nutgram $bot): void {
+    app(OfficialChannelHandler::class)->begin($bot, 'import');
+});
+$bot->onCallbackQueryData('admin:channel:disconnect', function (Nutgram $bot): void {
+    app(OfficialChannelHandler::class)->begin($bot, 'disconnect');
+});
+$bot->onCallbackQueryData('admin:channel:apply:{token}', function (Nutgram $bot, string $token): void {
+    app(OfficialChannelHandler::class)->apply($bot, $token);
 });
 
 // Trusted-root announcement management and explicitly confirmed reseller-only Sales Bot notices.

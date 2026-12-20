@@ -55,7 +55,8 @@ final class SettingsHandler
             )
             ->addRow(InlineKeyboardButton::make('🔐 مدیریت سرویس توسط نماینده', callback_data: 'admin:reseller-status:show'))
             ->addRow(InlineKeyboardButton::make('🧰 تنظیمات عملیاتی', callback_data: 'admin:ops:show'))
-            ->addRow(InlineKeyboardButton::make('🤖 پشتیبانی هوشمند دنیز', callback_data: 'admin:deniz-support:show'));
+            ->addRow(InlineKeyboardButton::make('🤖 پشتیبانی هوشمند دنیز', callback_data: 'admin:deniz-support:show'))
+            ->addRow(InlineKeyboardButton::make('📢 کانال رسمی', callback_data: 'admin:channel:show'));
 
         if (config('telegram_notifications.admin_topic.enabled') === true) {
             $keyboard->addRow(InlineKeyboardButton::make('🔔 اعلان‌های من', callback_data: 'admin:notice-topic:show'));

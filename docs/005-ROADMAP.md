@@ -1,3 +1,7 @@
+## CHANNEL — official channel announcements and tutorials (2026-12-21; operator-approved)
+
+[Approved three-phase scope](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md): CHANNEL-01 connection and intake (candidate); CHANNEL-02 Sales UI; CHANNEL-03 legacy announcement and reseller-send retirement while retaining CRM campaigns. Each phase requires independent review and approval.
+
 ## Sales trial activation recovery — phase 2 (2026-12-19; operator-approved)
 
 Apply the [phase 2 contract](030-TRIAL-PLAN.md#sales-trial-recovery--phase-2-2026-12-19-operator-approved): recover only verified local completion gaps, retain uncertain CREATE quarantine, preserve status access during read outages and deliver the owned link/QR automatically through the existing notification outbox. Existing bounded delivery retry and manual retrieval remain. No new schema, dependency, Provider write or financial changes; CI and real Telegram acceptance are separate.

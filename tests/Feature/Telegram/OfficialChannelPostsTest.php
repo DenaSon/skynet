@@ -1,0 +1,233 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Interfaces\Telegram\Handlers\OfficialChannelHandler;
+use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
+use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
+use App\Modules\Identity\Infrastructure\Models\TelegramAccount;
+use App\Modules\Identity\Infrastructure\Models\User;
+use App\Modules\Sales\Application\OfficialChannelPosts;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use SergiX44\Nutgram\Nutgram;
+use SergiX44\Nutgram\Telegram\Properties\ChatType;
+use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
+use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    config()->set([
+        'super_admin.telegram_ids' => ['991201', '991202'],
+        'nutgram.token' => '100001:admin-bot',
+        'telegram.webhook_secret' => 'admin-secret',
+        'telegram.sales.enabled' => true,
+        'telegram.sales.token' => '100002:sales-bot',
+        'telegram.sales.webhook_secret' => 'sales-secret',
+    ]);
+});
+
+function officialChannelRoot(): User
+{
+    $root = User::factory()->create(['is_active' => true]);
+    $root->syncRoles(['super-admin']);
+    TelegramAccount::query()->create(['user_id' => $root->id, 'telegram_user_id' => 991201]);
+
+    return $root;
+}
+
+function officialChannelChat(int $id = -1001234567890, string $username = 'denagate_news'): array
+{
+    return ['id' => $id, 'username' => $username, 'type' => 'channel', 'title' => 'Official channel'];
+}
+
+function officialChannelPost(int $id, array $extra = []): array
+{
+    return [...[
+        'chat' => officialChannelChat(),
+        'message_id' => $id,
+        'date' => 1800000000 + $id,
+        'text' => "عنوان {$id}\nمتن کامل",
+    ], ...$extra];
+}
+
+function officialChannelForward(int $id, array $extra = []): array
+{
+    return [
+        'message_id' => 999,
+        'from' => ['id' => 991201, 'first_name' => 'Operator', 'is_bot' => false],
+        'chat' => ['id' => 991201, 'type' => 'private'],
+        'date' => 1800001000,
+        'forward_origin' => ['type' => 'channel', 'chat' => officialChannelChat(), 'message_id' => $id, 'date' => 1800000000 + $id],
+        ...$extra,
+    ];
+}
+
+function configureOfficialChannel(User $root): OfficialChannelPosts
+{
+    $posts = app(OfficialChannelPosts::class);
+    $posts->configure($root->id, null, ['id' => -1001234567890, 'username' => 'denagate_news']);
+
+    return $posts;
+}
+
+it('starts disconnected and never mutates settings for an ordinary account', function (): void {
+    $posts = app(OfficialChannelPosts::class);
+    expect($posts->ready())->toBeTrue()
+        ->and($posts->current())->toBeNull()
+        ->and($posts->latest())->toBe([]);
+
+    $posts->record(officialChannelPost(1), 100);
+    expect(DB::table('official_channel_posts')->count())->toBe(0);
+
+    $member = User::factory()->create();
+    expect(fn () => $posts->configure($member->id, null, ['id' => -1001234567890, 'username' => 'denagate_news']))
+        ->toThrow(AuthorizationException::class);
+    expect(fn () => $posts->import($member->id, officialChannelForward(1, ['text' => 'test'])))
+        ->toThrow(AuthorizationException::class);
+});
+
+it('accepts only the configured public channel and projects ten recent meaningful titles', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+
+    foreach (range(1, 12) as $id) {
+        $posts->record(officialChannelPost($id), $id);
+    }
+    $posts->record(officialChannelPost(13, ['text' => null, 'caption' => "\n  آموزش اتصال  \nجزئیات"]), 13);
+    $posts->record(officialChannelPost(14, ['text' => null]), 14);
+    $posts->record(officialChannelPost(15, ['chat' => officialChannelChat(-1009876543210)]), 15);
+    $posts->record(officialChannelPost(16, ['chat' => officialChannelChat(username: 'another_channel')]), 16);
+
+    $latest = $posts->latest();
+    expect($latest)->toHaveCount(10)
+        ->and($latest[0])->toBe([
+            'title' => 'آموزش اتصال',
+            'published_at' => 1800000013,
+            'url' => 'https://t.me/denagate_news/13',
+        ])
+        ->and($latest[9]['url'])->toBe('https://t.me/denagate_news/4')
+        ->and(DB::table('official_channel_posts')->count())->toBe(14);
+});
+
+it('handles duplicate deliveries, out of order edits and removed captions without stale titles', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    $posts->record(officialChannelPost(1), 100);
+    $posts->record(officialChannelPost(1, ['edit_date' => 1800000050, 'text' => 'edited']), 102);
+    $posts->record(officialChannelPost(1, ['edit_date' => 1800000050, 'text' => 'older update']), 101);
+    $posts->record(officialChannelPost(1), 100);
+    expect($posts->latest()[0]['title'])->toBe('edited')
+        ->and(DB::table('official_channel_posts')->count())->toBe(1);
+
+    $posts->record(officialChannelPost(1, ['edit_date' => 1800000060, 'text' => null]), 103);
+    $posts->record(officialChannelPost(1), 100);
+    expect($posts->latest())->toBe([]);
+});
+
+it('imports authentic older forwards once without overwriting later observations', function (): void {
+    $root = officialChannelRoot();
+    $posts = configureOfficialChannel($root);
+    $forward = officialChannelForward(10, ['caption' => "عنوان تاریخی\nجزئیات"]);
+    expect($posts->import($root->id, $forward))->toBeTrue()
+        ->and($posts->import($root->id, $forward))->toBeTrue();
+    $posts->record(officialChannelPost(10, ['text' => 'live title']), 99);
+    expect($posts->import($root->id, $forward))->toBeTrue()
+        ->and($posts->latest()[0]['title'])->toBe('live title')
+        ->and(DB::table('official_channel_posts')->count())->toBe(1);
+
+    $invalid = $forward;
+    $invalid['forward_origin']['chat'] = officialChannelChat(-1001111111111);
+    expect($posts->import($root->id, $invalid))->toBeFalse();
+
+    $posts->configure($root->id, $posts->current(), ['id' => -1001111111111, 'username' => 'new_channel']);
+    expect($posts->latest())->toBe([])
+        ->and(DB::table('official_channel_posts')->count())->toBe(1);
+});
+
+it('isolates authenticated Sales channel updates from the normal router and contact tracking', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    $processor = new class implements ProcessSalesTelegramUpdate
+    {
+        public int $count = 0;
+
+        public function handle(): void
+        {
+            $this->count++;
+        }
+    };
+    $this->app->instance(ProcessSalesTelegramUpdate::class, $processor);
+
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+    $payload = ['update_id' => 100, 'channel_post' => officialChannelPost(1)];
+
+    $this->postJson($uri, $payload, ['X-Telegram-Bot-Api-Secret-Token' => 'wrong'])->assertForbidden();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 101, 'edited_channel_post' => officialChannelPost(1, [
+        'edit_date' => 1800000100, 'text' => 'ویرایش‌شده',
+    ])], $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 102, 'message' => ['text' => 'normal message']], $headers)->assertNoContent();
+
+    expect($processor->count)->toBe(1)
+        ->and($posts->latest()[0]['title'])->toBe('ویرایش‌شده')
+        ->and(DB::table('official_channel_posts')->count())->toBe(1)
+        ->and(DB::table('telegram_bot_contacts')->count())->toBe(0);
+});
+
+it('keeps the webhook safe before migration and only claims the scoped channel update', function (): void {
+    Schema::drop('official_channel_posts');
+    $this->postJson('/api/telegram/sales/webhook', [
+        'update_id' => 103, 'channel_post' => officialChannelPost(1),
+    ], ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'])->assertNoContent();
+
+    expect(app(OfficialChannelPosts::class)->latest())->toBe([]);
+});
+
+it('requires a private root confirmation and explicit import mode on the Admin bot', function (): void {
+    $root = officialChannelRoot();
+    $posts = app(OfficialChannelPosts::class);
+    $bot = Nutgram::fake();
+    require base_path('app/Interfaces/Telegram/routes/admin.php');
+    $bot->setCommonUser(TelegramUser::make(991201, false, 'Operator'));
+    $bot->setCommonChat(Chat::make(991201, ChatType::PRIVATE));
+
+    $normal = new class implements ProcessTelegramUpdate
+    {
+        public int $count = 0;
+
+        public function handle(): void
+        {
+            $this->count++;
+        }
+    };
+    $this->app->instance(ProcessTelegramUpdate::class, $normal);
+    $this->app->instance(Nutgram::class, $bot);
+
+    $uri = '/api/telegram/admin/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'admin-secret'];
+    $forward = officialChannelForward(10, ['caption' => 'مطلب قدیمی']);
+    $this->postJson($uri, ['update_id' => 200, 'message' => $forward], $headers)->assertNoContent();
+    expect($normal->count)->toBe(1)->and($posts->current())->toBeNull();
+
+    $bot->hearCallbackQueryData('admin:channel:connect')->reply();
+    $this->postJson($uri, ['update_id' => 201, 'message' => $forward], $headers)->assertNoContent();
+    $draft = Cache::get(OfficialChannelHandler::draftKey(991201));
+    expect($draft['mode'])->toBe('confirm')
+        ->and($posts->current())->toBeNull();
+    $bot->hearCallbackQueryData('admin:channel:apply:'.str_repeat('f', 32))->reply();
+    expect($posts->current())->toBeNull();
+    $bot->hearCallbackQueryData('admin:channel:apply:'.$draft['token'])->reply();
+    $bot->hearCallbackQueryData('admin:channel:apply:'.$draft['token'])->reply();
+    expect($posts->current()['username'])->toBe('denagate_news');
+
+    $bot->hearCallbackQueryData('admin:channel:import')->reply();
+    $this->postJson($uri, ['update_id' => 202, 'message' => $forward], $headers)->assertNoContent();
+    expect($posts->latest()[0]['title'])->toBe('مطلب قدیمی');
+    $root->removeRole('super-admin');
+    $this->postJson($uri, ['update_id' => 203, 'message' => officialChannelForward(11, ['text' => 'unauthorized'])], $headers)->assertNoContent();
+    expect($posts->latest())->toHaveCount(1);
+});
