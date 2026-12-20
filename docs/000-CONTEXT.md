@@ -1,3 +1,7 @@
+## Official channel foundation (2026-12-21; operator-approved)
+
+CHANNEL-01 is the first candidate of the [three-phase announcements replacement](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md): root-managed public channel connection, authenticated Sales channel intake and historical forward import. Legacy announcements and CRM campaigns remain unchanged. Source CI and production acceptance remain pending.
+
 ## Frontend dependency maintenance — PR 5 (2026-12-19; operator-approved)
 
 Introduce a registry-generated npm lockfile; update Chart.js to 4.6.3, raise Tailwind and its Vite integration to 4.3.5, Vite to 8.4.4, Laravel Vite plugin to 3.2.1, Concurrently to 10.1.0 and optional Multiplex to 0.4.5 (registry resolution). Keep DaisyUI 5.8.3, Flatpickr 4.6.13, Mary 2.9.11 and Composer package versions unchanged. Align CI and local setup with npm ci, lock-keyed npm download caching and existing disabled install scripts. No app, CSS, database, provider, or feature code changes. Actual deployment build command is managed outside this repository and must respect this lock; real CRM and Mini App device acceptance remains separate.

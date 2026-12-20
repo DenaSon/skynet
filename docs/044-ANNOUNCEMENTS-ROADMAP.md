@@ -1,3 +1,7 @@
+## 2026-12-21 — approved replacement of legacy announcements
+
+See [official channel plan](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md). CHANNEL-01 adds the independent channel foundation without retiring ANN-01/02/03. CHANNEL-02 replaces the Sales presentation; CHANNEL-03 retires the remaining legacy system including reseller-only sends. CRM campaigns remain independent and unchanged. The earlier ANN records below remain historical.
+
 ## ANN-03 dispatch reliability correction — 2026-11-13
 
 **Evidence and boundary:** Operator confirmed reseller announcement #3 committed 18 `pending` outbox records at 06:12 UTC but none were enqueued automatically by 06:17. Manual dispatch of those *same* IDs through Redis delivered 18/18 by 06:19; other scheduled Health/Filtering jobs subsequently ran and a later check found zero due messages. The precise cause of that interval's missed scheduled dispatch was not proven. Do not infer a permanent queue or Cron outage, nor confuse green CI with production verification.

@@ -348,6 +348,9 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:admin:welcome:show';
     $expected['ADMIN'][] = 'callback:admin:welcome:edit:{kind}';
     $expected['ADMIN'][] = 'callback:admin:welcome:cancel';
+    foreach (['show', 'connect', 'import', 'disconnect', 'apply:{token}'] as $name) {
+        $expected['ADMIN'][] = 'callback:admin:channel:'.$name;
+    }
     // ANN-01: trusted-root management callbacks belong only to the Admin Bot.
     foreach ([
         'list:{page}', 'view:{id}', 'new', 'edit:{id}:{field}', 'save:{token}',

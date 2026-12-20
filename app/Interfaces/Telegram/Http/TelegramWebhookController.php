@@ -2,6 +2,7 @@
 
 namespace App\Interfaces\Telegram\Http;
 
+use App\Interfaces\Telegram\Handlers\OfficialChannelHandler;
 use App\Interfaces\Telegram\Processing\ClaimState;
 use App\Interfaces\Telegram\Processing\DenizBusinessIntake;
 use App\Interfaces\Telegram\Processing\ProcessDenixTelegramUpdate;
@@ -10,6 +11,7 @@ use App\Interfaces\Telegram\Processing\ProcessTelegramUpdate;
 use App\Interfaces\Telegram\Processing\TelegramBotContacts;
 use App\Interfaces\Telegram\Processing\TelegramBotContext;
 use App\Interfaces\Telegram\Processing\TelegramUpdateReceipts;
+use App\Modules\Sales\Application\OfficialChannelPosts;
 use App\Support\CriticalOperationLog;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -93,20 +95,31 @@ final class TelegramWebhookController
             return response('Update in progress.', 503)->header('Retry-After', '5');
         }
 
+        $channelUpdate = $sales && (array_key_exists('channel_post', $request->all())
+            || array_key_exists('edited_channel_post', $request->all()));
+
         try {
             if ($denix && $this->isBusinessUpdate($request)) {
                 $businessIntake->handle($request);
             } elseif ($denix) {
                 $denixProcessor->handle();
             } elseif ($sales) {
-                $salesProcessor->handle();
-            } else {
+                if ($channelUpdate) {
+                    app(OfficialChannelPosts::class)->record(
+                        $request->input('edited_channel_post', $request->input('channel_post')),
+                        $updateId,
+                    );
+                } else {
+                    $salesProcessor->handle();
+                }
+            } elseif ($request->input('message.forward_origin.type') !== 'channel'
+                || ! app(OfficialChannelHandler::class)->forwarded($request)) {
                 $adminProcessor->handle();
             }
 
             // Contact bookkeeping must never force a completed business update to run twice.
             try {
-                if (! $denix) {
+                if (! $denix && ! $channelUpdate) {
                     $contacts->record($request, $context->key);
                 }
             } catch (Throwable $ignored) {
