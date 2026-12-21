@@ -14,6 +14,7 @@ return [
         'webhook_secret' => env('TELEGRAM_SALES_WEBHOOK_SECRET'),
         'bot_username' => env('TELEGRAM_SALES_BOT_USERNAME'),
         'support_username' => env('TELEGRAM_SALES_SUPPORT_USERNAME'),
+        'channel_reaction' => env('TELEGRAM_SALES_CHANNEL_REACTION', '❤'),
     ],
     'denix' => [
         'enabled' => (bool) env('TELEGRAM_DENIX_ENABLED', false),

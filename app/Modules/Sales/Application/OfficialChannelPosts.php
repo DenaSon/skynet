@@ -69,16 +69,20 @@ final readonly class OfficialChannelPosts
         });
     }
 
-    /** Verified Sales webhook only; no customer or administrator message is interpreted as a channel post. */
-    public function record(mixed $post, int $updateId): void
+    /**
+     * Verified Sales webhook only; no customer or administrator message is interpreted as a channel post.
+     *
+     * @return array{channel_id:int,message_id:int}|null Validated, persisted reaction target.
+     */
+    public function record(mixed $post, int $updateId): ?array
     {
         if (! is_array($post)) {
-            return;
+            return null;
         }
 
         $channel = self::publicChannel($post['chat'] ?? null);
         if ($channel === null || $channel !== $this->current()) {
-            return;
+            return null;
         }
 
         $message = $post['message_id'] ?? null;
@@ -86,7 +90,7 @@ final readonly class OfficialChannelPosts
         $version = $post['edit_date'] ?? $date;
         if (! is_int($message) || $message <= 0 || ! is_int($date) || $date <= 0
             || ! is_int($version) || $version < $date) {
-            return;
+            return null;
         }
 
         $key = ['channel_id' => $channel['id'], 'message_id' => $message];
@@ -111,6 +115,8 @@ final readonly class OfficialChannelPosts
                         });
                 })->update($values);
         });
+
+        return $key;
     }
 
     /** A real Telegram forward identifies the source post; never overwrite live observations. */
