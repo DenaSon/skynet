@@ -758,7 +758,15 @@ final readonly class SalesHomeUi
             ['مجموع پاداش', TelegramUi::tomanPersian($invite->earnedRials).' تومان'],
         ];
 
-        if ($rewardActive) {
+        if ($ordinary && $invite->yaldaActive && $invite->yaldaCount !== null) {
+            $rows[] = ['دعوت یلدایی', self::inviteNumber(min(5, $invite->yaldaCount)).' از ۵ نفر'];
+            $rows[] = ['جایزه یلدایی', $invite->yaldaPaid ? 'پرداخت شد' : '۱۰۰ هزار تومان'];
+            $terms = '🍉 تا پایان طرح یلدا، ۵ دوست جدید با لینک خودت ثبت‌نام کنند و ۱۰۰ هزار تومان اعتبار هدیه بگیر! خرید لازم نیست.'
+                ."\n\n".'هر حساب عادی فقط یک بار جایزه می‌گیرد؛ اعتبار پس از بررسی ثبت‌نام‌ها و تأیید پرداخت می‌شود. دعوت‌های این بازه مشمول پاداش خرید عادی نیستند.';
+        } elseif ($rewardActive) {
+            if ($invite->yaldaPaid) {
+                $rows[] = ['جایزه یلدایی', 'پرداخت شد'];
+            }
             $rows[] = ['ظرفیت باقی‌مانده', self::inviteNumber($invite->remainingRewards).' نفر'];
             $rows[] = ['هدیه هر دعوت موفق', TelegramUi::tomanPersian($invite->rewardAmountRials).' تومان'];
             $totalPrize = $invite->rewardAmountRials * $invite->rewardLimit;

@@ -12,5 +12,8 @@ final readonly class ReferralInvite
         public ?int $remainingRewards = null,
         public ?int $rewardAmountRials = null,
         public ?int $rewardLimit = null,
+        public ?int $yaldaCount = null,
+        public bool $yaldaPaid = false,
+        public bool $yaldaActive = false,
     ) {}
 }

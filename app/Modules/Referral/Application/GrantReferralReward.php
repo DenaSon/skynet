@@ -33,6 +33,11 @@ final class GrantReferralReward
             if ($referral === null || (int) $referral->referrer_user_id === $buyerId) {
                 return null;
             }
+            // Campaign-era registrations use the one-time signup prize, not the purchase reward.
+            $yalda = YaldaReferralWindow::configured();
+            if ($yalda !== null && $yalda->contains((string) $referral->created_at)) {
+                return null;
+            }
             $referrerId = (int) $referral->referrer_user_id;
             $ids = [$buyerId, $referrerId];
             sort($ids);

@@ -72,7 +72,10 @@ final class MenuRenderer
         if ($stats !== null) {
             $lines[] = '🎁 دوستان دارای پاداش: '.$stats->rewardedCount;
             $lines[] = '💰 مجموع پاداش‌ها: '.TelegramUi::toman($stats->earnedRials).' تومان';
-            if ($ordinary && $stats->remainingRewards !== null && $stats->rewardAmountRials !== null) {
+            if ($ordinary && $stats->yaldaActive && $stats->yaldaCount !== null) {
+                $lines[] = '🍉 دعوت یلدایی: '.min(5, $stats->yaldaCount).' از ۵ نفر';
+                $lines[] = $stats->yaldaPaid ? 'جایزه یلدایی پرداخت شد.' : '۵ ثبت‌نام جدید، ۱۰۰ هزار تومان اعتبار بعد از بررسی؛ خرید لازم نیست.';
+            } elseif ($ordinary && $stats->remainingRewards !== null && $stats->rewardAmountRials !== null) {
                 $lines[] = '🎯 ظرفیت باقی‌مانده: '.$stats->remainingRewards;
                 $lines[] = '💵 پاداش هر نفر: '.TelegramUi::toman($stats->rewardAmountRials).' تومان';
                 $lines[] = '';

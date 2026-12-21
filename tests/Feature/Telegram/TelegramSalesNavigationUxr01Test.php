@@ -335,6 +335,30 @@ it('renders customer referral prizes in toman without changing configured rial r
     Http::assertNothingSent();
 });
 
+it('renders Yalda progress and the no-purchase prize in both invite views only during the promotion', function (): void {
+    config()->set('referral.yalda_start_at', '2026-12-21T12:00:00Z');
+    $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
+    $user = User::factory()->create();
+    $user->syncRoles(['member']);
+    $bot = uxr01Bot($user);
+    $bot->hearCallbackQueryData('sales:invite')->reply()->assertRaw(static function (Request $request): bool {
+        $html = uxr01RichHtml($request);
+
+        return str_contains($html, 'دعوت یلدایی') && str_contains($html, '۰ از ۵ نفر')
+            && str_contains($html, '۱۰۰ هزار تومان') && str_contains($html, 'خرید لازم نیست')
+            && ! str_contains($html, 'هدیه هر دعوت موفق');
+    }, index: 1);
+    $bot->hearCallbackQueryData('sales:invite:simple')->reply()->assertRaw(static function (Request $request): bool {
+        $message = (string) (uxr01Payload($request)['text'] ?? '');
+
+        return str_contains($message, '۰ از ۵ نفر') && str_contains($message, 'خرید لازم نیست');
+    }, index: 1);
+    $this->travel(48)->hours();
+    $bot->hearCallbackQueryData('sales:invite')->reply()->assertRaw(static function (Request $request): bool {
+        return ! str_contains(uxr01RichHtml($request), 'دعوت یلدایی');
+    }, index: 1);
+});
+
 it('describes existing wallet and bank checkout options in Rich and plain help without payment side effects', function (): void {
     $member = User::factory()->create();
     $member->syncRoles(['member']);
