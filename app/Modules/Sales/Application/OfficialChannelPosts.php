@@ -83,7 +83,7 @@ final readonly class OfficialChannelPosts
     /**
      * Verified Sales webhook only; no customer or administrator message is interpreted as a channel post.
      *
-     * @return array{channel_id:int,message_id:int}|null Validated, persisted reaction target.
+     * @return array{channel_id:int,message_id:int,newly_recorded:bool}|null Validated, persisted channel target.
      */
     public function record(mixed $post, int $updateId): ?array
     {
@@ -112,8 +112,8 @@ final readonly class OfficialChannelPosts
             'update_id' => $updateId,
         ];
 
-        DB::transaction(static function () use ($key, $values, $version, $updateId): void {
-            DB::table('official_channel_posts')->insertOrIgnore([...$key, ...$values]);
+        $newlyRecorded = DB::transaction(static function () use ($key, $values, $version, $updateId): bool {
+            $inserted = DB::table('official_channel_posts')->insertOrIgnore([...$key, ...$values]) === 1;
 
             // Older or repeated deliveries cannot overwrite a newer edit. A live
             // observation supersedes a forwarded historical snapshot at equal time.
@@ -125,9 +125,21 @@ final readonly class OfficialChannelPosts
                                 ->where(fn ($revision) => $revision->whereNull('update_id')->orWhere('update_id', '<', $updateId));
                         });
                 })->update($values);
+
+            return $inserted;
         });
 
-        return $key;
+        return [...$key, 'newly_recorded' => $newlyRecorded];
+    }
+
+    /** Recheck a newly observed post before its optional one-shot markup edit. */
+    public function isCurrentObservation(int $channelId, int $messageId, int $updateId, mixed $chat): bool
+    {
+        $channel = self::publicChannel($chat);
+
+        return $channel !== null && $channel['id'] === $channelId && $channel === $this->current()
+            && DB::table('official_channel_posts')->where('channel_id', $channelId)->where('message_id', $messageId)
+                ->where('update_id', $updateId)->whereColumn('published_at', 'version_at')->exists();
     }
 
     /** A real Telegram forward identifies the source post; never overwrite live observations. */
