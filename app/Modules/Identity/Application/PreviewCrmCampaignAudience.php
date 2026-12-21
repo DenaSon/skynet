@@ -14,12 +14,14 @@ final readonly class PreviewCrmCampaignAudience
      * @param  array<string, mixed>  $filters
      * @return array{total:int,eligible:int,inactive:int,unreachable:int,fingerprint:string,contacts:array<int,int>}
      */
-    public function handle(int $actorId, array $filters, bool $all = false): array
+    public function handle(int $actorId, array $filters, bool $all = false, bool $resellersOnly = false): array
     {
-        if ($all) {
-            $rows = $this->directory->commercialAccounts($actorId, false)
-                ->union($this->directory->commercialAccounts($actorId, true))
-                ->limit(ReadCrmDirectory::EXPORT_LIMIT + 1)->get()->all();
+        if ($all || $resellersOnly) {
+            $query = $this->directory->commercialAccounts($actorId, $resellersOnly);
+            if (! $resellersOnly) {
+                $query->union($this->directory->commercialAccounts($actorId, true));
+            }
+            $rows = $query->limit(ReadCrmDirectory::EXPORT_LIMIT + 1)->get()->all();
             if (count($rows) > ReadCrmDirectory::EXPORT_LIMIT) {
                 throw ValidationException::withMessages(['export' => 'بیش از ۲۰۰۰ حساب وجود دارد. از نتایج فیلترشده استفاده کنید.']);
             }
