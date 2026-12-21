@@ -7,11 +7,14 @@ use App\Interfaces\Telegram\Processing\DenixCommandCatalog;
 use App\Interfaces\Telegram\Processing\DenizBusinessConnectionGuard;
 use App\Interfaces\Telegram\Processing\SalesTelegramRuntime;
 use App\Interfaces\Telegram\Support\SalesNativeMenu;
+use App\Modules\Billing\Application\CreditReferralReward;
 use App\Modules\Billing\Application\VerifyWalletOrderDebit;
 use App\Modules\Filtering\Application\MonitorNodeFiltering;
 use App\Modules\Filtering\Application\PruneFilteringHistory;
 use App\Modules\Filtering\Application\ScanRegionalFiltering;
 use App\Modules\Provisioning\Jobs\FulfillPaidPlanOrderJob;
+use App\Modules\Referral\Application\YaldaReferralCampaign;
+use App\Modules\Referral\Application\YaldaReferralWindow;
 use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\ConfigureRate;
 use App\Modules\Sales\Application\ReferralRewardOutbox;
@@ -505,3 +508,36 @@ Artisan::command('sales:referrals:status', function (): int {
 
     return 0;
 })->purpose('Read referral worker readiness and safe delivery-state counts');
+
+// One-time operator-reviewed award; no scheduler or payment by default.
+Artisan::command('sales:referrals:yalda {--apply} {--max-winners=}', function (YaldaReferralCampaign $campaign): int {
+    $window = YaldaReferralWindow::configured();
+    if ($window === null || ! $window->started()) {
+        $this->error('Yalda campaign is not configured or has not started.');
+
+        return 1;
+    }
+    $candidates = $campaign->candidates($window);
+    $this->line(json_encode([
+        'start_utc' => $window->start, 'end_utc' => $window->end,
+        'candidates' => $candidates, 'total_tomans' => count($candidates) * intdiv(CreditReferralReward::YALDA_AMOUNT_RIALS, 10),
+    ], JSON_THROW_ON_ERROR));
+    if (! $this->option('apply')) {
+        return 0;
+    }
+    $maximum = $this->option('max-winners');
+    if (! is_string($maximum) || preg_match('/\A[1-9][0-9]{0,5}\z/D', $maximum) !== 1 || count($candidates) > (int) $maximum) {
+        $this->error('Review the preview and explicitly approve a maximum winner count. No credit applied.');
+
+        return 1;
+    }
+    $credited = 0;
+    foreach (array_keys($candidates) as $userId) {
+        if ($campaign->credit($userId)) {
+            $credited++;
+        }
+    }
+    $this->info("Credited {$credited} Yalda winner(s).");
+
+    return 0;
+})->purpose('Preview or explicitly approve one-time Yalda referral credits');

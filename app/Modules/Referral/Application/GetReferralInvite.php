@@ -2,6 +2,7 @@
 
 namespace App\Modules\Referral\Application;
 
+use App\Modules\Billing\Application\CreditReferralReward;
 use App\Modules\Identity\Application\ResolveActiveUser;
 use App\Modules\Referral\Infrastructure\Models\Referral;
 use App\Modules\Referral\Infrastructure\Models\ReferralCode;
@@ -51,14 +52,20 @@ final class GetReferralInvite
             // Rewards are disabled/misconfigured until a controlled rollout.
         }
 
+        $window = YaldaReferralWindow::configured();
+        $yalda = $window === null ? null : app(YaldaReferralCampaign::class)->progress($userId);
+
         return new ReferralInvite(
             code: $code,
             joinedCount: Referral::query()->where('referrer_user_id', $userId)->count(),
             rewardedCount: $rewarded,
-            earnedRials: $earned,
+            earnedRials: $earned + (($yalda['paid'] ?? false) ? CreditReferralReward::YALDA_AMOUNT_RIALS : 0),
             remainingRewards: $policy === null ? null : max(0, $policy['limit'] - $rewarded),
             rewardAmountRials: $policy['amount'] ?? null,
             rewardLimit: $policy['limit'] ?? null,
+            yaldaCount: $yalda['count'] ?? null,
+            yaldaPaid: $yalda['paid'] ?? false,
+            yaldaActive: $window?->active() ?? false,
         );
     }
 }
