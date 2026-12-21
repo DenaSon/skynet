@@ -5,6 +5,7 @@ namespace App\Interfaces\Telegram\Http;
 use App\Interfaces\Telegram\Handlers\OfficialChannelHandler;
 use App\Interfaces\Telegram\Processing\ClaimState;
 use App\Interfaces\Telegram\Processing\DenizBusinessIntake;
+use App\Interfaces\Telegram\Processing\OfficialChannelButton;
 use App\Interfaces\Telegram\Processing\OfficialChannelReaction;
 use App\Interfaces\Telegram\Processing\ProcessDenixTelegramUpdate;
 use App\Interfaces\Telegram\Processing\ProcessSalesTelegramUpdate;
@@ -111,6 +112,9 @@ final class TelegramWebhookController
                         $updateId,
                     );
                     if ($target !== null && ! array_key_exists('edited_channel_post', $request->all())) {
+                        if ($target['newly_recorded']) {
+                            app(OfficialChannelButton::class)->send($target['channel_id'], $target['message_id'], $updateId, $request->input('channel_post'));
+                        }
                         app(OfficialChannelReaction::class)->send($target['channel_id'], $target['message_id']);
                     }
                 } else {

@@ -34,6 +34,7 @@ beforeEach(function (): void {
         'telegram.sales.token' => '100002:sales-bot',
         'telegram.sales.webhook_secret' => 'sales-secret',
         'telegram.sales.channel_reaction' => '❤',
+        'telegram.sales.channel_button_enabled' => false,
     ]);
     Http::preventStrayRequests();
 });
@@ -352,3 +353,135 @@ it('does not replay intake or leak credentials when the reaction transport fails
         ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 350)->value('status'))->toBe('processed');
     expect($warnings)->toBe([['Official channel reaction unavailable.', ['exception_type' => ConnectionException::class]]]);
 });
+
+function enableOfficialChannelButton(): void
+{
+    config()->set([
+        'telegram.sales.channel_button_enabled' => true,
+        'telegram.sales.bot_username' => 'DenaGateSalesBot',
+    ]);
+}
+
+function freshOfficialChannelPost(int $id, array $extra = []): array
+{
+    return officialChannelPost($id, ['date' => now()->timestamp, ...$extra]);
+}
+
+it('adds exactly one default-style URL button for a fresh official post while retaining its reaction and title', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    enableOfficialChannelButton();
+    Http::fake([
+        'https://api.telegram.org/bot100002:sales-bot/editMessageReplyMarkup' => Http::response(['ok' => true, 'result' => ['message_id' => 21]]),
+        'https://api.telegram.org/bot100002:sales-bot/setMessageReaction' => Http::response(['ok' => true, 'result' => true]),
+    ]);
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+    $payload = ['update_id' => 400, 'channel_post' => freshOfficialChannelPost(21)];
+    $this->postJson($uri, $payload, ['X-Telegram-Bot-Api-Secret-Token' => 'wrong'])->assertForbidden();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 401, 'edited_channel_post' => freshOfficialChannelPost(21, [
+        'edit_date' => now()->timestamp + 1, 'text' => 'edited',
+    ])], $headers)->assertNoContent();
+
+    Http::assertSentCount(2);
+    Http::assertSent(static fn (Request $request): bool => $request->url() === 'https://api.telegram.org/bot100002:sales-bot/editMessageReplyMarkup'
+        && $request->method() === 'POST' && $request->data() === [
+            'chat_id' => -1001234567890,
+            'message_id' => 21,
+            'reply_markup' => ['inline_keyboard' => [[['text' => '🚀 ورود به دناگیت', 'url' => 'https://t.me/DenaGateSalesBot']]]],
+        ]);
+    Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/setMessageReaction'));
+    expect($posts->latest()[0]['title'])->toBe('edited');
+});
+
+it('preserves manual markup and avoids editing albums, delayed posts and observed edits', function (array $extra): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    enableOfficialChannelButton();
+    Http::fake(['*' => Http::response(['ok' => true, 'result' => true])]);
+    $this->postJson('/api/telegram/sales/webhook', [
+        'update_id' => 410, 'channel_post' => freshOfficialChannelPost(22, $extra),
+    ], ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'])->assertNoContent();
+    Http::assertSentCount(1);
+    Http::assertNotSent(static fn (Request $request): bool => str_ends_with($request->url(), '/editMessageReplyMarkup'));
+    expect($posts->latest()[0]['title'])->toBe('عنوان 22');
+})->with([
+    [['reply_markup' => ['inline_keyboard' => [[['text' => 'Manual', 'url' => 'https://example.com']]]]]],
+    [['reply_markup' => null]],
+    [['media_group_id' => 'album-1']],
+    [['date' => 1]],
+    [['edit_date' => 2000000000]],
+]);
+
+it('uses the post identity as a one-shot fence even with another webhook update ID or prior edit', function (): void {
+    configureOfficialChannel(officialChannelRoot());
+    enableOfficialChannelButton();
+    config()->set('telegram.sales.channel_reaction', '');
+    Http::fake(['*' => Http::response(['ok' => true, 'result' => ['message_id' => 23]])]);
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+    $this->postJson($uri, ['update_id' => 420, 'channel_post' => freshOfficialChannelPost(23)], $headers)->assertNoContent();
+    // Simulate a lost webhook acknowledgement / failed receipt and redelivery.
+    DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 420)->update(['status' => 'failed']);
+    $this->postJson($uri, ['update_id' => 420, 'channel_post' => freshOfficialChannelPost(23)], $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 421, 'channel_post' => freshOfficialChannelPost(23)], $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 423, 'edited_channel_post' => freshOfficialChannelPost(24, [
+        'edit_date' => now()->timestamp + 1, 'reply_markup' => ['inline_keyboard' => [[['text' => 'Manual', 'url' => 'https://example.com']]]],
+    ])], $headers)->assertNoContent();
+    $this->postJson($uri, ['update_id' => 422, 'channel_post' => freshOfficialChannelPost(24)], $headers)->assertNoContent();
+    Http::assertSentCount(1);
+});
+
+it('does not send markup to other channels, historical imports, or with an invalid username or disabled switch', function (): void {
+    $root = officialChannelRoot();
+    $posts = configureOfficialChannel($root);
+    enableOfficialChannelButton();
+    config()->set('telegram.sales.channel_reaction', '');
+    Http::fake();
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+    $this->postJson($uri, ['update_id' => 430, 'channel_post' => freshOfficialChannelPost(25, ['chat' => officialChannelChat(-1009876543210)])], $headers)->assertNoContent();
+    expect($posts->import($root->id, officialChannelForward(26, ['text' => 'old'])))->toBeTrue();
+    config()->set('telegram.sales.bot_username', 'https://evil.example');
+    $this->postJson($uri, ['update_id' => 431, 'channel_post' => freshOfficialChannelPost(27)], $headers)->assertNoContent();
+    config()->set('telegram.sales.bot_username', 'DenaGateSalesBot');
+    config()->set('telegram.sales.channel_button_enabled', false);
+    $this->postJson($uri, ['update_id' => 432, 'channel_post' => freshOfficialChannelPost(28)], $headers)->assertNoContent();
+    config()->set('telegram.sales.channel_button_enabled', true);
+    $posts->configure($root->id, $posts->current(), null);
+    $this->postJson($uri, ['update_id' => 433, 'channel_post' => freshOfficialChannelPost(29)], $headers)->assertNoContent();
+    Http::assertNothingSent();
+});
+
+it('still records a media post and reacts if editing is forbidden or the button request times out', function (bool $timeout): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    enableOfficialChannelButton();
+    Http::fake(function (Request $request) use ($timeout) {
+        if (str_ends_with($request->url(), '/editMessageReplyMarkup')) {
+            if ($timeout) {
+                throw new ConnectionException('private token');
+            }
+
+            return Http::response(['ok' => false, 'description' => 'private response'], 400);
+        }
+
+        return Http::response(['ok' => true, 'result' => true]);
+    });
+    $warnings = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$warnings): void {
+        if ($event->level === 'warning' && str_starts_with($event->message, 'Official channel button')) {
+            $warnings[] = [$event->message, $event->context];
+        }
+    });
+    $payload = ['update_id' => 440, 'channel_post' => freshOfficialChannelPost(30, ['text' => null, 'caption' => 'Photo', 'photo' => [['file_id' => 'photo']]])];
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    expect($posts->latest()[0]['title'])->toBe('Photo')
+        ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 440)->value('status'))->toBe('processed')
+        ->and($warnings)->toBe($timeout
+            ? [['Official channel button unavailable.', ['exception_type' => ConnectionException::class]]]
+            : [['Official channel button rejected.', ['http_status' => 400]]]);
+    Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/setMessageReaction'));
+})->with([false, true]);
