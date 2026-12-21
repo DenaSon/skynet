@@ -48,6 +48,11 @@ final readonly class TelegramNotificationSender
 
     public function send(object $delivery): ?string
     {
+        // Historical jobs can outlive the retired producer. Never send them or read old content.
+        if ($delivery->event_type === 'ResellerAnnouncement') {
+            throw new NotificationUnavailable('announcement_retired');
+        }
+
         $userId = (int) $delivery->recipient_user_id;
         $bot = (string) $delivery->bot_key;
 
@@ -110,33 +115,6 @@ final readonly class TelegramNotificationSender
                 : app(CrmPrivateCampaignPilot::class)->message($userId, $bot, $chat, (string) $delivery->event_key);
             $keyboard = $button === null ? null : json_encode(['inline_keyboard' => [[$button]]], JSON_THROW_ON_ERROR);
             $this->text('sales', $chat, $text, $keyboard, notification: false, pilot: true, campaign: $campaign);
-
-            return null;
-        }
-
-        if ($delivery->event_type === 'ResellerAnnouncement') {
-            if ($bot !== 'sales'
-                || preg_match('/\\Areseller:ann:([1-9][0-9]*):user:([1-9][0-9]*)\\z/D',
-                    (string) $delivery->event_key, $matches) !== 1
-                || (int) $matches[2] !== $userId) {
-                throw new NotificationUnavailable('invalid_recipient');
-            }
-
-            $actor = $this->actors->handle($chat);
-            if ($actor === null || $actor->userId !== $userId
-                || ! in_array('reseller', $actor->roles, true)) {
-                throw new NotificationUnavailable('not_reseller');
-            }
-
-            $notice = DB::table('announcements')->where('id', (int) $matches[1])
-                ->where('status', 'reseller_sent')->first(['title', 'body']);
-            if ($notice === null) {
-                throw new NotificationUnavailable('announcement_unavailable');
-            }
-
-            $this->text('sales', $chat, '<b>📢 اطلاعیه ویژه نمایندگان دناگیت</b>'
-                ."\n\n<b>".TelegramUi::escape((string) $notice->title).'</b>'
-                ."\n\n".TelegramUi::escape((string) $notice->body), null, 'HTML', false);
 
             return null;
         }

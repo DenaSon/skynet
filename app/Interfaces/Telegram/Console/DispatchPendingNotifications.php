@@ -35,7 +35,8 @@ final class DispatchPendingNotifications extends Command
             }
 
             // An ambiguous one-shot customer message may already have been
-            // delivered. Operator retries cannot bypass its at-most-once fence.
+            // delivered. Operator retries cannot bypass its at-most-once fence
+            // or revive retired reseller announcements.
             $reset = DB::table('telegram_notification_deliveries')
                 ->where('id', (int) $retry)
                 ->whereNotIn('event_type', [AdminPendingReceiptFollowup::EVENT, AdminSubscriptionLinkResend::EVENT, CrmCampaign::EVENT, 'ResellerAnnouncement'])

@@ -351,14 +351,6 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     foreach (['show', 'connect', 'import', 'disconnect', 'apply:{token}'] as $name) {
         $expected['ADMIN'][] = 'callback:admin:channel:'.$name;
     }
-    // ANN-01: trusted-root management callbacks belong only to the Admin Bot.
-    foreach ([
-        'list:{page}', 'view:{id}', 'new', 'edit:{id}:{field}', 'save:{token}',
-        'prepare-new:{token}', 'commit:{token}', 'prepare:{id}:{action}', 'apply:{token}', 'cancel',
-        'reseller:new', 'reseller:prepare:{token}', 'reseller:commit:{token}',
-    ] as $name) {
-        $expected['ADMIN'][] = 'callback:admin:ann:'.$name;
-    }
     // Root-only wallet corrections stay separated from wallet-detail wildcards.
     $expected['ADMIN'][] = 'callback:finance:reverse:list:{user}:{page}';
     $expected['ADMIN'][] = 'callback:finance:reverse:prepare:{user}:{topup}';
@@ -492,8 +484,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     sort($all);
 
     expect($legacy)->toBe($all)
-        ->and(count($legacy))->toBe(442)
-        ->and(count(array_unique($legacy)))->toBe(442);
+        ->and(count($legacy))->toBe(429)
+        ->and(count(array_unique($legacy)))->toBe(429);
 });
 
 it('keeps Sales identity, navigation and buyer routes isolated from Admin callbacks', function (): void {

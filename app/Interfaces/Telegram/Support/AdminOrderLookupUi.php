@@ -261,8 +261,6 @@ final readonly class AdminOrderLookupUi
         }
 
         Cache::forget('admin:accounting:draft:'.$root);
-        Cache::forget('admin:ann:draft:'.$root);
-        Cache::forget('admin:ann:transition:'.$root);
         Cache::forget('admin:sales-welcome:draft:'.$telegramId);
         Cache::forget('nw03:hostDraft:'.$root);
         Cache::forget('nw03:confirm:'.$root);

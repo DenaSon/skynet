@@ -29,6 +29,26 @@ Acceptance: member/reseller home priority and visibility, configured-empty and d
 
 ## CHANNEL-03 — old feature retirement (separate approval)
 
+**Subsequent operator-approved CHANNEL-03 candidate:** the historical status checkpoint below predates this phase. CHANNEL-02 source CI passed ([PR #811](https://github.com/DenaSon/skynet/pull/811), [run 50693930126](https://github.com/DenaSon/skynet/actions/runs/50693930126)); not yet merged.
+
+Remove the old Admin Control Panel menu, all legacy management/broadcast callbacks, Admin text/draft handling, Sales legacy read/write Actions and reseller enqueue adapter; delete only tests for removed behavior. Keep the CHANNEL-02 Sales channel UI and old Sales navigation aliases. CRM campaigns, preview/CTA templates, recurring and transactional notifications remain independent and unchanged.
+
+Keep the historical `announcements` migration/table and all delivery evidence. No new migration or dependency. Existing serialized jobs use the shared `DispatchTelegramNotification` class and remain deserializable. A due historical reseller event can be claimed by the existing scheduler or a delayed job, but the sender rejects it before recipient lookup or network access; the job records `unavailable / announcement_retired`. Already sent, uncertain (sending), dead and other terminal rows are not rewritten. Retain the one-shot state fence and explicit manual-retry prohibition for this event, including during a rolling deployment. Never automatically replay or delete an uncertain historical send.
+
+### Required release order and pre-merge checks
+
+1. Merge and deploy CHANNEL-02 (#811) after live CHANNEL-01 acceptance; verify the new menu and real post links.
+2. Stop using old Admin announcement actions, including previously opened confirmations. Allow the existing queue to drain; check the read-only count by state in Production:
+
+   ```bash
+   php artisan tinker --execute='dump(DB::table("telegram_notification_deliveries")->where("event_type", "ResellerAnnouncement")->selectRaw("state, COUNT(*) AS total")->groupBy("state")->pluck("total", "state")->all());'
+   ```
+
+3. Pending, processing and sending must be zero (or individually investigated and resolved with operator approval; do not replay ambiguous sends). Check the deployed web/queue processes are not running old announcement requests at cutover; refresh workers on deployment. Do not clear global notification queues or disable CRM.
+4. Merge CHANNEL-03 only after green CI against the intended base and the checks above. Verify the old Admin menu is gone and ordinary Sales, official channel and CRM delivery still work. Code-only rollback retains both schemas and history; do not drop populated tables or requeue retired deliveries.
+
+Acceptance: exact Admin/Sales router isolation, Admin control panel without old announcement management, zero Telegram traffic from stale pending/recoverable reseller events, unchanged terminal/ambiguous evidence, manual retry denied, CRM recovery remains independent. Existing CHANNEL-02 and CRM tests remain required.
+
 Retire old Admin public and reseller announcements, after disabling new sends and verifying old queued/in-progress deliveries are drained or resolved. Keep historical data, migrations, unrelated notification paths and independently managed CRM campaigns. Remove obsolete code, routes and tests only after dependency review.
 
 Status: CHANNEL-01 source CI passed ([PR #810](https://github.com/DenaSon/skynet/pull/810), [run 50692985470](https://github.com/DenaSon/skynet/actions/runs/50692985470)) and merged as `04fabc46`. Deployment, migration, webhook registration and live Telegram acceptance are not independently verified. CHANNEL-02 candidate; CHANNEL-03 not started.

@@ -310,10 +310,10 @@ it('shows root-only control panel routes in Inline and persistent menus without 
                 && ($buttons[1][1]['text'] ?? null) === ReplyMenuLabels::REPORTS
                 && ($buttons[2][0]['callback_data'] ?? null) === 'admin:rwbackup:list:1'
                 && ($buttons[2][1]['callback_data'] ?? null) === 'menu:admin:roles'
-                && ($buttons[3][0]['callback_data'] ?? null) === 'admin:ann:list:1'
-                && ($buttons[4][0]['callback_data'] ?? null) === 'syslog:list:all:1'
-                && ($buttons[5][0]['callback_data'] ?? null) === 'admin:welcome:show'
-                && ($buttons[6][0]['callback_data'] ?? null) === 'menu:admin';
+                && ($buttons[3][0]['callback_data'] ?? null) === 'syslog:list:all:1'
+                && ($buttons[4][0]['callback_data'] ?? null) === 'admin:welcome:show'
+                && ($buttons[5][0]['callback_data'] ?? null) === 'menu:admin'
+                && count($buttons) === 6;
         }, index: 1);
     $bot->hearText(ReplyMenuLabels::CONTROL_PANEL)->reply()
         ->assertReplyText("⚙️ کنترل پنل\n\nبخش موردنظر را انتخاب کنید.");

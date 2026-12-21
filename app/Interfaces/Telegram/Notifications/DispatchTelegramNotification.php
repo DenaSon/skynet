@@ -73,6 +73,7 @@ final class DispatchTelegramNotification implements ShouldQueue
 
         // Filtering group messages also fence ambiguous transport/crashes.
         // Only explicit Telegram rejection permits a subsequent attempt.
+        // Keep the historical reseller event fenced during rolling deployments.
         $campaign = $row->event_type === CrmCampaign::EVENT;
         $state = $campaign || $filtering || in_array($row->event_type, ['ResellerAnnouncement', AdminSubscriptionLinkResend::EVENT, CrmPrivateCampaignPilot::EVENT], true)
             ? 'sending' : 'processing';
