@@ -10,8 +10,13 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\OfficialChannelPosts;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Properties\ChatType;
@@ -28,7 +33,9 @@ beforeEach(function (): void {
         'telegram.sales.enabled' => true,
         'telegram.sales.token' => '100002:sales-bot',
         'telegram.sales.webhook_secret' => 'sales-secret',
+        'telegram.sales.channel_reaction' => '❤',
     ]);
+    Http::preventStrayRequests();
 });
 
 function officialChannelRoot(): User
@@ -163,6 +170,7 @@ it('isolates authenticated Sales channel updates from the normal router and cont
     $uri = '/api/telegram/sales/webhook';
     $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
     $payload = ['update_id' => 100, 'channel_post' => officialChannelPost(1)];
+    Http::fake(['https://api.telegram.org/bot100002:sales-bot/setMessageReaction' => Http::response(['ok' => true, 'result' => true])]);
 
     $this->postJson($uri, $payload, ['X-Telegram-Bot-Api-Secret-Token' => 'wrong'])->assertForbidden();
     $this->postJson($uri, $payload, $headers)->assertNoContent();
@@ -176,6 +184,14 @@ it('isolates authenticated Sales channel updates from the normal router and cont
         ->and($posts->latest()[0]['title'])->toBe('ویرایش‌شده')
         ->and(DB::table('official_channel_posts')->count())->toBe(1)
         ->and(DB::table('telegram_bot_contacts')->count())->toBe(0);
+    Http::assertSentCount(1);
+    Http::assertSent(static fn (Request $request): bool => $request->url() === 'https://api.telegram.org/bot100002:sales-bot/setMessageReaction'
+        && $request->method() === 'POST'
+        && $request->data() === [
+            'chat_id' => -1001234567890,
+            'message_id' => 1,
+            'reaction' => [['type' => 'emoji', 'emoji' => '❤']],
+        ]);
 });
 
 it('keeps the webhook safe before migration and only claims the scoped channel update', function (): void {
@@ -185,6 +201,7 @@ it('keeps the webhook safe before migration and only claims the scoped channel u
     ], ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'])->assertNoContent();
 
     expect(app(OfficialChannelPosts::class)->latest())->toBe([]);
+    Http::assertNothingSent();
 });
 
 it('requires a private root confirmation and explicit import mode on the Admin bot', function (): void {
@@ -230,4 +247,108 @@ it('requires a private root confirmation and explicit import mode on the Admin b
     $root->removeRole('super-admin');
     $this->postJson($uri, ['update_id' => 203, 'message' => officialChannelForward(11, ['text' => 'unauthorized'])], $headers)->assertNoContent();
     expect($posts->latest())->toHaveCount(1);
+});
+
+it('reacts to new media even without a title and uses the configured emoji', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    config()->set('telegram.sales.channel_reaction', '🔥');
+    Http::fake(['https://api.telegram.org/bot100002:sales-bot/setMessageReaction' => Http::response(['ok' => true, 'result' => true])]);
+
+    $this->postJson('/api/telegram/sales/webhook', [
+        'update_id' => 300,
+        'channel_post' => officialChannelPost(7, ['text' => null, 'photo' => [['file_id' => 'test-photo']]]),
+    ], ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'])->assertNoContent();
+
+    expect($posts->latest())->toBe([])
+        ->and(DB::table('official_channel_posts')->where('message_id', 7)->exists())->toBeTrue();
+    Http::assertSentCount(1);
+    Http::assertSent(static fn (Request $request): bool => $request['message_id'] === 7
+        && $request['reaction'] === [['type' => 'emoji', 'emoji' => '🔥']]);
+});
+
+it('never reacts to a foreign or disconnected channel, invalid post, edit, or historical import', function (): void {
+    $root = officialChannelRoot();
+    $posts = configureOfficialChannel($root);
+    Http::fake();
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+
+    foreach ([
+        officialChannelPost(1, ['chat' => officialChannelChat(-1009876543210)]),
+        officialChannelPost(2, ['chat' => officialChannelChat(username: 'another_channel')]),
+        officialChannelPost(0),
+        officialChannelPost(4, ['date' => 0]),
+    ] as $i => $post) {
+        $this->postJson($uri, ['update_id' => 310 + $i, 'channel_post' => $post], $headers)->assertNoContent();
+    }
+
+    $this->postJson($uri, ['update_id' => 320, 'edited_channel_post' => officialChannelPost(5)], $headers)->assertNoContent();
+    expect($posts->import($root->id, officialChannelForward(6, ['caption' => 'مطلب قدیمی'])))->toBeTrue();
+    $posts->configure($root->id, $posts->current(), null);
+    $this->postJson($uri, ['update_id' => 321, 'channel_post' => officialChannelPost(7)], $headers)->assertNoContent();
+
+    expect(DB::table('official_channel_posts')->orderBy('message_id')->pluck('message_id')->all())->toBe([5, 6]);
+    Http::assertNothingSent();
+});
+
+it('can disable automatic reactions independently of channel intake', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    config()->set('telegram.sales.channel_reaction', '');
+    Http::fake();
+
+    $this->postJson('/api/telegram/sales/webhook', [
+        'update_id' => 330, 'channel_post' => officialChannelPost(8),
+    ], ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'])->assertNoContent();
+
+    expect($posts->latest()[0]['title'])->toBe('عنوان 8');
+    Http::assertNothingSent();
+});
+
+it('keeps durable intake and acknowledges once even when Telegram rejects the reaction', function (int $status): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    Http::fake(['https://api.telegram.org/bot100002:sales-bot/setMessageReaction' => Http::response([
+        'ok' => false, 'description' => 'private Telegram response',
+    ], $status)]);
+    $warnings = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$warnings): void {
+        if ($event->level === 'warning' && str_starts_with($event->message, 'Official channel reaction')) {
+            $warnings[] = [$event->message, $event->context];
+        }
+    });
+    $payload = ['update_id' => 340, 'channel_post' => officialChannelPost(9)];
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    expect($posts->latest()[0]['title'])->toBe('عنوان 9')
+        ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 340)->value('status'))->toBe('processed');
+    Http::assertSentCount(1);
+    expect($warnings)->toBe([['Official channel reaction rejected.', ['http_status' => $status]]]);
+})->with([400, 429, 503]);
+
+it('does not replay intake or leak credentials when the reaction transport fails', function (): void {
+    $posts = configureOfficialChannel(officialChannelRoot());
+    $attempts = 0;
+    Http::fake(function () use (&$attempts): never {
+        $attempts++;
+
+        throw new ConnectionException('private token 100002:sales-bot');
+    });
+    $warnings = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$warnings): void {
+        if ($event->level === 'warning' && str_starts_with($event->message, 'Official channel reaction')) {
+            $warnings[] = [$event->message, $event->context];
+        }
+    });
+    $payload = ['update_id' => 350, 'channel_post' => officialChannelPost(10)];
+    $uri = '/api/telegram/sales/webhook';
+    $headers = ['X-Telegram-Bot-Api-Secret-Token' => 'sales-secret'];
+
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    $this->postJson($uri, $payload, $headers)->assertNoContent();
+    expect($posts->latest()[0]['title'])->toBe('عنوان 10')
+        ->and($attempts)->toBe(1)
+        ->and(DB::table('telegram_updates')->where('bot_key', 'sales')->where('update_id', 350)->value('status'))->toBe('processed');
+    expect($warnings)->toBe([['Official channel reaction unavailable.', ['exception_type' => ConnectionException::class]]]);
 });
