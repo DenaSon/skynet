@@ -119,7 +119,6 @@ it('fails closed without configuration and does not pay more candidates than exp
     expect(DB::table('billing_journals')->count())->toBe(0);
 });
 
-
 it('rolls back both sides if the Yalda ledger posting fails and allows a safe retry', function (): void {
     $member = Fixture::member();
     for ($i = 0; $i < 5; $i++) {
