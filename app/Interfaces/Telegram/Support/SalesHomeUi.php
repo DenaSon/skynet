@@ -16,6 +16,7 @@ use App\Modules\Onboarding\Application\JoinFromTelegram;
 use App\Modules\Provisioning\Application\CheckPlanSquadReadiness;
 use App\Modules\Provisioning\Application\ListMyServices;
 use App\Modules\Referral\Application\GetReferralInvite;
+use App\Modules\Referral\Application\YaldaReferralWindow;
 use App\Modules\Sales\Application\ListQuotedPresets;
 use App\Modules\Sales\Application\OfficialChannelPosts;
 use App\Modules\Sales\Application\QuotedPreset;
@@ -117,9 +118,15 @@ final readonly class SalesHomeUi
             }
         }
 
+        $yalda = $isReseller && $this->hasYaldaResellerOffer($actor->userId);
+        $yaldaLines = $yalda ? ['<b>🍉 جشنواره یلدایی نمایندگان</b>', 'تخفیف ویژه خرید سرویس: <b>۵۰٪</b>'] : [];
+        if ($yalda && config('billing.topups_enabled', false) === true) {
+            $yaldaLines[] = '🎁 هر شارژ بیش از یک میلیون تومان: ۱۰٪ اعتبار اضافه';
+        }
+
         $keyboard = InlineKeyboardMarkup::make()
             ->addRow(
-                InlineKeyboardButton::make('🟢 خرید سرویس', callback_data: 'sales:buy', style: ButtonStyle::SUCCESS),
+                InlineKeyboardButton::make($yalda ? '🍉 خرید با ۵۰٪ تخفیف' : '🟢 خرید سرویس', callback_data: 'sales:buy', style: ButtonStyle::SUCCESS),
                 InlineKeyboardButton::make('📋 سرویس‌های من', callback_data: 'sales:subs:list:0', style: ButtonStyle::PRIMARY),
             );
         if ($isReseller) {
@@ -179,7 +186,8 @@ final readonly class SalesHomeUi
         $homeText = '<b>🏠 صفحه اصلی DenaGate</b>'
             .($customWelcome === null ? '' : "\n\n".$customWelcome)
             ."\n\nنوع حساب: <b>".$this->salesRole($actor).'</b>'
-            .$walletLine;
+            .$walletLine
+            .($yaldaLines === [] ? '' : "\n\n".implode("\n", $yaldaLines));
 
         // A Rich Message can include its own interactive buttons AND the
         // persistent reply keyboard. Keep the existing two-message native
@@ -193,7 +201,8 @@ final readonly class SalesHomeUi
 
             $richHtml = '<h4>🏠 صفحه اصلی DenaGate</h4>'.$paragraphs
                 .'<p>نوع حساب: <b>'.$this->salesRole($actor).'</b></p>'
-                .($walletLine === '' ? '' : '<p>'.trim($walletLine).'</p>');
+                .($walletLine === '' ? '' : '<p>'.trim($walletLine).'</p>')
+                .($yaldaLines === [] ? '' : '<p>'.implode('</p><p>', $yaldaLines).'</p>');
 
             foreach ($keyboard->inline_keyboard as $row) {
                 $richHtml .= '<tg-button-row>';
@@ -241,6 +250,24 @@ final readonly class SalesHomeUi
         }
 
         $this->render($bot, $homeText, $keyboard, false);
+    }
+
+    /** Seasonal copy only; do not advertise a rate that the published quotes do not support. */
+    private function hasYaldaResellerOffer(int $buyerId): bool
+    {
+        if (YaldaReferralWindow::configured()?->active() !== true) {
+            return false;
+        }
+
+        try {
+            $presets = $this->catalog->handle($buyerId);
+
+            return $presets !== [] && array_all($presets, static fn (QuotedPreset $entry): bool => $entry->quote->discountPercent === 50);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return false;
+        }
     }
 
     /**

@@ -1,3 +1,7 @@
+## YALDA-03 — seasonal reseller Home (2026-12-21; operator-approved source candidate)
+
+[Scoped presentation change](072-YALDA-2026.md): show Yalda copy and discounted Buy label only during the existing window with current 50% buyer-quoted preset tariffs. Preserve all navigation and financial behavior; expiry restores presentation, not pricing. Live Telegram acceptance remains separate.
+
 ## YALDA-02 — CRM messaging (2026-12-21; operator-approved source candidate)
 
 Add two editable Yalda CRM templates, existing Sales invite/top-up callbacks and reseller-only recipient selection using the existing authorized cohort. No financial, pricing, schema or queue changes; the 10% bonus is manual. [Scope and release gates](072-YALDA-2026.md). CI and actual delivery remain separate.
