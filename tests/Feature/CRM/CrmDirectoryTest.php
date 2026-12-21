@@ -3063,7 +3063,7 @@ it('previews the complete filtered campaign audience and simulates without sendi
     Http::assertNothingSent();
 });
 
-it('queues the real CRM pilot once for the verified owner only and refuses a relink', function (bool $relinked): void {
+it('queues the real CRM pilot once for the verified owner only and refuses a relink', function (bool $relinked, string $action): void {
     config()->set('telegram_notifications.enabled', true);
     config()->set('telegram.sales.enabled', true);
     config()->set('telegram.sales.token', 'synthetic-sales-token');
@@ -3079,10 +3079,10 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
     expect(preg_match('/wire:snapshot="([^"]+)"/', $get(), $matches))->toBe(1);
 
     $snapshot = htmlspecialchars_decode($matches[1], ENT_QUOTES);
-    $send = function (string $snapshot, string $method = 'sendPrivateCampaignPilot') use ($url) {
+    $send = function (string $snapshot, string $method = 'sendPrivateCampaignPilot') use ($url, $action) {
         return $this->postJson($url, ['components' => [[
             'snapshot' => $snapshot,
-            'updates' => (object) ['campaignPreviewOpen' => true, 'campaignText' => 'متن تست', 'campaignAction' => 'buy_service'],
+            'updates' => (object) ['campaignPreviewOpen' => true, 'campaignText' => 'متن تست', 'campaignAction' => $action],
             'calls' => [['path' => '', 'method' => $method, 'params' => []]],
         ]]], ['X-Livewire' => 'true'])->assertOk();
     };
@@ -3115,16 +3115,14 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
     } else {
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => (int) $request['chat_id'] === 997101 && $request['text'] === 'متن تست'
-            && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0] === [
-                'text' => 'خرید سرویس', 'callback_data' => 'sales:buy', 'style' => 'success',
-            ]);
+            && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0] === CampaignMessage::button($action, 'auto'));
         expect(DB::table('telegram_notification_deliveries')->where('id', $id)->value('state'))->toBe('sent');
         $status = $send($queued->json('components.0.snapshot'), 'refreshPilotStatus');
         expect($status->json('components.0.effects.html'))->toContain('تلگرام ارسال پیام آزمایشی را تأیید کرد.');
         $send($status->json('components.0.snapshot'));
         expect(DB::table('telegram_notification_deliveries')->count())->toBe(2);
     }
-})->with(['same contact' => false, 'changed contact' => true]);
+})->with(['same contact' => [false, 'buy_service'], 'changed contact' => [true, 'buy_service'], 'Yalda invite' => [false, 'invite'], 'Yalda credit' => [false, 'credit']]);
 
 it('allows a new private preview after a failure without replaying the old request', function (int $code, string $failure): void {
     config()->set('telegram_notifications.enabled', true);
@@ -3232,6 +3230,64 @@ it('binds confirmation to fresh preview, audience, text and scope and stops the 
     Http::assertNothingSent();
 });
 
+it('keeps Yalda templates and campaign cohorts separate through confirmation and delivery', function (string $template, string $audience, string $action, int $recipientIndex, string $newRole, string $previewAudience, array $button): void {
+    [$root, $contacts] = crmBroadcastFixture(3);
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+    $html = $this->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent();
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $post = fn ($snapshot, $method, $updates = []) => $this->postJson($url, ['components' => [[
+        'snapshot' => $snapshot,
+        'updates' => (object) $updates,
+        'calls' => [['path' => '', 'method' => $method, 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+
+    $recipient = array_keys($contacts)[$recipientIndex];
+    [, $templateAction, $text] = CampaignMessage::TEMPLATES[$template];
+    expect($templateAction)->toBe($action)
+        ->and(CampaignMessage::button($action, 'auto'))->toBe($button);
+    $applied = $post(htmlspecialchars_decode($matches[1], ENT_QUOTES), 'applyCampaignTemplate', [
+        'campaignPreviewOpen' => true, 'campaignAudience' => $audience, 'campaignTemplate' => $template, 'search' => 'Audience 1',
+    ]);
+    $data = json_decode($applied->json('components.0.snapshot'), true)['data'];
+    expect($data['campaignText'])->toBe($text)
+        ->and($data['campaignAction'])->toBe($action)
+        ->and($data['campaignAudience'])->toBe($audience);
+    $preview = $post($applied->json('components.0.snapshot'), 'previewCampaign');
+    expect($preview->json('components.0.effects.html'))->toContain($previewAudience, 'تأیید ارسال به ۱ نفر', 'دکمهٔ پیش‌نمایش: '.$button['text']);
+    expect(DB::table('crm_campaigns')->count())->toBe(0);
+    $snapshot = $preview->json('components.0.snapshot');
+    $post($snapshot, 'confirmCampaign', ['campaignAudience' => 'all']);
+    expect(DB::table('crm_campaigns')->count())->toBe(0);
+    $post($snapshot, 'confirmCampaign');
+    expect(DB::table('crm_campaigns')->sole()->audience)->toBe($audience);
+    $row = DB::table('telegram_notification_deliveries')->sole();
+    expect((int) $row->recipient_user_id)->toBe($recipient)
+        ->and(app(CrmCampaign::class)->message($row, $contacts[$recipient]))->toBe([$text, $button]);
+
+    User::query()->findOrFail($recipient)->syncRoles([$newRole]);
+    (new DispatchTelegramNotification((int) $row->id))->handle(app(TelegramNotificationSender::class));
+    expect(DB::table('telegram_notification_deliveries')->where('id', $row->id)->value('last_failure'))->toBe('invalid_recipient');
+    Http::assertNothingSent();
+})->with([
+    'members' => ['yalda_members', 'filtered', 'invite', 0, 'reseller', 'مشتریان فیلترشده', ['text' => '🎁 دریافت لینک دعوت', 'callback_data' => 'sales:invite', 'style' => 'success']],
+    'resellers' => ['yalda_resellers', 'resellers', 'credit', 2, 'member', 'فقط نمایندگان · بدون اعمال فیلتر', ['text' => 'افزایش اعتبار', 'callback_data' => 'sales:wallet:topup', 'style' => 'success']],
+]);
+
+it('uses only active reachable reseller accounts for the reseller campaign audience', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(3);
+    crm01bUser('reseller', ['is_active' => false]);
+    crm01bUser('reseller');
+    $reader = app(PreviewCrmCampaignAudience::class);
+    $counts = $reader->handle($root->id, crm01bFilters(['search' => 'no match']), resellersOnly: true);
+    expect($counts['total'])->toBe(3)
+        ->and($counts['inactive'])->toBe(1)
+        ->and($counts['unreachable'])->toBe(1)
+        ->and($counts['contacts'])->toBe(array_slice($contacts, -1, 1, true));
+    expect(fn () => $reader->handle(array_key_first($contacts), crm01bFilters(), resellersOnly: true))->toThrow(AuthorizationException::class);
+    Http::assertNothingSent();
+});
+
 it('paces recovered campaign sends, rechecks links and refuses uncertain retries', function (): void {
     [$root, $contacts] = crmBroadcastFixture(8);
     $campaign = app(CrmCampaign::class);
@@ -3308,7 +3364,7 @@ it('keeps the approved campaign keyboard identical in private and queued message
     ]]);
     DB::table('crm_campaigns')->update(['message' => encrypt('قدیمی', false), 'buy' => true]);
     expect($campaign->message($row, 882001))->toBe(['قدیمی', CampaignMessage::button('buy_service', 'auto')]);
-    expect(CampaignMessage::TEMPLATES)->toHaveCount(7);
+    expect(CampaignMessage::TEMPLATES)->toHaveCount(9);
     foreach (CampaignMessage::BUTTONS as $key => [$label, $callback, $style]) {
         expect(CampaignMessage::button($key, 'auto'))->toBe(['text' => $label, 'callback_data' => $callback, 'style' => $style]);
     }

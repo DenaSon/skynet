@@ -31,7 +31,7 @@ final readonly class CrmCampaign
             throw ValidationException::withMessages(['campaignPreview' => 'ارسال گروهی در حال حاضر فعال نیست.']);
         }
         if ($contacts === [] || count($contacts) > ReadCrmDirectory::EXPORT_LIMIT
-            || ! in_array($audience, ['filtered', 'all'], true) || trim($text) === '' || mb_strlen($text) > 4096) {
+            || ! in_array($audience, ['filtered', 'all', 'resellers'], true) || trim($text) === '' || mb_strlen($text) > 4096) {
             throw ValidationException::withMessages(['campaignPreview' => 'پیام یا فهرست گیرندگان معتبر نیست.']);
         }
 
@@ -139,8 +139,8 @@ final readonly class CrmCampaign
         try {
             $directory = app(ReadCrmDirectory::class);
             $actor = (int) $campaign->actor_id;
-            $allowed = $directory->commercialAccounts($actor, false)->where('users.id', $user)->where('users.is_active', true)->exists()
-                || ($campaign->audience === 'all' && $directory->commercialAccounts($actor, true)->where('users.id', $user)->where('users.is_active', true)->exists());
+            $allowed = (in_array($campaign->audience, ['filtered', 'all'], true) && $directory->commercialAccounts($actor, false)->where('users.id', $user)->where('users.is_active', true)->exists())
+                || (in_array($campaign->audience, ['resellers', 'all'], true) && $directory->commercialAccounts($actor, true)->where('users.id', $user)->where('users.is_active', true)->exists());
         } catch (AuthorizationException) {
             throw new NotificationUnavailable('not_authorized');
         }

@@ -427,7 +427,7 @@ final class Shell extends Component
         $this->resetErrorBag(['campaignPreview', 'campaignText', 'campaignAction', 'campaignSchedule', 'campaignCooldownDays']);
         $this->validateCampaignMessage();
         $this->validate([
-            'campaignAudience' => 'required|in:filtered,all',
+            'campaignAudience' => 'required|in:filtered,all,resellers',
             'campaignSchedule' => 'required|in:none,now,in_24h,stopped',
             'campaignCooldownDays' => 'required|in:1,3,7',
         ], [
@@ -440,7 +440,7 @@ final class Shell extends Component
         try {
             $filters = $this->directoryFilters();
             unset($filters['page']);
-            $audience = app(PreviewCrmCampaignAudience::class)->handle($actorId, $filters, $this->campaignAudience === 'all');
+            $audience = app(PreviewCrmCampaignAudience::class)->handle($actorId, $filters, all: $this->campaignAudience === 'all', resellersOnly: $this->campaignAudience === 'resellers');
         } catch (ValidationException $exception) {
             $this->addError('campaignPreview', $exception->errors()['export'][0] ?? $exception->errors()['provider'][0] ?? 'فیلترهای مخاطبان معتبر نیستند.');
 

@@ -1,3 +1,7 @@
+## YALDA-02 — CRM messaging (2026-12-21; operator-approved)
+
+Implement only the [approved CRM scope](072-YALDA-2026.md): member/referral and reseller/recharge templates, reseller-only recipient scope, existing preview and explicit delivery confirmation. Operator manages tariffs and manual extra credit separately; no automated financial operation or live send in source work.
+
 ## CHANNEL — official channel announcements and tutorials (2026-12-21; operator-approved)
 
 [Approved three-phase scope](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md): CHANNEL-01 connection and intake (merged #810; live channel acceptance pending); CHANNEL-02 Sales UI (candidate); CHANNEL-03 legacy announcement and reseller-send retirement while retaining CRM campaigns. Each phase requires independent review and approval.

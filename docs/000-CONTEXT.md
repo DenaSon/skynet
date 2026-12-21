@@ -1,3 +1,7 @@
+## YALDA-02 — CRM messaging (2026-12-21; operator-approved source candidate)
+
+Add two editable Yalda CRM templates, existing Sales invite/top-up callbacks and reseller-only recipient selection using the existing authorized cohort. No financial, pricing, schema or queue changes; the 10% bonus is manual. [Scope and release gates](072-YALDA-2026.md). CI and actual delivery remain separate.
+
 ## Official channel foundation (2026-12-21; operator-approved)
 
 CHANNEL-01 of the [three-phase announcements replacement](070-OFFICIAL-CHANNEL-ANNOUNCEMENTS.md) merged via #810 with green source CI; real channel setup and Telegram acceptance remain pending. CHANNEL-02 candidate replaces the customer list and both Sales menu entries with official channel links, retaining stale callbacks as navigation and preserving old Admin/reseller delivery infrastructure and CRM campaigns. No new migrations or dependencies.
