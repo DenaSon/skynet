@@ -499,6 +499,75 @@ it('gives Sales resellers truthful custom-plan guidance without unlocking financ
     Http::assertNothingSent();
 });
 
+it('shows Yalda only on reseller Home while the configured window and published 50 percent offers are valid', function (): void {
+    config()->set([
+        'referral.yalda_start_at' => '2026-12-21T12:09:55Z',
+        'billing.topups_enabled' => true,
+    ]);
+    $this->travelTo(now('UTC')->setDate(2026, 12, 21)->setTime(12, 9, 54));
+    $root = sb02Root();
+    $plan = sb02Plan($root, 'yalda-50', discount: 50);
+    $reseller = User::factory()->create();
+    $reseller->assignRole('reseller');
+    $bot = sb02Bot(977031, $reseller);
+    $normalHome = static fn (Request $request): bool => str_contains(sb02RichHtml($request), '🟢 خرید سرویس')
+        && ! str_contains(sb02RichHtml($request), 'جشنواره یلدایی نمایندگان')
+        && ! str_contains(sb02RichHtml($request), 'خرید با ۵۰٪ تخفیف');
+
+    $bot->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    $this->travel(1)->seconds();
+    $bot->hearText('/start')->reply()
+        ->assertCalled('sendRichMessage', 1)
+        ->assertRaw(static function (Request $request): bool {
+            $html = sb02RichHtml($request);
+
+            return str_contains($html, '🍉 جشنواره یلدایی نمایندگان')
+                && str_contains($html, '🎁 هر شارژ بیش از یک میلیون تومان: ۱۰٪ اعتبار اضافه')
+                && str_contains($html, 'data="sales:buy">🍉 خرید با ۵۰٪ تخفیف</tg-button>')
+                && str_contains($html, 'data="sales:subs:list:0"')
+                && str_contains($html, 'data="sales:wallet"')
+                && str_contains($html, 'data="menu:builder"');
+        }, index: 0);
+    $bot->hearCallbackQueryData('sales:home')->reply()->assertRaw(static function (Request $request): bool {
+        $body = FakeNutgram::getActualData($request);
+        $markup = is_string($body['reply_markup'])
+            ? json_decode($body['reply_markup'], true, flags: JSON_THROW_ON_ERROR)
+            : $body['reply_markup'];
+        $buy = $markup['inline_keyboard'][0][0];
+
+        return str_contains($body['text'], '🍉 جشنواره یلدایی نمایندگان')
+            && $buy['text'] === '🍉 خرید با ۵۰٪ تخفیف'
+            && $buy['callback_data'] === 'sales:buy'
+            && $buy['style'] === 'success';
+    }, index: 1);
+
+    $member = User::factory()->create();
+    sb02Bot(977032, $member)->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    config()->set('billing.topups_enabled', false);
+    $bot->hearText('/start')->reply()->assertRaw(static fn (Request $request): bool => str_contains(sb02RichHtml($request), 'خرید با ۵۰٪ تخفیف')
+        && ! str_contains(sb02RichHtml($request), '۱۰٪ اعتبار اضافه'), index: 0);
+    DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['status' => 'inactive']);
+    $bot->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['status' => 'active']);
+
+    // Reverting live pricing during the window hides the advertised discount.
+    DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['reseller_discount_percent' => 35]);
+    $bot->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    DB::table('sales_plan_prices')->where('plan_id', $plan)->update(['reseller_discount_percent' => 50]);
+
+    $second = sb02Plan($root, 'yalda-mixed', discount: 35);
+    $bot->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    DB::table('sales_plan_prices')->where('plan_id', $second)->update(['reseller_discount_percent' => 50]);
+
+    // The exclusive expiry removes the festive presentation even if tariffs
+    // have not yet been restored. Old messages retain safe original callbacks.
+    $this->travelTo(now('UTC')->setDate(2026, 12, 23)->setTime(12, 9, 55));
+    $bot->hearText('/start')->reply()->assertRaw($normalHome, index: 0);
+    expect(DB::table('sales_orders')->count())->toBe(0)
+        ->and(DB::table('billing_journals')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
 it('shows real Sales main navigation and keeps bounded buyer-quoted ready plans under Buy', function (): void {
     sb02SalesWebhookContext();
     config()->set('services.remnawave.squad_bindings_live_verified', true);
