@@ -6,10 +6,8 @@ namespace App\Modules\Referral\Application;
 
 use App\Modules\Billing\Application\CreditReferralReward;
 use App\Modules\Identity\Application\AssertReferralMember;
-use App\Modules\Identity\Infrastructure\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /** Immutable signup attribution and existing balanced referral ledger only. */
@@ -19,7 +17,7 @@ final class YaldaReferralCampaign
     public function progress(int $userId): ?array
     {
         $window = YaldaReferralWindow::configured();
-        if ($window === null || ! $window->started() || ! $this->members()->whereKey($userId)->exists()) {
+        if ($window === null || ! $window->started() || ! app(AssertReferralMember::class)->eligibleIds()->where('users.id', $userId)->exists()) {
             return null;
         }
 
@@ -37,7 +35,7 @@ final class YaldaReferralCampaign
         }
 
         $rows = $this->invites($window)
-            ->whereIn('referrer_user_id', $this->members()->select('users.id'))
+            ->whereIn('referrer_user_id', app(AssertReferralMember::class)->eligibleIds())
             ->selectRaw('referrer_user_id, COUNT(*) AS invited_count')
             ->groupBy('referrer_user_id')->havingRaw('COUNT(*) >= ?', [YaldaReferralWindow::REQUIRED_INVITES])
             ->orderBy('referrer_user_id')->get();
@@ -99,21 +97,12 @@ final class YaldaReferralCampaign
         }, 3);
     }
 
-    private function invites(YaldaReferralWindow $window): QueryBuilder
+    private function invites(YaldaReferralWindow $window): Builder
     {
         return DB::table('referrals')->where('created_at', '>=', $window->start)->where('created_at', '<', $window->end)
             ->where('created_at', '<=', now()->utc()->format('Y-m-d H:i:s'))
             ->whereColumn('referrer_user_id', '!=', 'invited_user_id')
-            ->whereIn('invited_user_id', $this->members()->select('users.id'))
+            ->whereIn('invited_user_id', app(AssertReferralMember::class)->eligibleIds())
             ->whereNotIn('invited_user_id', DB::table('referral_rewards')->select('invited_user_id'));
-    }
-
-    /** @return Builder<User> */
-    private function members(): Builder
-    {
-        return User::query()->where('is_active', true)->whereHas('telegramAccount')
-            ->whereHas('roles', static fn ($query) => $query->where('name', 'member'))
-            ->whereDoesntHave('roles', static fn ($query) => $query->where('name', '!=', 'member'))
-            ->whereDoesntHave('permissions');
     }
 }
