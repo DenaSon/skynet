@@ -48,6 +48,7 @@ use App\Interfaces\Telegram\Support\AdminSubscriptionStatusUi;
 use App\Interfaces\Telegram\Support\AdminSystemLogsUi;
 use App\Interfaces\Telegram\Support\AdminTrafficReportUi;
 use App\Interfaces\Telegram\Support\AdminWalletReversalUi;
+use App\Interfaces\Telegram\Support\AdminYaldaAwardsUi;
 use App\Interfaces\Telegram\Support\BillingUi;
 use App\Interfaces\Telegram\Support\CustomerServiceDiagnosticsUi;
 use App\Interfaces\Telegram\Support\CustomerSupportProfileUi;
@@ -1027,6 +1028,13 @@ $bot->onCallbackQueryData('acc:reverse:apply:{id}:{token}', function (Nutgram $b
 });
 $bot->onCallbackQueryData('acc:cancel', function (Nutgram $bot): void {
     app(AdminAccountingUi::class)->cancel($bot);
+});
+
+$bot->onCallbackQueryData('finance:yalda:list:{page}', function (Nutgram $bot, string $page): void {
+    app(AdminYaldaAwardsUi::class)->show($bot, $page);
+});
+$bot->onCallbackQueryData('finance:yalda:apply:{token}', function (Nutgram $bot, string $token): void {
+    app(AdminYaldaAwardsUi::class)->apply($bot, $token);
 });
 
 $bot->onCallbackQueryData('finance:wallets:{page}', function (Nutgram $bot, string $page): void {
