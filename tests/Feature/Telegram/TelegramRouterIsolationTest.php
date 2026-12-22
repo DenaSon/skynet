@@ -207,6 +207,8 @@ it('registers exactly the audited MB-01 routes in distinct Admin, legacy Sales a
     $expected['ADMIN'][] = 'callback:finance:cash:{period}';
     // FIN-01 keeps photo finance routes private to the Admin Bot.
     $expected['ADMIN'][] = 'callback:finance:wallets:{page}';
+    $expected['ADMIN'][] = 'callback:finance:yalda:list:{page}';
+    $expected['ADMIN'][] = 'callback:finance:yalda:apply:{token}';
     $expected['ADMIN'][] = 'callback:finance:wallet:{id}';
     $expected['ADMIN'][] = 'callback:finance:find-wallet';
     $expected['ADMIN'][] = 'callback:finance:topups:{page}';
