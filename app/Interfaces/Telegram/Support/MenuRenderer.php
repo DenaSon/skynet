@@ -9,6 +9,7 @@ use App\Modules\Identity\Application\TelegramActor;
 use App\Modules\Identity\Application\UserDirectoryEntry;
 use App\Modules\Identity\Application\UserDirectoryPage;
 use App\Modules\Referral\Application\ReferralInvite;
+use App\Modules\Referral\Application\YaldaReferralWindow;
 use SergiX44\Nutgram\Nutgram;
 use SergiX44\Nutgram\Telegram\Exceptions\TelegramException;
 use SergiX44\Nutgram\Telegram\Properties\ButtonStyle;
@@ -247,6 +248,9 @@ final class MenuRenderer
             $keyboard->addRow(InlineKeyboardButton::make('🧾 بررسی رسیدهای خرید', callback_data: 'bank:list'));
         }
         $keyboard->addRow(InlineKeyboardButton::make('📒 دفتر مالی', callback_data: 'acc:home'));
+        if (YaldaReferralWindow::configured()?->started() === true) {
+            $keyboard->addRow(InlineKeyboardButton::make('🍉 جوایز یلدایی', callback_data: 'finance:yalda:list:1'));
+        }
         $keyboard->addRow(InlineKeyboardButton::make('◀️ مدیریت', callback_data: 'menu:admin'));
 
         $lines = ['💳 امور مالی', ''];
