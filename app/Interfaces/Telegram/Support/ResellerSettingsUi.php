@@ -98,7 +98,7 @@ final readonly class ResellerSettingsUi
         Cache::put($this->draftKey($actor->userId), $draft, now()->addMinutes(5));
         $prompt = $field === 'title'
             ? 'نام دلخواه اشتراک را وارد کنید (حداکثر ۸۰ نویسه). برای نام پیش‌فرض، - ارسال کنید.'
-            : 'آدرس HTTPS پشتیبانی خود را بفرستید. برای حذف لینک، - ارسال کنید.';
+            : 'نام کاربری تلگرام خود را بدون @ وارد کنید؛ مثلاً support_example. برای حذف لینک، - ارسال کنید.';
         $this->render($bot, '✏️ ویرایش تنظیمات نمایندگی', [$prompt], $this->back());
     }
 
@@ -128,7 +128,12 @@ final readonly class ResellerSettingsUi
         if ($draft['field'] === 'title') {
             $draft['title'] = $value;
         } else {
-            $draft['supportUrl'] = $value;
+            if ($value !== null && preg_match('/\A[A-Za-z][A-Za-z0-9_]{4,31}\z/D', $value) !== 1) {
+                $this->render($bot, '⚠️ نام کاربری نامعتبر', ['نام کاربری تلگرام را بدون @ و لینک وارد کنید؛ یا - بفرستید.'], $this->back());
+
+                return true;
+            }
+            $draft['supportUrl'] = $value === null ? null : 'https://t.me/'.$value;
         }
         try {
             $this->branding->validateBranding($draft['title'], $draft['supportUrl']);
@@ -241,7 +246,7 @@ final readonly class ResellerSettingsUi
             ->addRow(InlineKeyboardButton::make('↩️ تنظیمات', callback_data: 'sales:settings'));
         $this->render($bot, '🧩 تنظیمات نمایندگی', [
             'نام اشتراک: '.($data['title'] ?? 'پیش‌فرض'),
-            'لینک پشتیبانی: '.($data['supportUrl'] ?? 'بدون لینک اختصاصی'),
+            ['supportUrl' => $data['supportUrl']],
             $status,
             ...(config('services.remnawave.writes_enabled') === true ? [] : ['ویرایش تنظیمات فعلاً غیرفعال است.']),
             'این تنظیمات فعلاً روی اشتراک‌های مشتریان اعمال نمی‌شوند.',
@@ -253,7 +258,7 @@ final readonly class ResellerSettingsUi
     {
         $this->render($bot, '🧩 تأیید تنظیمات نمایندگی', [
             'نام اشتراک: '.($draft['title'] ?? 'پیش‌فرض'),
-            'لینک پشتیبانی: '.($draft['supportUrl'] ?? 'بدون لینک اختصاصی'),
+            ['supportUrl' => $draft['supportUrl']],
             'فقط تنظیمات نمایندگی شما ثبت می‌شود.',
         ], InlineKeyboardMarkup::make()
             ->addRow(InlineKeyboardButton::make('✅ ثبت تنظیمات', callback_data: 'sales:wl:save:'.$draft['token'], style: ButtonStyle::SUCCESS))
@@ -295,10 +300,24 @@ final readonly class ResellerSettingsUi
             InlineKeyboardMarkup::make()->addRow(InlineKeyboardButton::make('↩️ تنظیمات', callback_data: 'sales:settings')));
     }
 
-    /** @param list<string> $lines */
+    private function supportLine(?string $url): string
+    {
+        if ($url === null) {
+            return 'لینک پشتیبانی: بدون لینک اختصاصی';
+        }
+
+        $escaped = TelegramUi::escape($url);
+        if (! str_starts_with($url, 'https://') || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return 'لینک پشتیبانی: '.$escaped;
+        }
+
+        return 'لینک پشتیبانی: <a href="'.$escaped.'">'.$escaped.'</a>';
+    }
+
+    /** @param list<string|array{supportUrl: ?string}> $lines */
     private function render(Nutgram $bot, string $title, array $lines, InlineKeyboardMarkup $keyboard): void
     {
-        $escaped = array_map(TelegramUi::escape(...), $lines);
+        $escaped = array_map(fn (string|array $line): string => is_string($line) ? TelegramUi::escape($line) : $this->supportLine($line['supportUrl']), $lines);
         $heading = TelegramUi::escape($title);
         $plain = '<b>'.$heading.'</b>'."\n\n".implode("\n", $escaped);
         $rich = '<h4>'.$heading.'</h4><p>'.implode('<br>', $escaped).'</p>';
