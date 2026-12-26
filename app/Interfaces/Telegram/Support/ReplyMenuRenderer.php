@@ -130,14 +130,14 @@ final class ReplyMenuRenderer
         $hasWallet = $actor !== null && (in_array('member', $actor->roles, true) || $isReseller);
 
         // Put the reseller's two frequent purchase actions together.
-        // Reports remain available lower down; preserve member layout.
+        // Reseller reports move inside Settings; preserve member layout.
         if ($hasWallet) {
             $labels[] = ReplyMenuLabels::SALES_WALLET;
         }
         if ($isReseller) {
             $labels[] = ReplyMenuLabels::BUILDER;
             $labels[] = ReplyMenuLabels::SALES_SUPPORT;
-            $labels[] = ReplyMenuLabels::SALES_REPORTS;
+            $labels[] = ReplyMenuLabels::SETTINGS;
         } else {
             if ($actor !== null && $actor->roles === ['member']) {
                 $labels[] = ReplyMenuLabels::SALES_REWARD;

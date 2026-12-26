@@ -260,7 +260,8 @@ it('refreshes a stale reseller request reply button to the active reseller menu'
             return str_contains((string) ($data['text'] ?? ''), 'پنل نمایندگی شما فعال است')
                 && ($data['reply_markup']['is_persistent'] ?? false) === true
                 && in_array('🧩 پلن سفارشی', $labels, true)
-                && in_array('📊 گزارش‌ها', $labels, true)
+                && in_array('⚙️ تنظیمات', $labels, true)
+                && ! in_array('📊 گزارش‌ها', $labels, true)
                 && ! in_array('🧩 درخواست نمایندگی', $labels, true)
                 && ! in_array('👤 حساب کاربری', $labels, true)
                 && ! in_array('📚 آموزش', $labels, true);

@@ -129,7 +129,7 @@ it('gives active Sales Panel holders their unique home builder action without an
             && str_contains($markup, 'menu:builder')
             && str_contains($markup, 'sales:wallet')
             && ($buttons[2][0]['callback_data'] ?? null) === 'sales:support'
-            && ($buttons[2][1]['callback_data'] ?? null) === 'sales:report:30'
+            && ($buttons[2][1]['callback_data'] ?? null) === 'sales:settings'
             && ($buttons[3][0]['callback_data'] ?? null) === 'menu:plan-catalog'
             && ! str_contains($markup, 'sales:account')
             && ! str_contains($markup, 'sales:help:apps');
