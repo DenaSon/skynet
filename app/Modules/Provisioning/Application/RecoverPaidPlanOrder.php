@@ -21,6 +21,7 @@ final readonly class RecoverPaidPlanOrder
         private FulfillPaidPlanOrder $fulfill,
         private CheckPlanSquadReadiness $squads,
         private RemnawaveSubscriptionLifecycle $lifecycle,
+        private ManageResellerWhiteLabel $branding,
     ) {}
 
     public function authorize(int $actorId, int $orderId): object
@@ -74,6 +75,11 @@ final readonly class RecoverPaidPlanOrder
             throw new RuntimeException('Original provider intent does not match the immutable paid order.');
         }
 
+        $externalSquadUuid = $expected['externalSquadUuid'] ?? null;
+        if ($externalSquadUuid !== null && (! is_string($externalSquadUuid) || $order->buyer_category !== 'reseller')) {
+            throw new RuntimeException('Original provider intent does not match the immutable paid order.');
+        }
+
         // MySQL JSON columns may normalize object key order. Reconstruct the
         // original CreateRemnawaveUser::body() insertion order before checking
         // the immutable reservation hash. Still reject modified/missing fields.
@@ -83,6 +89,7 @@ final readonly class RecoverPaidPlanOrder
             trafficLimitBytes: $order->traffic_gb === null ? 0 : (int) $order->traffic_gb * 1073741824,
             internalSquadUuids: [(string) $order->internal_squad_uuid],
             description: 'SkyNetwork ref:'.hash('sha256', $reference),
+            externalSquadUuid: $externalSquadUuid,
         ))->body();
         $normalizedExpected = $expected;
         $normalizedOriginal = $originalBody;
@@ -99,6 +106,8 @@ final readonly class RecoverPaidPlanOrder
         // Revoked or revised plan/Squad bindings never authorize a new write.
         $this->squads->assertOrderReady((int) $order->plan_id, (int) $order->plan_revision, $order->internal_squad_uuid);
 
+        $order->expected_external_squad_uuid = $externalSquadUuid;
+
         return $order;
     }
 
@@ -107,6 +116,11 @@ final readonly class RecoverPaidPlanOrder
         $order = $this->authorize($actorId, $orderId);
         $reference = 'sales-order:'.$orderId;
 
+        $externalSquadUuid = $order->expected_external_squad_uuid;
+        if ($externalSquadUuid !== null) {
+            $this->branding->externalSquadForPaidOrder($order, $externalSquadUuid);
+        }
+
         $remoteId = $this->lifecycle->recoverCreate(
             $reference,
             $reference.':recovery:create:1',
@@ -114,6 +128,7 @@ final readonly class RecoverPaidPlanOrder
             $order->traffic_gb === null ? 0 : (int) $order->traffic_gb * 1073741824,
             [(string) $order->internal_squad_uuid],
             $actorId,
+            $externalSquadUuid,
         );
 
         // Same atomic order-link, notification and settlement checks as

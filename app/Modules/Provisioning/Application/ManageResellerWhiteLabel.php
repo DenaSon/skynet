@@ -12,6 +12,7 @@ use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveExternalSquadsApi
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveExternalSquadSnapshot;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -183,6 +184,60 @@ final readonly class ManageResellerWhiteLabel
             $this->complete($actor, $row->reservation, 'needs_review', $row->pending_title, $row->pending_support_url);
         } catch (Throwable) {
             throw new RuntimeException('White-label result requires verification.');
+        }
+    }
+
+    /**
+     * Internal paid-order CREATE only. Immutable buyer category and owner come
+     * from the claimed order, never current roles or a UI-supplied UUID.
+     * Branding is optional: normal fulfillment continues unbranded if it
+     * cannot verify the mapping. Recovery must preserve the original intent.
+     */
+    public function externalSquadForPaidOrder(object $order, ?string $requiredUuid = null): ?string
+    {
+        if ($order->status !== 'paid' || $order->buyer_category !== 'reseller') {
+            if ($requiredUuid !== null) {
+                throw new RuntimeException('Original external squad does not belong to a reseller purchase.');
+            }
+
+            return null;
+        }
+
+        try {
+            $row = DB::table(self::TABLE)->where('reseller_user_id', $order->buyer_user_id)->first();
+            if ($requiredUuid === null && ($row === null || ($row->title === null && $row->support_url === null
+                && $row->state === 'ready'))) {
+                return null;
+            }
+
+            if ($row === null || $row->state !== 'ready' || ! is_string($row->remote_uuid)
+                || ($requiredUuid !== null && $row->remote_uuid !== $requiredUuid)) {
+                throw new RuntimeException('External squad mapping is not ready.');
+            }
+
+            $remote = $this->api(5)->byUuid($row->remote_uuid);
+            $this->assertName($remote, $row->remote_name);
+            if (! $remote->matchesBranding($row->title, $row->support_url)
+                || ! DB::table(self::TABLE)->where('id', $row->id)
+                    ->where('reseller_user_id', $order->buyer_user_id)->where('state', 'ready')
+                    ->where('remote_uuid', $row->remote_uuid)->where('remote_name', $row->remote_name)
+                    ->where('title', $row->title)->where('support_url', $row->support_url)->exists()) {
+                throw new RuntimeException('External squad mapping changed or branding differs.');
+            }
+
+            return $remote->uuid;
+        } catch (Throwable) {
+            if ($requiredUuid !== null) {
+                throw new RuntimeException('Original external squad cannot be verified for recovery.');
+            }
+            // No provider exception, credentials, URL or untrusted data in logs.
+            try {
+                Log::warning('denagate.white_label.assignment_skipped', ['order_id' => (int) $order->id]);
+            } catch (Throwable) {
+                // Optional branding diagnostics must not interrupt paid delivery.
+            }
+
+            return null;
         }
     }
 

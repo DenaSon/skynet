@@ -63,6 +63,27 @@ it('creates a subscriber using documented required fields and explicit safe limi
         && $request->hasHeader('Authorization', 'Bearer testing-token'));
 });
 
+it('includes an explicit validated external squad UUID on CREATE without altering internal squads', function (): void {
+    $external = '550e8400-e29b-41d4-a716-446655440001';
+    Http::fake(['https://panel.example.test/api/users' => Http::response([
+        'response' => remoteUser(['externalSquadUuid' => $external]),
+    ], 201)]);
+    $payload = new CreateRemnawaveUser(
+        username: 'sky_order_42',
+        expireAt: '2026-12-01T00:00:00Z',
+        trafficLimitBytes: 1073741824,
+        internalSquadUuids: [USER_SQUAD_UUID],
+        externalSquadUuid: $external,
+    );
+    expect(userContractApi()->create($payload)->externalSquadUuid)->toBe($external);
+    Http::assertSent(static fn (Request $request): bool => $request['externalSquadUuid'] === $external
+        && $request['activeInternalSquads'] === [USER_SQUAD_UUID]);
+    expect(fn () => new CreateRemnawaveUser(
+        'sky_order_42', '2026-12-01T00:00:00Z', 1073741824, [USER_SQUAD_UUID], externalSquadUuid: 'not-a-uuid',
+    ))->toThrow(InvalidArgumentException::class);
+    Http::assertSentCount(1);
+});
+
 it('retrieves subscriber by numeric ID, username and short UUID using documented paths', function (): void {
     prepareUserResponse();
 

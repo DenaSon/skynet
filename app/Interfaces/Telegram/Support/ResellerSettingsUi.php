@@ -249,7 +249,7 @@ final readonly class ResellerSettingsUi
             ['supportUrl' => $data['supportUrl']],
             $status,
             ...(config('services.remnawave.writes_enabled') === true ? [] : ['ویرایش تنظیمات فعلاً غیرفعال است.']),
-            'این تنظیمات فعلاً روی اشتراک‌های مشتریان اعمال نمی‌شوند.',
+            'این تنظیمات روی اشتراک‌های جدید و سرویس‌های متصل به برند شما اعمال می‌شوند. سرویس‌های قبلیِ بدون برند تغییر نمی‌کنند.',
         ], $keyboard);
     }
 
