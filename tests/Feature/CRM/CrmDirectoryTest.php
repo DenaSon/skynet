@@ -3122,7 +3122,7 @@ it('queues the real CRM pilot once for the verified owner only and refuses a rel
         $send($status->json('components.0.snapshot'));
         expect(DB::table('telegram_notification_deliveries')->count())->toBe(2);
     }
-})->with(['same contact' => [false, 'buy_service'], 'changed contact' => [true, 'buy_service'], 'Yalda invite' => [false, 'invite'], 'Yalda credit' => [false, 'credit']]);
+})->with(['same contact' => [false, 'buy_service'], 'changed contact' => [true, 'buy_service'], 'Yalda invite' => [false, 'invite'], 'Yalda credit' => [false, 'credit'], 'reseller settings' => [false, 'reseller_settings']]);
 
 it('allows a new private preview after a failure without replaying the old request', function (int $code, string $failure): void {
     config()->set('telegram_notifications.enabled', true);
@@ -3273,6 +3273,40 @@ it('keeps Yalda templates and campaign cohorts separate through confirmation and
     'members' => ['yalda_members', 'filtered', 'invite', 0, 'reseller', 'مشتریان فیلترشده', ['text' => '🎁 دریافت لینک دعوت', 'callback_data' => 'sales:invite', 'style' => 'success']],
     'resellers' => ['yalda_resellers', 'resellers', 'credit', 2, 'member', 'فقط نمایندگان · بدون اعمال فیلتر', ['text' => 'افزایش اعتبار', 'callback_data' => 'sales:wallet:topup', 'style' => 'success']],
 ]);
+
+it('previews and delivers a direct reseller settings button to the selected reseller audience', function (): void {
+    [$root, $contacts] = crmBroadcastFixture(3);
+    $this->actingAs($root, 'web')->withSession(crm01bSecondFactor($root));
+    $html = $this->get('https://crm.denagate.ir/admin/crm/customers')->assertOk()->getContent();
+    expect(preg_match('/wire:snapshot="([^"]+)"/', $html, $matches))->toBe(1);
+    $url = 'https://crm.denagate.ir'.app(HandleRequests::class)->getUpdateUri();
+    $post = fn ($snapshot, $method, $updates = []) => $this->postJson($url, ['components' => [[
+        'snapshot' => $snapshot,
+        'updates' => (object) $updates,
+        'calls' => [['path' => '', 'method' => $method, 'params' => []]],
+    ]]], ['X-Livewire' => 'true'])->assertOk();
+
+    $preview = $post(htmlspecialchars_decode($matches[1], ENT_QUOTES), 'previewCampaign', [
+        'campaignPreviewOpen' => true, 'campaignAudience' => 'resellers',
+        'campaignText' => 'تنظیمات برند اختصاصی', 'campaignAction' => 'reseller_settings',
+    ]);
+    expect($preview->json('components.0.effects.html'))->toContain('فقط نمایندگان', 'تأیید ارسال به ۱ نفر', 'دکمهٔ پیش‌نمایش: تنظیمات نمایندگی');
+    expect(DB::table('crm_campaigns')->count())->toBe(0);
+    Http::assertNothingSent();
+
+    $post($preview->json('components.0.snapshot'), 'confirmCampaign');
+    $row = DB::table('telegram_notification_deliveries')->sole();
+    $recipient = array_key_last($contacts);
+    $button = ['text' => 'تنظیمات نمایندگی', 'callback_data' => 'sales:wl:show', 'style' => 'primary'];
+    expect((int) $row->recipient_user_id)->toBe($recipient)
+        ->and(app(CrmCampaign::class)->message($row, $contacts[$recipient]))->toBe(['تنظیمات برند اختصاصی', $button]);
+    Http::fake(['https://api.telegram.org/botfake-broadcast/sendMessage' => Http::response(['ok' => true])]);
+    (new DispatchTelegramNotification((int) $row->id))->handle(app(TelegramNotificationSender::class));
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => (int) $request['chat_id'] === $contacts[$recipient]
+        && json_decode($request['reply_markup'], true)['inline_keyboard'][0][0] === $button);
+    expect(DB::table('telegram_notification_deliveries')->sole()->state)->toBe('sent');
+});
 
 it('uses only active reachable reseller accounts for the reseller campaign audience', function (): void {
     [$root, $contacts] = crmBroadcastFixture(3);
