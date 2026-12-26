@@ -13,6 +13,7 @@ final class CampaignMessage
         'credit' => ['افزایش اعتبار', 'sales:wallet:topup', 'success'],
         'invite' => ['🎁 دریافت لینک دعوت', 'sales:invite', 'success'],
         'panel' => ['درخواست نمایندگی', 'sales:panel:hub', 'primary'],
+        'reseller_settings' => ['تنظیمات نمایندگی', 'sales:wl:show', 'primary'],
         'support' => ['پشتیبانی', 'sales:support', 'primary'],
         'guide' => ['آموزش اتصال', 'sales:help:apps', 'primary'],
     ];
