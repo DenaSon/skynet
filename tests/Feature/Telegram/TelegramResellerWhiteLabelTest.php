@@ -57,6 +57,16 @@ function wl02Markup(TelegramRequest $request): string
     return is_string($markup) ? $markup : json_encode($markup, JSON_THROW_ON_ERROR);
 }
 
+function wl02RichHtml(TelegramRequest $request): string
+{
+    $data = FakeNutgram::getActualData($request);
+    $rich = is_string($data['rich_message'] ?? null)
+        ? json_decode($data['rich_message'], true, 512, JSON_THROW_ON_ERROR)
+        : ($data['rich_message'] ?? []);
+
+    return (string) ($rich['html'] ?? '');
+}
+
 it('opens settings with reports and reseller settings, preserves old report routes, and denies members', function (): void {
     $actor = User::factory()->create();
     $actor->syncRoles(['reseller']);
@@ -82,12 +92,16 @@ it('previews valid edits, rejects a forged confirmation, and consumes a real con
     $bot = wl02Bot($actor, 962002);
     $otherBot = wl02Bot($other, 962003);
 
-    $bot->hearCallbackQueryData('sales:wl:edit:support')->reply();
-    $bot->hearText('http://bad.example.test')->reply();
-    expect(Cache::get('telegram:sales:wl:draft:'.$actor->id)['step'])->toBe('input');
-    $bot->hearText('https://support.example.test')->reply();
+    $bot->hearCallbackQueryData('sales:wl:edit:support')->reply()
+        ->assertRaw(static fn (TelegramRequest $request): bool => str_contains(wl02RichHtml($request), 'بدون @'), index: 1);
+    foreach (['http://bad.example.test', 'https://t.me/support_example', '@support_example', 'abc', 'a/bcd', 'a bcd', '1abcd', str_repeat('a', 33)] as $invalid) {
+        $bot->hearText($invalid)->reply();
+        expect(Cache::get('telegram:sales:wl:draft:'.$actor->id)['step'])->toBe('input');
+    }
+    $bot->hearText('support_example')->reply()->assertCalled('sendRichMessage')
+        ->assertRaw(static fn (TelegramRequest $request): bool => str_contains(wl02RichHtml($request), '<a href="https://t.me/support_example">https://t.me/support_example</a>'));
     $draft = Cache::get('telegram:sales:wl:draft:'.$actor->id);
-    expect($draft['step'])->toBe('confirm')->and($draft['supportUrl'])->toBe('https://support.example.test');
+    expect($draft['step'])->toBe('confirm')->and($draft['supportUrl'])->toBe('https://t.me/support_example');
     $token = $draft['token'];
     Queue::assertNothingPushed();
     $otherBot->hearCallbackQueryData('sales:wl:save:'.$token)->reply();
@@ -95,9 +109,42 @@ it('previews valid edits, rejects a forged confirmation, and consumes a real con
     $bot->hearCallbackQueryData('sales:wl:save:'.$token)->reply();
     $bot->hearCallbackQueryData('sales:wl:save:'.$token)->reply();
     Queue::assertPushed(SaveResellerWhiteLabelJob::class, 1);
-    Queue::assertPushed(SaveResellerWhiteLabelJob::class, static fn (SaveResellerWhiteLabelJob $job): bool => $job->actorId === $actor->id && $job->telegramId === 962002 && $job->supportUrl === 'https://support.example.test');
+    Queue::assertPushed(SaveResellerWhiteLabelJob::class, static fn (SaveResellerWhiteLabelJob $job): bool => $job->actorId === $actor->id && $job->telegramId === 962002 && $job->supportUrl === 'https://t.me/support_example');
     expect(Cache::get('telegram:sales:wl:draft:'.$actor->id))->toBeNull()
         ->and(DB::table('provisioning_reseller_external_squads')->count())->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('preserves existing support links, renders clickable native fallback, and clears a link explicitly', function (): void {
+    $actor = User::factory()->create();
+    $actor->syncRoles(['reseller']);
+    $bot = wl02Bot($actor, 962008);
+    $legacy = 'https://support.example.test/contact?a=1&b=2';
+    DB::table('provisioning_reseller_external_squads')->insert([
+        'reseller_user_id' => $actor->id, 'remote_name' => 'dg-wl-legacy',
+        'remote_uuid' => '550e8400-e29b-41d4-a716-446655440000', 'support_url' => $legacy,
+        'state' => 'ready', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $anchor = '<a href="https://support.example.test/contact?a=1&amp;b=2">https://support.example.test/contact?a=1&amp;b=2</a>';
+    $bot->hearCallbackQueryData('sales:wl:show')->reply()
+        ->assertRaw(static fn (TelegramRequest $request): bool => str_contains(wl02RichHtml($request), $anchor), index: 1);
+    $bot->hearCallbackQueryData('sales:wl:show')
+        ->willReceive(true)
+        ->willReceive([], false)
+        ->reply()
+        ->assertRaw(static function (TelegramRequest $request) use ($anchor): bool {
+            $data = FakeNutgram::getActualData($request);
+
+            return ! isset($data['rich_message']) && str_contains($data['text'] ?? '', $anchor);
+        }, index: 2);
+    $bot->hearCallbackQueryData('sales:wl:edit:title')->reply();
+    $bot->hearText('نام جدید')->reply();
+    expect(Cache::get('telegram:sales:wl:draft:'.$actor->id)['supportUrl'])->toBe($legacy);
+    $bot->hearCallbackQueryData('sales:wl:edit:support')->reply();
+    $bot->hearText('-')->reply()
+        ->assertRaw(static fn (TelegramRequest $request): bool => str_contains(wl02RichHtml($request), 'بدون لینک اختصاصی'));
+    expect(Cache::get('telegram:sales:wl:draft:'.$actor->id)['supportUrl'])->toBeNull();
+    Queue::assertNothingPushed();
     Http::assertNothingSent();
 });
 
