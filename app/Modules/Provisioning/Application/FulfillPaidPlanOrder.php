@@ -25,6 +25,7 @@ final readonly class FulfillPaidPlanOrder
         private VerifyWalletOrderDebit $wallet,
         private RemnawaveSubscriptionLifecycle $lifecycle,
         private PaymentNotificationOutbox $notifications,
+        private ManageResellerWhiteLabel $branding,
     ) {}
 
     public function handle(int $orderId): int
@@ -51,6 +52,7 @@ final readonly class FulfillPaidPlanOrder
                 now()->utc()->addDays((int) $order->duration_days)->format('Y-m-d\TH:i:s\Z'),
                 $order->traffic_gb === null ? 0 : (int) $order->traffic_gb * 1073741824,
                 [(string) $order->internal_squad_uuid],
+                $this->branding->externalSquadForPaidOrder($order),
             );
 
             $stage = 'local_completion';
@@ -100,12 +102,24 @@ final readonly class FulfillPaidPlanOrder
                 throw new RuntimeException('No recorded create operation to reconcile; operator investigation required.');
             }
 
-            return ['state' => (string) $op->state, 'key' => $key];
+            $expected = json_decode((string) $op->expected_payload, true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($expected)) {
+                throw new RuntimeException('Invalid persisted create intent.');
+            }
+
+            return ['state' => (string) $op->state, 'key' => $key, 'externalSquadUuid' => $expected['externalSquadUuid'] ?? null];
         });
 
-        $remoteId = $decision['state'] === 'completed'
-            ? $this->lifecycle->subscription(self::reference($orderId))->id
-            : $this->lifecycle->reconcileCreate(self::reference($orderId), $decision['key']);
+        if ($decision['state'] === 'completed') {
+            $remote = $this->lifecycle->subscription(self::reference($orderId));
+            if ($decision['externalSquadUuid'] !== null && (! $remote->externalSquadKnown
+                || $remote->externalSquadUuid !== $decision['externalSquadUuid'])) {
+                throw new RuntimeException('External squad membership requires operator review.');
+            }
+            $remoteId = $remote->id;
+        } else {
+            $remoteId = $this->lifecycle->reconcileCreate(self::reference($orderId), $decision['key']);
+        }
 
         return $this->complete($orderId, $remoteId);
     }

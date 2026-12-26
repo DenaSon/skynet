@@ -37,6 +37,7 @@ final class RemnawaveSubscriptionLifecycle
         string $expireAt,
         int $trafficLimitBytes,
         array $internalSquadUuids,
+        ?string $externalSquadUuid = null,
     ): int {
         $this->assertEnabled();
         $this->assertKeys($reference, $idempotencyKey);
@@ -46,6 +47,7 @@ final class RemnawaveSubscriptionLifecycle
             trafficLimitBytes: $trafficLimitBytes,
             internalSquadUuids: $internalSquadUuids,
             description: self::marker($reference),
+            externalSquadUuid: $externalSquadUuid,
         );
 
         $reservation = $this->reserve($reference, $idempotencyKey, 'create', $data->body(), true);
@@ -62,6 +64,7 @@ final class RemnawaveSubscriptionLifecycle
                 'trafficLimitBytes' => $trafficLimitBytes,
                 'status' => 'ACTIVE',
                 'activeInternalSquads' => $internalSquadUuids,
+                ...($externalSquadUuid === null ? [] : ['externalSquadUuid' => strtolower($externalSquadUuid)]),
             ]);
 
             return $this->complete($reference, $idempotencyKey, $remote);
@@ -86,6 +89,7 @@ final class RemnawaveSubscriptionLifecycle
         int $trafficLimitBytes,
         array $internalSquadUuids,
         int $actorId,
+        ?string $externalSquadUuid = null,
     ): int {
         $this->assertEnabled();
         if (config('services.remnawave.recovery_create_enabled', false) !== true) {
@@ -104,6 +108,7 @@ final class RemnawaveSubscriptionLifecycle
             trafficLimitBytes: $trafficLimitBytes,
             internalSquadUuids: $internalSquadUuids,
             description: self::marker($reference),
+            externalSquadUuid: $externalSquadUuid,
         );
 
         // A 404 by username alone is not proof: independently enumerate all
@@ -135,6 +140,7 @@ final class RemnawaveSubscriptionLifecycle
                 'trafficLimitBytes' => $trafficLimitBytes,
                 'status' => 'ACTIVE',
                 'activeInternalSquads' => $internalSquadUuids,
+                ...($externalSquadUuid === null ? [] : ['externalSquadUuid' => strtolower($externalSquadUuid)]),
             ]);
 
             return $this->complete($reference, $idempotencyKey, $remote);
@@ -484,6 +490,7 @@ final class RemnawaveSubscriptionLifecycle
             'expireAt' => $expected['expireAt'] ?? null,
             'status' => $expected['status'] ?? null,
             'activeInternalSquads' => $expected['activeInternalSquads'] ?? null,
+            ...(array_key_exists('externalSquadUuid', $expected) ? ['externalSquadUuid' => $expected['externalSquadUuid']] : []),
         ]);
 
         return $this->complete($reference, $idempotencyKey, $remote);
@@ -530,6 +537,7 @@ final class RemnawaveSubscriptionLifecycle
             $matches = match ($key) {
                 'trafficLimitBytes' => $remote->trafficLimitBytes === $value,
                 'activeInternalSquads' => is_array($value) && $this->sameSquads($remote->activeInternalSquadUuids, $value),
+                'externalSquadUuid' => is_string($value) && $remote->externalSquadKnown && $remote->externalSquadUuid === strtolower($value),
                 'status' => $remote->status === $value,
                 'expireAt' => is_string($value) && $this->sameInstant($remote->expireAt, $value),
                 default => false,

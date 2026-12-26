@@ -30,6 +30,7 @@ use App\Modules\Sales\Application\ConfigureProduct;
 use App\Modules\Sales\Application\CreatePendingPlanOrder;
 use App\Modules\Sales\Application\ManagePlanPricing;
 use App\Modules\Sales\Application\ManagePlans;
+use App\Modules\Sales\Application\ManageResellerServiceLabels;
 use App\Modules\Sales\Application\ManualBankPayments;
 use App\Modules\Sales\Application\PlanDefinition;
 use App\Modules\Sales\Application\PlanPricingDefinition;
@@ -67,6 +68,8 @@ function sb05VerifiedRials(int $claimId): int
 uses(RefreshDatabase::class);
 
 const SB05_SQUAD = '123e4567-e89b-12d3-a456-426614174000';
+const SB05_EXTERNAL = '550e8400-e29b-41d4-a716-446655440000';
+const SB05_OTHER_EXTERNAL = '550e8400-e29b-41d4-a716-446655440001';
 
 beforeEach(function (): void {
     config()->set('super_admin.telegram_ids', ['975001', '975002']);
@@ -81,13 +84,16 @@ beforeEach(function (): void {
 });
 
 /** @return array{buyer: User, root: User, order: int, plan: int} */
-function sb05Order(bool $time = false, bool $pay = true): array
+function sb05Order(bool $time = false, bool $pay = true, bool $reseller = false): array
 {
     app(ConfigureProduct::class)->handle('vpn-sb05', 'آزمایش VPN');
     $root = User::factory()->create();
     $root->syncRoles(['super-admin']);
     TelegramAccount::query()->create(['user_id' => $root->id, 'telegram_user_id' => 975001]);
     $buyer = User::factory()->create();
+    if ($reseller) {
+        $buyer->syncRoles(['reseller']);
+    }
     TelegramAccount::query()->create(['user_id' => $buyer->id, 'telegram_user_id' => 975099]);
 
     $definition = new PlanDefinition(
@@ -111,6 +117,11 @@ function sb05Order(bool $time = false, bool $pay = true): array
     config()->set('services.remnawave.squad_bindings_live_verified', true);
     $quote = app(CalculatePlanQuote::class)->handle($buyer->id, $plan->id, 30, $time ? null : 20);
     $order = app(CreatePendingPlanOrder::class)->handle($buyer->id, $quote, bin2hex(random_bytes(16)))->id;
+
+    if ($reseller) {
+        app(ManageResellerServiceLabels::class)->savePending($buyer->id, $order, 'مشتری نمونه');
+        app(ManageResellerServiceLabels::class)->savePendingPhone($buyer->id, $order, '09123456789');
+    }
 
     if ($pay) {
         config()->set('sales.manual_bank_review_enabled', true);
@@ -152,9 +163,9 @@ function sb05FakeCreate(int $orderId): void
 }
 
 /** @return array{buyer: User, root: User, order: int, plan: int} */
-function sb05WalletOrder(): array
+function sb05WalletOrder(bool $reseller = false): array
 {
-    $data = sb05Order(pay: false);
+    $data = sb05Order(pay: false, reseller: $reseller);
     config()->set('billing.topups_enabled', true);
     $topup = app(RequestTopup::class)->handle($data['buyer']->id, 1_500_000, 'patch02:wallet:credit');
     app(SubmitTopupPhoto::class)->handle($data['buyer']->id, $topup, 975099, 'patch02-wallet-file', 'patch02-wallet-unique', 9200);
@@ -299,6 +310,172 @@ it('makes one verified provider CREATE and links exactly one subscription to its
         ->toThrow(ValidationException::class);
     expect(fn () => $action->handle($data['order']))->toThrow(RuntimeException::class, 'already claimed');
     Http::assertSentCount(1);
+});
+
+/** @return array<string, mixed> */
+function sb05ExternalMapping(User $buyer, string $uuid = SB05_EXTERNAL, string $state = 'ready', ?string $title = 'برند نماینده'): array
+{
+    $name = 'dg-wl-'.substr($uuid, -12);
+    DB::table('provisioning_reseller_external_squads')->insert([
+        'reseller_user_id' => $buyer->id, 'remote_name' => $name, 'remote_uuid' => $uuid,
+        'title' => $title, 'state' => $state, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return [
+        'uuid' => $uuid, 'name' => $name,
+        'responseHeadersAdd' => $title === null ? [] : ['profile-title' => 'base64:'.base64_encode($title)],
+        'responseHeadersRemove' => ['support-url'],
+    ];
+}
+
+it('assigns the verified external squad in the original paid reseller CREATE only', function (): void {
+    $data = sb05WalletOrder(reseller: true);
+    $other = User::factory()->create();
+    $other->syncRoles(['reseller']);
+    sb05ExternalMapping($other, SB05_OTHER_EXTERNAL);
+    $mapping = sb05ExternalMapping($data['buyer']);
+    $journals = DB::table('billing_journals')->count();
+    Http::fake([
+        'https://remna.test/api/external-squads/'.SB05_EXTERNAL => Http::response(['response' => $mapping]),
+        'https://remna.test/api/users' => static fn (Request $request) => Http::response(['response' => [
+            ...sb05Remote($data['order'], (string) $request['expireAt'], (int) $request['trafficLimitBytes']),
+            'externalSquadUuid' => SB05_EXTERNAL,
+        ]], 201),
+    ]);
+
+    expect(DB::table('sales_orders')->where('id', $data['order'])->value('buyer_category'))->toBe('reseller');
+    expect(app(FulfillPaidPlanOrder::class)->handle($data['order']))->toBe(52)
+        ->and(DB::table('sales_orders')->where('id', $data['order'])->value('status'))->toBe('fulfilled')
+        ->and(DB::table('billing_journals')->count())->toBe($journals)
+        ->and(DB::table('provisioning_order_links')->count())->toBe(1);
+    $expected = json_decode(DB::table('provisioning_operations')->value('expected_payload'), true, 512, JSON_THROW_ON_ERROR);
+    expect($expected['externalSquadUuid'])->toBe(SB05_EXTERNAL);
+    Http::assertSentCount(2);
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
+        && $request->url() === 'https://remna.test/api/users'
+        && $request['externalSquadUuid'] === SB05_EXTERNAL
+        && $request['activeInternalSquads'] === [SB05_SQUAD]
+        && $request['trafficLimitBytes'] === 20 * 1073741824);
+    Http::assertNotSent(static fn (Request $request): bool => str_contains($request->url(), SB05_OTHER_EXTERNAL));
+    expect(fn () => app(FulfillPaidPlanOrder::class)->handle($data['order']))->toThrow(RuntimeException::class, 'already claimed');
+    Http::assertSentCount(2);
+});
+
+it('keeps new unbranded purchases neutral without delaying paid delivery', function (string $scenario): void {
+    $data = sb05WalletOrder(reseller: $scenario !== 'direct');
+    if ($scenario === 'direct') {
+        // Current roles must never reclassify an immutable direct order.
+        $data['buyer']->syncRoles(['reseller']);
+        sb05ExternalMapping($data['buyer']);
+    } elseif ($scenario === 'reset') {
+        sb05ExternalMapping($data['buyer'], title: null);
+    } elseif ($scenario === 'pending') {
+        sb05ExternalMapping($data['buyer'], state: 'needs_review');
+    } elseif ($scenario === 'mismatch') {
+        $mapping = sb05ExternalMapping($data['buyer']);
+        $mapping['responseHeadersAdd'] = ['profile-title' => 'foreign-title'];
+        Http::fake(['https://remna.test/api/external-squads/'.SB05_EXTERNAL => Http::response(['response' => $mapping])]);
+    } elseif ($scenario === 'foreign') {
+        sb05ExternalMapping(User::factory()->create(), SB05_OTHER_EXTERNAL);
+    } elseif ($scenario === 'unavailable') {
+        sb05ExternalMapping($data['buyer']);
+        Http::fake(['https://remna.test/api/external-squads/'.SB05_EXTERNAL => Http::response([], 404)]);
+    }
+    sb05FakeCreate($data['order']);
+
+    expect(app(FulfillPaidPlanOrder::class)->handle($data['order']))->toBe(52)
+        ->and(DB::table('sales_orders')->value('status'))->toBe('fulfilled');
+    Http::assertSentCount(in_array($scenario, ['mismatch', 'unavailable'], true) ? 2 : 1);
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
+        && ! array_key_exists('externalSquadUuid', $request->data()));
+})->with(['direct', 'no_mapping', 'reset', 'pending', 'mismatch', 'foreign', 'unavailable']);
+
+it('does not complete or replay a branded CREATE when external membership is missing or different', function (?string $wrong): void {
+    $data = sb05WalletOrder(reseller: true);
+    $mapping = sb05ExternalMapping($data['buyer']);
+    Http::fake([
+        'https://remna.test/api/external-squads/'.SB05_EXTERNAL => Http::response(['response' => $mapping]),
+        'https://remna.test/api/users' => static function (Request $request) use ($data, $wrong) {
+            $remote = sb05Remote($data['order'], (string) $request['expireAt'], (int) $request['trafficLimitBytes']);
+            if ($wrong !== null) {
+                $remote['externalSquadUuid'] = $wrong;
+            }
+
+            return Http::response(['response' => $remote], 201);
+        },
+    ]);
+
+    $action = app(FulfillPaidPlanOrder::class);
+    expect(fn () => $action->handle($data['order']))->toThrow(RuntimeException::class, 'reconciliation')
+        ->and(DB::table('sales_orders')->value('status'))->toBe('paid')
+        ->and(DB::table('provisioning_order_links')->count())->toBe(0);
+    $expected = json_decode(DB::table('provisioning_operations')->value('expected_payload'), true, 512, JSON_THROW_ON_ERROR);
+    expect($expected['externalSquadUuid'])->toBe(SB05_EXTERNAL);
+    expect(fn () => $action->handle($data['order']))->toThrow(RuntimeException::class, 'already claimed');
+    Http::assertSentCount(2);
+
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    $remote = sb05Remote($data['order'], $expected['expireAt'], $expected['trafficLimitBytes']);
+    Http::fake(['https://remna.test/api/users/by-username/*' => Http::sequence()
+        ->push(['response' => [...$remote, 'externalSquadUuid' => SB05_OTHER_EXTERNAL]])
+        ->push(['response' => [...$remote, 'externalSquadUuid' => SB05_EXTERNAL]])]);
+    expect(fn () => $action->reconcile($data['order']))->toThrow(RuntimeException::class)
+        ->and(DB::table('sales_orders')->value('status'))->toBe('paid');
+    expect($action->reconcile($data['order']))->toBe(52)
+        ->and(DB::table('sales_orders')->value('status'))->toBe('fulfilled');
+    Http::assertSentCount(2);
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() !== 'GET');
+})->with([[null], [SB05_OTHER_EXTERNAL]]);
+
+it('preserves the original branded intent for separately authorized emergency CREATE recovery', function (): void {
+    $data = sb05WalletOrder(reseller: true);
+    $mapping = sb05ExternalMapping($data['buyer']);
+    Http::fake([
+        'https://remna.test/api/external-squads/'.SB05_EXTERNAL => Http::response(['response' => $mapping]),
+        'https://remna.test/api/users' => Http::response([], 503),
+    ]);
+    expect(fn () => app(FulfillPaidPlanOrder::class)->handle($data['order']))
+        ->toThrow(RuntimeException::class, 'reconciliation');
+
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    config()->set('services.remnawave.recovery_create_enabled', true);
+    $action = app(RecoverPaidPlanOrder::class);
+    DB::table('provisioning_reseller_external_squads')->where('reseller_user_id', $data['buyer']->id)
+        ->update(['remote_uuid' => SB05_OTHER_EXTERNAL]);
+    Http::fake();
+    expect(fn () => $action->handle($data['root']->id, $data['order']))
+        ->toThrow(RuntimeException::class, 'Original external squad');
+    Http::assertNothingSent();
+
+    DB::table('provisioning_reseller_external_squads')->where('reseller_user_id', $data['buyer']->id)
+        ->update(['remote_uuid' => SB05_EXTERNAL]);
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    Http::fake(static function (Request $request) use ($data, $mapping) {
+        if (str_ends_with($request->url(), '/external-squads/'.SB05_EXTERNAL)) {
+            return Http::response(['response' => $mapping]);
+        }
+        if (str_contains($request->url(), '/by-username/')) {
+            return Http::response([], 404);
+        }
+        if ($request->method() === 'GET') {
+            return Http::response(['response' => ['users' => [], 'total' => 0]]);
+        }
+
+        return Http::response(['response' => [
+            ...sb05Remote($data['order'], (string) $request['expireAt'], (int) $request['trafficLimitBytes']),
+            'externalSquadUuid' => SB05_EXTERNAL,
+        ]], 201);
+    });
+
+    expect($action->handle($data['root']->id, $data['order']))->toBe(52)
+        ->and(DB::table('sales_orders')->value('status'))->toBe('fulfilled')
+        ->and(DB::table('provisioning_operations')->count())->toBe(2);
+    Http::assertSentCount(6);
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
+        && $request['externalSquadUuid'] === SB05_EXTERNAL);
 });
 
 it('holds a paid order with revoked squad verification before any provider attempt', function (): void {

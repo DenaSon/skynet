@@ -22,11 +22,15 @@ final readonly class CreateRemnawaveUser
         public string $trafficLimitStrategy = 'NO_RESET',
         public string $status = 'ACTIVE',
         public ?string $description = null,
+        public ?string $externalSquadUuid = null,
     ) {
         self::validateUsername($username);
         self::validateExpiry($expireAt);
         self::validateLimit($trafficLimitBytes);
         self::validateSquads($internalSquadUuids);
+        if ($externalSquadUuid !== null) {
+            RemnawaveExternalSquadsApi::assertUuid($externalSquadUuid);
+        }
 
         if (! in_array($trafficLimitStrategy, ['NO_RESET', 'DAY', 'WEEK', 'MONTH', 'MONTH_ROLLING'], true)
             || ! in_array($status, ['ACTIVE', 'DISABLED'], true)) {
@@ -49,6 +53,7 @@ final readonly class CreateRemnawaveUser
             'status' => $this->status,
             'activeInternalSquads' => $this->internalSquadUuids,
             'description' => $this->description,
+            'externalSquadUuid' => $this->externalSquadUuid,
         ], static fn (mixed $value): bool => $value !== null);
     }
 
