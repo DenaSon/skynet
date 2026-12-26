@@ -54,7 +54,7 @@ final readonly class RemnawaveExternalSquadSnapshot
     {
         if ($title !== null && ($title === '' || ! mb_check_encoding($title, 'UTF-8')
             || mb_strlen($title) > 80 || trim($title) === ''
-            || preg_match('/[\p{Cc}\p{Cf}]/u', $title) !== 0)) {
+            || preg_match('/[\p{Cc}\p{Cf}]/u', str_replace(["\u{200C}", "\u{200D}"], '', $title)) !== 0)) {
             throw new InvalidArgumentException('Invalid subscription display name.');
         }
         if ($supportUrl !== null && (strlen($supportUrl) > 512
