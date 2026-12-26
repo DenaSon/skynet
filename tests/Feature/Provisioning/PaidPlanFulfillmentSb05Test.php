@@ -55,6 +55,7 @@ use SergiX44\Nutgram\Telegram\Properties\ChatType;
 use SergiX44\Nutgram\Telegram\Types\Chat\Chat;
 use SergiX44\Nutgram\Telegram\Types\User\User as TelegramUser;
 use SergiX44\Nutgram\Testing\FakeNutgram;
+use Spatie\Permission\Models\Role;
 use Tests\Support\ReferralRewardFixture;
 
 function sb05VerifiedRials(int $claimId): int
@@ -72,6 +73,7 @@ const SB05_EXTERNAL = '550e8400-e29b-41d4-a716-446655440000';
 const SB05_OTHER_EXTERNAL = '550e8400-e29b-41d4-a716-446655440001';
 
 beforeEach(function (): void {
+    Role::findOrCreate('reseller', 'web');
     config()->set('super_admin.telegram_ids', ['975001', '975002']);
     config()->set('services.remnawave.url', 'https://remna.test');
     config()->set('services.remnawave.token', 'fake-token');
