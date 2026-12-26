@@ -736,7 +736,7 @@ it('accepts old Sales keyboard labels and the new /buy command with existing aut
     Http::assertNothingSent();
 });
 
-it('pairs reseller custom plans with credit and moves renamed reports below primary actions', function (): void {
+it('pairs reseller custom plans with credit and moves reports into settings', function (): void {
     $buyer = User::factory()->create();
     $buyer->syncRoles(['reseller']);
     $bot = uxr01Bot($buyer);
@@ -750,13 +750,14 @@ it('pairs reseller custom plans with credit and moves renamed reports below prim
             && ($keyboard[1][0]['text'] ?? null) === ReplyMenuLabels::SALES_WALLET
             && ($keyboard[1][1]['text'] ?? null) === ReplyMenuLabels::BUILDER
             && ($keyboard[2][0]['text'] ?? null) === ReplyMenuLabels::SALES_SUPPORT
-            && ($keyboard[2][1]['text'] ?? null) === ReplyMenuLabels::SALES_REPORTS
+            && ($keyboard[2][1]['text'] ?? null) === ReplyMenuLabels::SETTINGS
             && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), ReplyMenuLabels::SALES_ACCOUNT)
             && ! str_contains(json_encode($keyboard, JSON_THROW_ON_ERROR), ReplyMenuLabels::SALES_TUTORIAL);
     }, index: 0);
     $bot->hearText(ReplyMenuLabels::SALES_WALLET)->reply()->assertCalled('sendRichMessage');
     $bot->hearText(ReplyMenuLabels::WALLET)->reply()->assertCalled('sendRichMessage');
     $bot->hearText(ReplyMenuLabels::BUILDER)->reply()->assertCalled('sendMessage');
+    $bot->hearText(ReplyMenuLabels::SETTINGS)->reply()->assertCalled('sendRichMessage');
     $bot->hearText(ReplyMenuLabels::SALES_REPORTS)->reply()->assertCalled('sendRichMessage');
     $bot->hearText(ReplyMenuLabels::PREVIOUS_SALES_REPORTS)->reply()->assertCalled('sendRichMessage');
 
@@ -766,7 +767,7 @@ it('pairs reseller custom plans with credit and moves renamed reports below prim
         return ($rows[1][0]['callback_data'] ?? null) === 'sales:wallet'
             && ($rows[1][1]['callback_data'] ?? null) === 'menu:builder'
             && ($rows[2][0]['callback_data'] ?? null) === 'sales:support'
-            && ($rows[2][1]['callback_data'] ?? null) === 'sales:report:30'
+            && ($rows[2][1]['callback_data'] ?? null) === 'sales:settings'
             && ! str_contains(json_encode($rows, JSON_THROW_ON_ERROR), 'sales:account')
             && ! str_contains(json_encode($rows, JSON_THROW_ON_ERROR), 'sales:help:apps');
     }, index: 1);

@@ -17,7 +17,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Unwired WL-01 foundation. An uncertain write is never replayed.
+ * Shared reseller branding foundation. An uncertain write is never replayed.
  * Only the authenticated, currently active reseller may manage their own squad.
  */
 final readonly class ManageResellerWhiteLabel
@@ -44,16 +44,41 @@ final readonly class ManageResellerWhiteLabel
         ];
     }
 
+    /** @param array{title: ?string, supportUrl: ?string, state: string} $settings */
+    public static function version(array $settings): string
+    {
+        return hash('sha256', json_encode([$settings['title'], $settings['supportUrl'], $settings['state']], JSON_THROW_ON_ERROR));
+    }
+
+    public function validateBranding(?string $title, ?string $supportUrl): void
+    {
+        RemnawaveExternalSquadSnapshot::validateBranding($title, $supportUrl);
+    }
+
     public function save(SubscriptionViewer $viewer, ?string $title, ?string $supportUrl): void
     {
-        $actor = $this->actor($viewer, true);
+        if ($viewer->channel !== 'web') {
+            throw new AuthorizationException;
+        }
+        $this->saveAuthorized($viewer, $this->actor($viewer, true), $title, $supportUrl, null);
+    }
+
+    public function saveForTelegram(int $telegramId, int $actor, ?string $title, ?string $supportUrl, string $version): void
+    {
+        $viewer = SubscriptionViewer::telegram($telegramId);
+        $this->assertActor($viewer, $actor);
+        $this->saveAuthorized($viewer, $actor, $title, $supportUrl, $version);
+    }
+
+    private function saveAuthorized(SubscriptionViewer $viewer, int $actor, ?string $title, ?string $supportUrl, ?string $version): void
+    {
         $title = $title === '' ? null : $title;
         $supportUrl = $supportUrl === '' ? null : $supportUrl;
         RemnawaveExternalSquadSnapshot::validateBranding($title, $supportUrl);
-        $api = $this->api();
+        $api = $this->api($viewer->channel === 'telegram' ? 8 : null);
         $reservation = (string) Str::uuid();
-        $row = DB::transaction(function () use ($actor, $reservation, $title, $supportUrl): object {
-            DB::table(self::TABLE)->insertOrIgnore([
+        $row = DB::transaction(function () use ($actor, $reservation, $title, $supportUrl, $version): object {
+            $inserted = DB::table(self::TABLE)->insertOrIgnore([
                 'reseller_user_id' => $actor,
                 // Random namespace, stored once; cannot collide with a user-selected name.
                 'remote_name' => 'dg-wl-'.bin2hex(random_bytes(12)),
@@ -64,6 +89,12 @@ final readonly class ManageResellerWhiteLabel
             $row = DB::table(self::TABLE)->where('reseller_user_id', $actor)->lockForUpdate()->first();
             if ($row === null || $row->state !== 'ready') {
                 throw new RuntimeException('White-label operation already pending or requires review.');
+            }
+            if ($version !== null && ! hash_equals($version, self::version([
+                'title' => $row->title, 'supportUrl' => $row->support_url,
+                'state' => $inserted === 1 ? 'unconfigured' : $row->state,
+            ]))) {
+                throw new RuntimeException('White-label confirmation is stale.');
             }
             DB::table(self::TABLE)->where('id', $row->id)->update([
                 'state' => 'reserved',
@@ -206,12 +237,15 @@ final readonly class ManageResellerWhiteLabel
 
     private function actor(SubscriptionViewer $viewer, bool $write = false): int
     {
-        if ($viewer->channel !== 'web' || config('denagate_live.enabled') !== true
+        if (! in_array($viewer->channel, ['web', 'telegram'], true)
+            || ($viewer->channel === 'web' && config('denagate_live.enabled') !== true)
+            || ($viewer->channel === 'telegram' && config('telegram.sales.enabled') !== true)
             || ($write && config('services.remnawave.writes_enabled') !== true)) {
             throw new AuthorizationException;
         }
         $actor = $this->viewers->userId($viewer);
-        if (session()->get('denagate_live.user_id') !== $actor || ! $this->buyers->isReseller($actor)) {
+        if (($viewer->channel === 'web' && session()->get('denagate_live.user_id') !== $actor)
+            || ! $this->buyers->isReseller($actor)) {
             throw new AuthorizationException;
         }
 
@@ -266,8 +300,8 @@ final readonly class ManageResellerWhiteLabel
         return hash('sha256', json_encode([$add, $remove], JSON_THROW_ON_ERROR));
     }
 
-    private function api(): RemnawaveExternalSquadsApi
+    private function api(?int $timeoutCap = null): RemnawaveExternalSquadsApi
     {
-        return new RemnawaveExternalSquadsApi($this->factory->make());
+        return new RemnawaveExternalSquadsApi($this->factory->make($timeoutCap));
     }
 }

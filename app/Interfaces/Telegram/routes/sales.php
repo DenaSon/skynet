@@ -5,6 +5,7 @@ use App\Interfaces\Telegram\Support\PlanCatalogUi;
 use App\Interfaces\Telegram\Support\ResellerBuilderUi;
 use App\Interfaces\Telegram\Support\ResellerSalesReportUi;
 use App\Interfaces\Telegram\Support\ResellerServiceHealthUi;
+use App\Interfaces\Telegram\Support\ResellerSettingsUi;
 use App\Interfaces\Telegram\Support\SalesAnnouncementsUi;
 use App\Interfaces\Telegram\Support\SalesCheckoutUi;
 use App\Interfaces\Telegram\Support\SalesHomeUi;
@@ -131,6 +132,23 @@ $bot->onCallbackQueryData('sales:health:simple:{cursor}', function (Nutgram $bot
 $bot->onCallbackQueryData('sales:health:{cursor}', function (Nutgram $bot, string $cursor): void {
     app(ResellerServiceHealthUi::class)->show($bot, $cursor);
 })->where('cursor', '[^:]+');
+
+// WL-02: private Sales reseller settings and one-use branding confirmation.
+$bot->onCallbackQueryData('sales:settings', function (Nutgram $bot): void {
+    app(ResellerSettingsUi::class)->hub($bot);
+});
+$bot->onCallbackQueryData('sales:wl:show', function (Nutgram $bot): void {
+    app(ResellerSettingsUi::class)->show($bot);
+});
+$bot->onCallbackQueryData('sales:wl:edit:{field}', function (Nutgram $bot, string $field): void {
+    app(ResellerSettingsUi::class)->begin($bot, $field);
+})->where('field', 'title|support');
+$bot->onCallbackQueryData('sales:wl:reset', function (Nutgram $bot): void {
+    app(ResellerSettingsUi::class)->begin($bot, 'reset');
+});
+$bot->onCallbackQueryData('sales:wl:save:{token}', function (Nutgram $bot, string $token): void {
+    app(ResellerSettingsUi::class)->confirm($bot, $token);
+})->where('token', '[a-f0-9]{32}');
 
 $bot->onCallbackQueryData('sales:report:simple:{days}', function (Nutgram $bot, string $days): void {
     app(ResellerSalesReportUi::class)->show($bot, $days, false);
@@ -342,6 +360,9 @@ $bot->onContact(function (Nutgram $bot): void {
 // Exclude commands: Nutgram resolves every matching handler, not just the first.
 $bot->onText('(?!/){volume}', function (Nutgram $bot, string $volume): void {
     if (app(SalesHomeUi::class)->navigate($bot, $volume)) {
+        return;
+    }
+    if (app(ResellerSettingsUi::class)->text($bot, $volume)) {
         return;
     }
     if (app(SalesTrialUi::class)->invalidInput($bot)) {

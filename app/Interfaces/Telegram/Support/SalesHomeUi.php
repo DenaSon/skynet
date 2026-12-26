@@ -136,7 +136,7 @@ final readonly class SalesHomeUi
             );
             $keyboard->addRow(
                 InlineKeyboardButton::make(ReplyMenuLabels::SALES_SUPPORT, callback_data: 'sales:support'),
-                InlineKeyboardButton::make(ReplyMenuLabels::SALES_REPORTS, callback_data: 'sales:report:30'),
+                InlineKeyboardButton::make(ReplyMenuLabels::SETTINGS, callback_data: 'sales:settings'),
             );
         } elseif ($hasWallet) {
             if ($actor->roles === ['member']) {
@@ -378,6 +378,7 @@ final readonly class SalesHomeUi
             ReplyMenuLabels::SALES_PANEL_REQUEST, ReplyMenuLabels::SALES_PANEL_STATUS,
             '🧩 درخواست پنل فروش', '📨 وضعیت درخواست پنل فروش' => 'panel',
             ReplyMenuLabels::SALES_REPORTS, ReplyMenuLabels::PREVIOUS_SALES_REPORTS => 'report',
+            ReplyMenuLabels::SETTINGS => 'settings',
             ReplyMenuLabels::HOME, '🏠 صفحه اصلی', '❌ انصراف', '/cancel' => 'home',
             ReplyMenuLabels::SALES_REWARD, ReplyMenuLabels::INVITE, '👥 دعوت دوستان' => 'invite',
             ReplyMenuLabels::BUILDER, ReplyMenuLabels::PREVIOUS_BUILDER,
@@ -393,7 +394,7 @@ final readonly class SalesHomeUi
         // These presenters already resolve the private actor and clear all
         // navigation drafts. Keep the outer gate for the other destinations
         // (including Home, which must not enroll an unknown text-menu user).
-        if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial', 'announcements'], true)
+        if (! in_array($action, ['buy', 'account', 'panel', 'invite', 'wallet', 'support', 'tutorial', 'announcements', 'settings'], true)
             && $this->navigationActor($bot, preserveTrial: $action === 'trial') === null) {
             return true;
         }
@@ -436,6 +437,9 @@ final readonly class SalesHomeUi
                 break;
             case 'wallet':
                 $this->wallet($bot);
+                break;
+            case 'settings':
+                app(ResellerSettingsUi::class)->hub($bot);
                 break;
             case 'report':
                 app(ResellerSalesReportUi::class)->show($bot);
@@ -916,6 +920,7 @@ final readonly class SalesHomeUi
             ));
         }
         $this->pendingBuilder->forget($buyerId);
+        app(ResellerSettingsUi::class)->clear($buyerId);
         $telegramId = $bot === null ? null : $this->privateUser->id($bot);
         if ($telegramId !== null) {
             app(SalesReceiptRecoveryUi::class)->clear($telegramId);

@@ -37,6 +37,8 @@ final readonly class ResellerSalesReportUi
             return;
         }
 
+        app(ResellerSettingsUi::class)->clear($actor->userId);
+
         if (! in_array($days, ['0', '7', '30'], true)) {
             $this->render($bot, 'بازه انتخاب‌شده معتبر نیست.', $this->keyboard());
 
@@ -101,7 +103,7 @@ final readonly class ResellerSalesReportUi
                 InlineKeyboardButton::make('از ابتدا', callback_data: 'sales:report:0'),
             )
             ->addRow(InlineKeyboardButton::make('📡 وضعیت سرویس‌ها', callback_data: 'sales:health:0'))
-            ->addRow(InlineKeyboardButton::make('🏠 خانه', callback_data: 'sales:home'));
+            ->addRow(InlineKeyboardButton::make('↩️ تنظیمات', callback_data: 'sales:settings'));
     }
 
     private function render(Nutgram $bot, string $text, InlineKeyboardMarkup $keyboard): void

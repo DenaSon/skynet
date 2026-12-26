@@ -16,3 +16,11 @@ The transport is not authorization. Do not expose it directly to a presenter. So
 - The migration is additive. Code-only rollback leaves mappings intact; populated mapping tables must not be dropped. No provider or financial writes are triggered by deployment or migration.
 
 Local locked Pint/PHP tests cannot be run in this execution environment (no authenticated checkout or PHP runtime). GitHub exact-head checks and later real provider acceptance remain separate gates.
+
+## WL-02 — Sales Bot first (operator approved 2026-12-26)
+
+WL-01 was merged in PR #820 after exact-head PHP 8.4, PHPStan, Pint and MySQL success. PHP 8.5 was skipped by the existing CI policy. Production deployment and real provider acceptance are separate.
+
+The operator explicitly revised the order of UI delivery: **Sales Bot first**, not the Mini App. The existing reseller Home keeps its other actions and replaces Reports with Settings in both native and Rich layouts. Settings contains Reports and Reseller Settings. Existing Reports callbacks, command and old reply labels remain routable. The private reseller screen shows the two approved fields only; edit or reset, preview, confirm once, and refresh verified status. An explicit `-` clears a field. Authorize fresh linked Telegram identity and reseller role; never trust a callback actor/UUID. Short-lived actor-bound drafts are cleared on navigation; the confirmed write uses the existing asynchronous database/Redis Provider queue, encrypted payload, one attempt, current role/write-gate checks, and a persisted-settings version check under lock. No provider operation occurs merely from opening the menu. Missing mapping/migration/provider configuration fails closed; no migration is introduced by WL-02.
+
+This PR does not assign existing or new subscriptions, modify other provider headers, change purchase/renewal, expose Admin routes, or implement the Mini App. Real provider behavior and Telegram UI acceptance remain operator verification steps. The existing WL-01 write gate applies; deploy the additive WL-01 migration before using the form. Unknown provider results are not retried. WL-03 assignment and later Mini App UI remain separately approved scopes.
