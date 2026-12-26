@@ -63,9 +63,10 @@ it('isolates two reseller mappings, verifies writes, and makes repeated saves re
         }
         if ($request->method() === 'PATCH') {
             $writes++;
-            $uuid = $request['uuid'];
-            $squads[$uuid]['responseHeadersAdd'] = $request['responseHeadersAdd'];
-            $squads[$uuid]['responseHeadersRemove'] = $request['responseHeadersRemove'];
+            $payload = json_decode($request->body(), true, 512, JSON_THROW_ON_ERROR);
+            $uuid = $payload['uuid'];
+            $squads[$uuid]['responseHeadersAdd'] = $payload['responseHeadersAdd'];
+            $squads[$uuid]['responseHeadersRemove'] = $payload['responseHeadersRemove'];
 
             return Http::response(['response' => $squads[$uuid]]);
         }
@@ -145,8 +146,9 @@ it('reconciles an ambiguous update by GET only after matching the reserved heade
     Http::fake(function (Request $request) use (&$remote, &$patches) {
         if ($request->method() === 'PATCH') {
             $patches++;
-            $remote['responseHeadersAdd'] = $request['responseHeadersAdd'];
-            $remote['responseHeadersRemove'] = $request['responseHeadersRemove'];
+            $payload = json_decode($request->body(), true, 512, JSON_THROW_ON_ERROR);
+            $remote['responseHeadersAdd'] = $payload['responseHeadersAdd'];
+            $remote['responseHeadersRemove'] = $payload['responseHeadersRemove'];
             throw new ConnectionException('simulated response loss');
         }
 

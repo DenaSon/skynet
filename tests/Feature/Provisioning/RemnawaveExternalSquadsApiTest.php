@@ -39,14 +39,22 @@ it('reads, creates and updates only the two approved external squad headers', fu
     Http::assertSentCount(3);
     Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
         && $request->data() === ['name' => 'denagate-wl-1']);
-    Http::assertSent(fn (Request $request): bool => $request->method() === 'PATCH'
-        && $request['uuid'] === WL_SQUAD_UUID
-        && $request['responseHeadersAdd'] === [
-            'profile-title' => 'base64:'.base64_encode('نام نماینده'),
-            'profile-update-interval' => '12',
-        ]
-        && $request['responseHeadersRemove'] === ['announce', 'support-url']
-        && count($request->data()) === 3);
+    Http::assertSent(function (Request $request): bool {
+        if ($request->method() !== 'PATCH') {
+            return false;
+        }
+
+        $payload = json_decode($request->body(), false, 512, JSON_THROW_ON_ERROR);
+
+        return $payload->uuid === WL_SQUAD_UUID
+            && is_object($payload->responseHeadersAdd)
+            && (array) $payload->responseHeadersAdd === [
+                'profile-title' => 'base64:'.base64_encode('نام نماینده'),
+                'profile-update-interval' => '12',
+            ]
+            && $payload->responseHeadersRemove === ['announce', 'support-url']
+            && count((array) $payload) === 3;
+    });
 });
 
 it('inherits the global title but does not inherit branded support when reset', function (): void {
