@@ -3,6 +3,7 @@
 use App\Modules\Provisioning\Infrastructure\Remnawave\CreateRemnawaveUser;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveApiClient;
 use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUsersApi;
+use App\Modules\Provisioning\Infrastructure\Remnawave\RemnawaveUserSnapshot;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
@@ -209,4 +210,13 @@ it('propagates remote errors to the trusted application layer without manufactur
 
     expect(fn () => userContractApi()->byId(42))->toThrow(RequestException::class);
     Http::assertSentCount(1);
+});
+
+it('distinguishes known empty external membership from missing or foreign membership', function (): void {
+    $base = remoteUser();
+    $snapshot = RemnawaveUserSnapshot::class;
+    expect($snapshot::fromResponse($base)->externalSquadKnown)->toBeFalse()
+        ->and($snapshot::fromResponse([...$base, 'externalSquadUuid' => null])->externalSquadKnown)->toBeTrue()
+        ->and($snapshot::fromResponse([...$base, 'externalSquadUuid' => USER_SQUAD_UUID])->externalSquadUuid)->toBe(USER_SQUAD_UUID)
+        ->and(fn () => $snapshot::fromResponse([...$base, 'externalSquadUuid' => 'invalid']))->toThrow(UnexpectedValueException::class);
 });

@@ -25,6 +25,8 @@ final readonly class RemnawaveUserSnapshot
         public int $usedTrafficBytes,
         public ?string $description,
         public array $activeInternalSquadUuids,
+        public ?string $externalSquadUuid = null,
+        public bool $externalSquadKnown = false,
     ) {}
 
     /**
@@ -43,6 +45,11 @@ final readonly class RemnawaveUserSnapshot
         $usage = $data['userTraffic']['usedTrafficBytes'] ?? null;
         $description = $data['description'] ?? null;
         $squads = $data['activeInternalSquads'] ?? null;
+        $externalSquadKnown = array_key_exists('externalSquadUuid', $data);
+        $externalSquadUuid = $data['externalSquadUuid'] ?? null;
+        if ($externalSquadUuid !== null && (! is_string($externalSquadUuid) || ! preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', $externalSquadUuid))) {
+            throw new UnexpectedValueException('Invalid external squad membership.');
+        }
 
         if (! is_int($id) || $id < 1
             || ! is_string($username) || $username === ''
@@ -74,6 +81,6 @@ final readonly class RemnawaveUserSnapshot
             throw new UnexpectedValueException('Duplicate Remnawave squad in user response.');
         }
 
-        return new self($id, $username, $shortUuid, $status, $limit, $strategy, $expire, $url, $usage, $description, $squadUuids);
+        return new self($id, $username, $shortUuid, $status, $limit, $strategy, $expire, $url, $usage, $description, $squadUuids, $externalSquadUuid === null ? null : strtolower($externalSquadUuid), $externalSquadKnown);
     }
 }
