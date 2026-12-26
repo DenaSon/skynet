@@ -168,7 +168,8 @@ it('atomically approves once, assigns only reseller through Identity and notifie
         return ($markup['is_persistent'] ?? false) === true
             && ! isset($markup['inline_keyboard'])
             && in_array(ReplyMenuLabels::BUILDER, $labels, true)
-            && in_array(ReplyMenuLabels::SALES_REPORTS, $labels, true)
+            && in_array(ReplyMenuLabels::SETTINGS, $labels, true)
+            && ! in_array(ReplyMenuLabels::SALES_REPORTS, $labels, true)
             && ! in_array(ReplyMenuLabels::SALES_PANEL_REQUEST, $labels, true)
             && ! in_array(ReplyMenuLabels::SALES_ACCOUNT, $labels, true);
     });

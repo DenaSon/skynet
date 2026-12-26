@@ -102,7 +102,8 @@ it('discovers Live for authorized resellers in home and account while preserving
             && live6aRichContains($request, 'url="https://live.denagate.ir"')
             && live6aRichContains($request, 'sales:wallet')
             && live6aRichContains($request, 'sales:buy')
-            && live6aRichContains($request, 'sales:report:30'), index: 0);
+            && live6aRichContains($request, 'sales:settings')
+            && ! live6aRichContains($request, 'sales:report:30'), index: 0);
 
     $bot->hearText('/account')->reply()
         ->assertCalled('sendRichMessage', 1);
@@ -171,7 +172,8 @@ it('keeps the final app menu entry as text and preserves the authenticated inlin
         ->and($rows[0][1]['text'])->toBe(ReplyMenuLabels::SALES_SUBSCRIPTIONS)
         ->and($rows[1][0]['text'])->toBe(ReplyMenuLabels::SALES_WALLET)
         ->and($rows[1][1]['text'])->toBe(ReplyMenuLabels::BUILDER)
-        ->and($rows[2][1]['text'])->toBe(ReplyMenuLabels::SALES_REPORTS)
+        ->and($rows[2][1]['text'])->toBe(ReplyMenuLabels::SETTINGS)
+        ->and(array_column(array_merge(...$rows), 'text'))->not->toContain(ReplyMenuLabels::SALES_REPORTS)
         ->and(count($lastRow))->toBe(1)
         ->and($lastRow[0]['text'])->toBe(ReplyMenuLabels::SALES_APP)
         ->and(array_key_exists('web_app', $lastRow[0]))->toBeFalse()
