@@ -12,6 +12,7 @@ use App\Interfaces\Telegram\Support\TelegramUi;
 use App\Modules\Identity\Application\AssertBillingAccess;
 use App\Modules\Identity\Application\ResolveTelegramActor;
 use App\Settings\OperationalSettings;
+use App\Settings\TrafficAddonSettings;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -25,7 +26,7 @@ use SergiX44\Nutgram\Telegram\Types\Keyboard\InlineKeyboardMarkup;
 use SergiX44\Nutgram\Telegram\Types\RichMessage\InputRichMessage;
 use Throwable;
 
-/** Trusted Admin-only presentation for three non-secret operator policies. */
+/** Trusted Admin-only presentation for non-secret operator policies. */
 final readonly class OperationalSettingsHandler
 {
     public function __construct(
@@ -60,18 +61,33 @@ final readonly class OperationalSettingsHandler
             ->addRow(InlineKeyboardButton::make('🧪 تست رایگان',
                 callback_data: 'admin:ops:edit:trial'))
             ->addRow(InlineKeyboardButton::make('📅 سقف روزانه تست',
-                callback_data: 'admin:ops:edit:limit'))
-            ->addRow(InlineKeyboardButton::make('◀️ تنظیمات', callback_data: 'admin:welcome:show'));
+                callback_data: 'admin:ops:edit:limit'));
+        // A code-first rollout must not break the existing operational menu
+        // before the independent traffic settings migration has run.
+        $trafficRate = null;
+        try {
+            $trafficRate = TrafficAddonSettings::current()->per_gb_toman;
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+        if ($trafficRate !== null && TrafficAddonSettings::validRate($trafficRate)) {
+            $keys->addRow(InlineKeyboardButton::make('📦 تعرفه افزایش حجم', callback_data: 'admin:ops:edit:traffic'));
+        }
+        $keys->addRow(InlineKeyboardButton::make('◀️ تنظیمات', callback_data: 'admin:welcome:show'));
+        $trafficLabel = $trafficRate === null || ! TrafficAddonSettings::validRate($trafficRate)
+            ? null : self::trafficRateLabel($trafficRate);
 
         $plain = '<b>⚙️ تنظیمات عملیاتی</b>'
             ."\n\n💰 حداقل اعتبار نمایندگی: <b>".$panel.'</b>'
             ."\n🧪 تست رایگان: <b>".$trial.'</b>'
             ."\n📅 سقف روزانه: <b>".$limit.'</b>'
+            .($trafficLabel === null ? '' : "\n📦 تعرفه افزایش حجم: <b>".$trafficLabel.'</b>')
             ."\n\nبرای تغییر هر گزینه، دکمه آن را انتخاب کنید.";
         $html = '<h3>⚙️ تنظیمات عملیاتی</h3><table bordered striped compact>'
             .self::cell('حداقل اعتبار نمایندگی', $panel)
             .self::cell('تست رایگان', $trial)
             .self::cell('سقف روزانه تست', $limit)
+            .($trafficLabel === null ? '' : self::cell('تعرفه افزایش حجم', $trafficLabel))
             .'</table><footer>💡 تغییرها پس از تأیید ذخیره می‌شوند و برای درخواست‌های جدید اعمال می‌شوند.</footer>';
         $this->render($bot, $plain, $keys, $html);
     }
@@ -82,13 +98,14 @@ final readonly class OperationalSettingsHandler
         if ($root === null) {
             return;
         }
-        if (! in_array($kind, ['panel', 'trial', 'limit'], true)) {
+        if (! in_array($kind, ['panel', 'trial', 'limit', 'traffic'], true)) {
             $this->notice($bot, 'گزینه انتخاب‌شده معتبر نیست.');
 
             return;
         }
         try {
             $settings = $this->loaded();
+            $traffic = $kind === 'traffic' ? $this->loadedTraffic()->per_gb_toman : null;
         } catch (Throwable $exception) {
             report($exception);
             $this->notice($bot, 'تنظیمات در دسترس نیست.');
@@ -117,12 +134,21 @@ final readonly class OperationalSettingsHandler
         }
 
         Cache::put($key, ['kind' => $kind, 'step' => 'input'], now()->addMinutes(10));
-        $panel = $kind === 'panel';
-        $title = $panel ? '💰 حداقل اعتبار نمایندگی' : '📅 سقف روزانه تست';
-        $current = $panel ? number_format($settings->panel_minimum_wallet_toman).' تومان'
-            : number_format($settings->trial_daily_limit).' تست';
-        $hint = $panel ? 'مبلغ جدید را به تومان ارسال کنید. نمونه: 550000'
-            : 'تعداد مجاز روزانه را بین ۱ تا ۱۰۰۰ وارد کنید. نمونه: 20';
+        $title = match ($kind) {
+            'panel' => '💰 حداقل اعتبار نمایندگی',
+            'traffic' => '📦 تعرفه افزایش حجم',
+            default => '📅 سقف روزانه تست',
+        };
+        $current = match ($kind) {
+            'panel' => number_format($settings->panel_minimum_wallet_toman).' تومان',
+            'traffic' => self::trafficRateLabel((int) $traffic),
+            default => number_format($settings->trial_daily_limit).' تست',
+        };
+        $hint = match ($kind) {
+            'panel' => 'مبلغ جدید را به تومان ارسال کنید. نمونه: 550000',
+            'traffic' => 'تعرفه عمومی هر گیگابایت را به تومان وارد کنید. برای توقف استعلام، عدد ۰ را وارد کنید.',
+            default => 'تعداد مجاز روزانه را بین ۱ تا ۱۰۰۰ وارد کنید. نمونه: 20',
+        };
         $this->render($bot, '<b>'.$title.'</b>'
             ."\n\nمقدار فعلی: <b>{$current}</b>"
             ."\n\n".$hint
@@ -185,7 +211,7 @@ final readonly class OperationalSettingsHandler
         }
 
         $kind = $state['kind'] ?? null;
-        if (! in_array($kind, ['panel', 'limit'], true)) {
+        if (! in_array($kind, ['panel', 'limit', 'traffic'], true)) {
             Cache::forget($key);
 
             return true;
@@ -196,23 +222,32 @@ final readonly class OperationalSettingsHandler
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
             '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
         ]);
-        if (preg_match('/\A[1-9][0-9]{0,8}\z/D', $normalized) !== 1) {
-            $this->render($bot, 'یک عدد صحیح و مثبت بدون جداکننده وارد کنید.', $this->back());
+        if (preg_match('/\A[1-9][0-9]{0,8}\z/D', $normalized) !== 1 && ! ($kind === 'traffic' && $normalized === '0')) {
+            $this->render($bot, $kind === 'traffic'
+                ? 'یک مبلغ صحیح و غیرمنفی بدون جداکننده وارد کنید.'
+                : 'یک عدد صحیح و مثبت بدون جداکننده وارد کنید.', $this->back());
 
             return true;
         }
         $number = (int) $normalized;
         if (($kind === 'limit' && ($number < 1 || $number > 1000))
-            || ($kind === 'panel' && ($number < 1 || $number > 100_000_000))) {
-            $this->render($bot, $kind === 'limit'
-                ? 'تعداد روزانه باید بین ۱ تا ۱۰۰۰ باشد.'
-                : 'حداقل اعتبار باید بین ۱ تا ۱۰۰ میلیون تومان باشد.', $this->back());
+            || ($kind === 'panel' && ($number < 1 || $number > 100_000_000))
+            || ($kind === 'traffic' && ! TrafficAddonSettings::validRate($number))) {
+            $this->render($bot, match ($kind) {
+                'limit' => 'تعداد روزانه باید بین ۱ تا ۱۰۰۰ باشد.',
+                'traffic' => 'تعرفه باید بین ۰ تا ۱۰۰ میلیون تومان باشد.',
+                default => 'حداقل اعتبار باید بین ۱ تا ۱۰۰ میلیون تومان باشد.',
+            }, $this->back());
 
             return true;
         }
         try {
             $settings = $this->loaded();
-            $old = $kind === 'panel' ? $settings->panel_minimum_wallet_toman : $settings->trial_daily_limit;
+            $old = match ($kind) {
+                'panel' => $settings->panel_minimum_wallet_toman,
+                'traffic' => (int) $this->loadedTraffic()->per_gb_toman,
+                default => $settings->trial_daily_limit,
+            };
             $this->confirm($bot, $actor->userId, $kind, $old, $number);
         } catch (Throwable $exception) {
             report($exception);
@@ -257,11 +292,12 @@ final readonly class OperationalSettingsHandler
             // Serialize privileged updates from different trusted roots.
             Cache::lock('admin:ops:write', 10)->block(3, function () use ($draft, $root): void {
                 $this->access->reviewer($root);
-                $settings = $this->loaded();
+                $settings = $draft['kind'] === 'traffic' ? $this->loadedTraffic() : $this->loaded();
                 $property = match ($draft['kind']) {
                     'panel' => 'panel_minimum_wallet_toman',
                     'trial' => 'trial_enabled',
                     'limit' => 'trial_daily_limit',
+                    'traffic' => 'per_gb_toman',
                     default => throw new RuntimeException('Unsupported operational setting.'),
                 };
                 $old = $settings->{$property};
@@ -272,7 +308,8 @@ final readonly class OperationalSettingsHandler
                 if (($property === 'trial_enabled' && ! is_bool($new))
                     || ($property === 'trial_daily_limit' && (! is_int($new) || $new < 1 || $new > 1000))
                     || ($property === 'panel_minimum_wallet_toman'
-                        && (! is_int($new) || $new < 1 || $new > 100_000_000))) {
+                        && (! is_int($new) || $new < 1 || $new > 100_000_000))
+                    || ($property === 'per_gb_toman' && (! is_int($new) || ! TrafficAddonSettings::validRate($new)))) {
                     throw ValidationException::withMessages(['settings' => 'Invalid confirmed setting.']);
                 }
                 $settings->{$property} = $new;
@@ -306,10 +343,12 @@ final readonly class OperationalSettingsHandler
             'panel' => 'حداقل اعتبار نمایندگی',
             'trial' => 'تست رایگان',
             'limit' => 'سقف روزانه تست',
+            'traffic' => 'تعرفه افزایش حجم',
             default => throw new RuntimeException('Invalid operational setting.'),
         };
         $fmt = static fn (int|bool $value): string => is_bool($value)
-            ? ($value ? 'فعال' : 'غیرفعال') : number_format($value).($kind === 'panel' ? ' تومان' : ' تست');
+            ? ($value ? 'فعال' : 'غیرفعال')
+            : ($kind === 'traffic' ? self::trafficRateLabel($value) : number_format($value).($kind === 'panel' ? ' تومان' : ' تست'));
         $token = bin2hex(random_bytes(16));
         Cache::put($this->key($root), [
             'step' => 'confirm', 'kind' => $kind, 'old' => $old, 'new' => $new, 'token' => $token,
@@ -343,6 +382,21 @@ final readonly class OperationalSettingsHandler
         }
 
         return $settings;
+    }
+
+    private function loadedTraffic(): TrafficAddonSettings
+    {
+        $settings = TrafficAddonSettings::current();
+        if ($settings->per_gb_toman === null || ! TrafficAddonSettings::validRate($settings->per_gb_toman)) {
+            throw new RuntimeException('Traffic add-on settings are unavailable.');
+        }
+
+        return $settings;
+    }
+
+    private static function trafficRateLabel(int $rate): string
+    {
+        return $rate === 0 ? 'غیرفعال' : number_format($rate).' تومان / گیگابایت';
     }
 
     private function root(Nutgram $bot): ?int
