@@ -1,0 +1,22 @@
+# Extra-volume purchases on an existing subscription (2026-12-30)
+
+Operator-approved three independent PR phases. Only TRAFFIC-01 is authorized for implementation at this checkpoint. The service, subscription identity, link, expiration, consumed traffic, reset strategy and squad membership must remain intact.
+
+## TRAFFIC-01 — non-payable quotation and operator tariff
+
+- One typed Spatie setting, `traffic_addon.per_gb_toman`, initialized to 0 (unconfigured; no quotes). Code-first rollout must preserve the existing Admin operational settings independently. Use the existing private, allowlisted Super Admin settings screen, fresh authorization, expiring single-use confirmation, serialized update and prior-value check. Zero stops quotations; no operator selling price is assumed. The settings migration must refuse rollback of a configured rate.
+- `QuoteTrafficAddon` accepts an owned original fulfilled managed-volume/hybrid service and positive integer quantity (1–500 GiB per order, aligned with the current builder's bounded volume selection; not a lifetime cap). Reuse the published plan tariff's **current** discount and current buyer role: ordinary member 0%, reseller the active tariff's discount (normally 35%, or another published campaign rate). The extra-volume public price is quantity × independent rate × 10 rials, with existing integer-rial discount rounding. No other plan base/day charges or plan-specific minimum total are applied. A retired/invisible/stale/unpriced plan cannot be quoted; do not fall back to an old order or legacy percentage.
+- Require fresh owner/identity and exact linked provider GET through existing access boundaries; verify bounded non-zero quota, NO_RESET, original sole internal squad, valid future expiration and ACTIVE or quota-exhausted LIMITED. Reject disabled, expired, reset-based, unlimited, trial, inconsistent or overflowing quota; purchased volume must be sufficient to leave positive usable traffic. The quote contains only credential-free usage/expiry and pricing metadata, not a payable order or reserved provider target.
+- **No customer route, order, credit movement, bank claim, outbox event, provider mutation, new queue, dependency, or change to existing sales/renewal behavior.** Phase 1 adds a settings-data migration only. Source tests and CI are distinct from live provider/Telegram acceptance.
+
+## TRAFFIC-02 — separately authorized paid fulfillment
+
+Reuse the existing Sales order, Billing journal, settlement, bank receipt verification, wallet confirmation, outbox and worker infrastructure. Distinguish extra-volume orders from renewals/new services. Recheck owner, role, current quote and eligibility before charging; immutable paid snapshots and durable mapping to the same source subscription; serialize against concurrent renewal/add-on so no stale absolute cap overwrites another credit. Apply exactly the verified increased total cap using the existing quota mutation, preserving expiry and consumed traffic, never creating/re-enabling an administratively disabled subscription. One payment/one quota operation; ambiguous results go to read-only reconciliation, not blind retry. Handle expiry or disabling after payment as an explicit review state. Correct revenue/order history, CRM and referral classifications; cancellation must not disable the source or silently subtract used quota. Feature remains OFF until controlled real verification. No implementation authorized by this document.
+
+## TRAFFIC-03 — separately authorized customer UX and rollout
+
+Add the existing-service extra-volume flow to Sales Bot for members and resellers and reseller-only Live Mini App; select quantity, show current price and unchanged expiration, confirmation/payment, processing/review and verified success. Add a low-volume/volume-ended eligible notification CTA, preserve owner guards and navigation. Rich-first where applicable, existing native fallback. Controlled real Remnawave quota-only/limited recovery test, real wallet/bank/Telegram/Live acceptance, deployment/rollback and explicit activation required before public rollout. CI HTTP fakes are not live evidence.
+
+## Source checkpoint
+
+TRAFFIC-01 candidate uses the existing operational settings and read-only owner-scoped quote. No real migration, actual configured rate, bank operation, provider write or release activation has been performed. Run required PHP, PHPStan, Pint, and MySQL/Redis CI before merge. PHP 8.5 compatibility follows existing scheduled/manual CI policy.

@@ -8,6 +8,7 @@ use App\Modules\Identity\Infrastructure\Models\User;
 use App\Modules\Sales\Application\SalesPanelRequests;
 use App\Modules\Trial\Application\TrialAvailability;
 use App\Settings\OperationalSettings;
+use App\Settings\TrafficAddonSettings;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route;
@@ -286,5 +287,84 @@ it('denies ordinary admins and revoked super admins, and cancels stale or altere
 
     $bot->setCommonChat(Chat::make(-997901, ChatType::GROUP));
     $bot->hearCallbackQueryData('admin:ops:trial:on')->reply()->assertNoReply();
+    Http::assertNothingSent();
+});
+
+it('configures the extra-volume rate in tomans with one-use root confirmation and permits stopping quotations', function (): void {
+    $root = User::factory()->create();
+    $root->syncRoles(['super-admin']);
+    $bot = operationalBot($root, 997901);
+    $key = TelegramBotContext::current()->cacheKey('admin:ops:draft:'.$root->id);
+
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(0);
+    $bot->hearCallbackQueryData('admin:ops:show')->reply()->assertRaw(
+        static fn (Request $request): bool => str_contains(
+            json_encode(operationalPayload($request)['reply_markup'], JSON_THROW_ON_ERROR), 'admin:ops:edit:traffic',
+        ), index: 1,
+    );
+    $bot->hearCallbackQueryData('admin:ops:edit:traffic')->reply();
+    $bot->hearText('۱۰۰۰۰۰۰۰۱')->reply();
+    expect(Cache::get($key)['step'])->toBe('input');
+    $bot->hearText('۶۰۰۰')->reply();
+    $draft = Cache::get($key);
+    expect($draft['new'])->toBe(6000)
+        ->and(TrafficAddonSettings::current()->per_gb_toman)->toBe(0);
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$draft['token'])->reply();
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(6000);
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$draft['token'])->reply();
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(6000);
+
+    $bot->hearCallbackQueryData('admin:ops:edit:traffic')->reply();
+    $bot->hearText('۰')->reply();
+    $draft = Cache::get($key);
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$draft['token'])->reply();
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(0)
+        ->and(DB::table('settings')->where('group', 'traffic_addon')->count())->toBe(1)
+        ->and(DB::table('settings')->where('group', 'operational')->count())->toBe(3);
+    Http::assertNothingSent();
+});
+
+it('rejects stale traffic-rate confirmation and rechecks root access before changing the setting', function (): void {
+    $root = User::factory()->create();
+    $root->syncRoles(['super-admin']);
+    $bot = operationalBot($root, 997901);
+    $key = TelegramBotContext::current()->cacheKey('admin:ops:draft:'.$root->id);
+    $bot->hearCallbackQueryData('admin:ops:edit:traffic')->reply();
+    $bot->hearText('6000')->reply();
+    $stale = Cache::get($key);
+    $settings = TrafficAddonSettings::current();
+    $settings->per_gb_toman = 7000;
+    $settings->save();
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$stale['token'])->reply();
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(7000);
+    $bot->hearCallbackQueryData('admin:ops:edit:traffic')->reply();
+    $bot->hearText('6000')->reply();
+    $draft = Cache::get($key);
+    $root->syncRoles(['member']);
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$draft['token'])->reply();
+    $ordinary = User::factory()->admin()->create();
+    $other = operationalBot($ordinary, 997903);
+    $other->hearCallbackQueryData('admin:ops:edit:traffic')->reply();
+    expect(TrafficAddonSettings::current()->per_gb_toman)->toBe(7000);
+    Http::assertNothingSent();
+});
+
+it('keeps the previous operational menu functional before the traffic settings migration', function (): void {
+    DB::table('settings')->where('group', 'traffic_addon')->delete();
+    $root = User::factory()->create();
+    $root->syncRoles(['super-admin']);
+    $bot = operationalBot($root, 997901);
+    $bot->hearCallbackQueryData('admin:ops:show')->reply()->assertRaw(
+        static function (Request $request): bool {
+            $markup = json_encode(operationalPayload($request)['reply_markup'], JSON_THROW_ON_ERROR);
+
+            return str_contains($markup, 'admin:ops:edit:panel') && ! str_contains($markup, 'admin:ops:edit:traffic');
+        }, index: 1,
+    );
+    $bot->hearCallbackQueryData('admin:ops:edit:limit')->reply();
+    $bot->hearText('5')->reply();
+    $draft = Cache::get(TelegramBotContext::current()->cacheKey('admin:ops:draft:'.$root->id));
+    $bot->hearCallbackQueryData('admin:ops:apply:'.$draft['token'])->reply();
+    expect(OperationalSettings::trialDailyLimit())->toBe(5);
     Http::assertNothingSent();
 });

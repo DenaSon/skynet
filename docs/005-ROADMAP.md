@@ -1,3 +1,7 @@
+## TRAFFIC-01 — Extra volume quotation (2026-12-30; operator-approved source candidate)
+
+[Three-phase scope](074-TRAFFIC-ADDON-ROADMAP.md): only TRAFFIC-01 is approved now. Add default-unconfigured root-managed per-GB tariff and non-payable owner-verified quote, using current published plan discount. No customer entry point, payment, orders or Provider mutation; TRAFFIC-02 and TRAFFIC-03 require separate approval. CI and live acceptance remain separate.
+
 ## YALDA-03 — seasonal reseller Home (2026-12-21; operator-approved source candidate)
 
 [Scoped presentation change](072-YALDA-2026.md): show Yalda copy and discounted Buy label only during the existing window with current 50% buyer-quoted preset tariffs. Preserve all navigation and financial behavior; expiry restores presentation, not pricing. Live Telegram acceptance remains separate.
