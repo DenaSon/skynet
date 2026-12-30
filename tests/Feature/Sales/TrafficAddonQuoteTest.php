@@ -210,7 +210,7 @@ it('denies foreign, unconfigured, inactive or invalid local requests before any 
     $other = User::factory()->create();
     TelegramAccount::query()->create(['user_id' => $other->id, 'telegram_user_id' => 998000]);
     expect(fn () => $action->handle(SubscriptionViewer::telegram(998000), $data['order'], 10))->toThrow(ValidationException::class);
-    $data['buyer']->update(['is_active' => false]);
+    $data['buyer']->forceFill(['is_active' => false])->save();
     expect(fn () => $action->handle($viewer, $data['order'], 10))->toThrow(AuthorizationException::class);
     Http::assertNothingSent();
 });
@@ -237,7 +237,7 @@ it('rechecks identity after the provider request and does not expose a quote aft
     addonRate(6000);
     $data = addonFixture(true);
     Http::fake(['https://addon.test/api/users/52' => function () use ($data) {
-        $data['buyer']->update(['is_active' => false]);
+        $data['buyer']->forceFill(['is_active' => false])->save();
 
         return Http::response(['response' => addonRemote($data['order'])]);
     }]);
